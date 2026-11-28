@@ -7,7 +7,7 @@
   const keyName = "nasti1-key", identityName = "nasti1-identity";
   let data, rounds, person, key, batch, expires, score, games, refresh, expiryTimer;
   let loading = false, generation = 0;
-  let roundIndex = 0, showingRankings = false, collapsed = false;
+  let roundIndex = 0, view = "schedule", collapsed = false;
 
   function el(tag, value, className) {
     const node = document.createElement(tag);
@@ -406,6 +406,96 @@
     main.append(section);
   }
 
+  // Seeds come from the round-robin ranks, revealed once every game in the last round is scored.
+  // Display only: playoff results are not tracked, so later bracket slots stay "?" with room TBD.
+  const firstPlayoffs = [[[1, 8], "2019"], [[4, 5], "2017"], [[2, 7], "2013"], [[3, 6], "2011"]];
+  const funGames = [[[9, 10], "2009"], [[11, 12, 13, 14], "1000"]];
+
+  function renderPlayoffs() {
+    const last = rounds[rounds.length - 1];
+    const done = last && last.games.every(game => score.results.has(Tournament.pairKey(game.a, game.b)));
+    const { totals, ranks } = Tournament.standings(data.teams, score.results, rounds);
+    const seeded = new Map([...ranks].map(([team, rank]) => [rank, team]));
+    const teamAt = seed => done ? seeded.get(seed) : undefined;
+
+    const entrant = seed => {
+      const team = teamAt(seed);
+      const node = el("span", undefined, "entrant" + (team && team === person.assignment ? " mine" : ""));
+      node.append(el("span", seed ? String(seed) : "?", "pill seed"), el("span", team || "?", "entrant-name"));
+      return node;
+    };
+    const matchup = (seeds, room) => {
+      const line = el("li", undefined, "matchup");
+      seeds.forEach((seed, i) => {
+        if (i) line.append(el("span", "v.", "versus"));
+        line.append(entrant(seed));
+      });
+      line.append(el("span", "in " + (room || "TBD"), "pill room-pill"));
+      return line;
+    };
+
+    const podiumCard = el("section", undefined, "card");
+    podiumCard.append(el("h1", "Top three"));
+    if (!done) podiumCard.append(el("p", "Revealed after every game in Round " + (last ? last.number : "?") + " is scored.", "note"));
+    const podium = el("ol", undefined, "podium");
+    for (const place of [2, 1, 3]) {
+      const team = teamAt(place);
+      const step = el("li", undefined, "step place-" + place + (team && team === person.assignment ? " mine" : ""));
+      step.append(el("span", ["🥇", "🥈", "🥉"][place - 1], "medal"), el("strong", team || "?"),
+        el("span", team ? totals.get(team) + " pts" : "– pts", "pill"), el("span", String(place), "step-number"));
+      podium.append(step);
+    }
+    podiumCard.append(podium);
+
+    const firstCard = el("section", undefined, "card");
+    firstCard.append(el("h1", "Playoffs"), el("h2", "Top 8"));
+    const top = el("ul", undefined, "matchups");
+    top.append(...firstPlayoffs.map(([seeds, room]) => matchup(seeds, room)));
+    const fun = el("ul", undefined, "matchups");
+    fun.append(...funGames.map(([seeds, room]) => matchup(seeds, room)));
+    firstCard.append(top, el("h2", "Just for fun · one game"), fun);
+
+    const box = (title, seeds, room) => {
+      const slot = el("div", undefined, "slot");
+      const match = el("div", undefined, "match");
+      match.append(el("span", title + " · " + (room || "TBD"), "match-head"), ...seeds.map(entrant));
+      slot.append(match);
+      return slot;
+    };
+    const pair = (...slots) => {
+      const node = el("div", undefined, "pair");
+      node.append(...slots);
+      return node;
+    };
+    const stage = (name, ...children) => {
+      const node = el("div", undefined, "stage");
+      const inner = el("div", undefined, "stage-body");
+      inner.append(...children);
+      node.append(el("h3", name), inner);
+      return node;
+    };
+    const quarter = firstPlayoffs.map(([seeds, room], i) => box("QF" + (i + 1), seeds, room));
+    const bracket = el("div", undefined, "bracket");
+    bracket.append(
+      stage("Quarterfinals", pair(quarter[0], quarter[1]), pair(quarter[2], quarter[3])),
+      stage("Semifinals", pair(box("SF1", [0, 0]), box("SF2", [0, 0]))),
+      stage("Final", box("Final", [0, 0])));
+    const scroll = el("div", undefined, "bracket-scroll");
+    scroll.tabIndex = 0;
+    scroll.setAttribute("role", "region");
+    scroll.setAttribute("aria-label", "Top 8 bracket");
+    scroll.append(bracket);
+    const third = el("ul", undefined, "matchups");
+    const thirdLine = el("li", undefined, "matchup");
+    thirdLine.append(el("strong", "3rd place"), el("span", "SF1 loser v. SF2 loser", "entrant-name"),
+      el("span", "in TBD", "pill room-pill"));
+    third.append(thirdLine);
+    const bracketCard = el("section", undefined, "card");
+    bracketCard.append(el("h1", "Bracket"), scroll, third);
+
+    main.append(podiumCard, firstCard, bracketCard);
+  }
+
   function render() {
     header.hidden = false;
     const brand = el("a", undefined, "brand");
@@ -414,14 +504,16 @@
     const who = el("div", undefined, "current-person");
     who.append(personLabel(person, person.room ? "mod" : "player"));
     const actions = el("div", undefined, "actions");
-    actions.append(button(showingRankings ? "🕒" : "🎉", () => {
-      showingRankings = !showingRankings;
+    const toggle = (name, icon, label) => button(view === name ? "🕒" : icon, () => {
+      view = view === name ? "schedule" : name;
       render();
-      header.querySelector(".actions button").focus();
-    }, showingRankings ? "Schedule" : "Rankings", "icon"), button("→", () => {
+      header.querySelector(".actions ." + name).focus();
+    }, view === name ? "Schedule" : label, "icon " + name);
+    actions.append(toggle("rankings", "🎉", "Rankings"), toggle("playoffs", "🏆", "Playoffs"), button("→", () => {
       localStorage.removeItem(identityName);
       person = undefined;
-      showingRankings = collapsed = false;
+      view = "schedule";
+      collapsed = false;
       login();
       main.querySelector("input").focus();
     }, "Sign out", "icon"));
@@ -429,8 +521,12 @@
     const issues = el("div", [...data.warnings, ...score.errors].join(" · "), "issues");
     issues.setAttribute("role", "status");
     main.replaceChildren(issues);
-    if (showingRankings) {
+    if (view === "rankings") {
       renderRankings();
+      return;
+    }
+    if (view === "playoffs") {
+      renderPlayoffs();
       return;
     }
     const roster = el("details", undefined, "card roster");
