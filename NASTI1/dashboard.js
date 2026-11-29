@@ -411,7 +411,7 @@
   const firstPlayoffs = [[[1, 8], "2019"], [[4, 5], "2017"], [[2, 7], "2013"], [[3, 6], "2011"]];
   const funGames = [[[9, 10], "2009"], [[11, 12, 13, 14], "1000"]];
   const playoffScores = [
-    ["Google", 58, "Jane Sheet", 40],
+    ["Google", 58, "Jane Street", 40],
     ["Delta", 62, "Mitsubishi", 46],
     ["Cox", 60, "Netflix", 34],
     ["Bell", 62, "Lyft", 64],
@@ -511,7 +511,7 @@
     const bracket = el("div", undefined, "bracket");
     bracket.append(
       stage("Quarterfinals", pair(quarter[0], quarter[1]), pair(quarter[2], quarter[3])),
-      stage("Semifinals", pair(box("SF1", semis[0]), box("SF2", semis[1]))),
+      stage("Semifinals", pair(box("SF1", semis[0], "2019"), box("SF2", semis[1], "2017"))),
       stage("Final", box("Final", semiResults.map(result => result.winner || 0))));
     const scroll = el("div", undefined, "bracket-scroll");
     scroll.tabIndex = 0;
