@@ -511,7 +511,7 @@
     const bracket = el("div", undefined, "bracket");
     bracket.append(
       stage("Quarterfinals", pair(quarter[0], quarter[1]), pair(quarter[2], quarter[3])),
-      stage("Semifinals", pair(box("SF1", semis[0], "2019"), box("SF2", semis[1], "2017"))),
+      stage("Semifinals", pair(box("SF1", semis[0], "2019"), box("SF2", semis[1], "2013"))),
       stage("Final", box("Final", semiResults.map(result => result.winner || 0))));
     const scroll = el("div", undefined, "bracket-scroll");
     scroll.tabIndex = 0;
