@@ -407,9 +407,16 @@
   }
 
   // Seeds come from the round-robin ranks, revealed once every game in the last round is scored.
-  // Display only: playoff results are not tracked, so later bracket slots stay "?" with room TBD.
+  // Playoff scores are not in the Scores sheet, so they are listed here by team name; winners advance.
   const firstPlayoffs = [[[1, 8], "2019"], [[4, 5], "2017"], [[2, 7], "2013"], [[3, 6], "2011"]];
   const funGames = [[[9, 10], "2009"], [[11, 12, 13, 14], "1000"]];
+  const playoffScores = [
+    ["Google", 58, "Jane Sheet", 40],
+    ["Delta", 62, "Mitsubishi", 46],
+    ["Cox", 60, "Netflix", 34],
+    ["Bell", 62, "Lyft", 64],
+    ["Adobe", 76, "Honda", 52]
+  ];
 
   function renderPlayoffs() {
     const last = rounds[rounds.length - 1];
@@ -417,18 +424,41 @@
     const { totals, ranks } = Tournament.standings(data.teams, score.results, rounds);
     const seeded = new Map([...ranks].map(([team, rank]) => [rank, team]));
     const teamAt = seed => done ? seeded.get(seed) : undefined;
+    const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
-    const entrant = seed => {
+    // Scores for a two-team game as [first, second], or undefined if not played yet.
+    const playoff = seeds => {
+      const [a, b] = seeds.map(teamAt);
+      if (seeds.length !== 2 || !a || !b) return;
+      for (const [x, xScore, y, yScore] of playoffScores) {
+        if (same(x, a) && same(y, b)) return [xScore, yScore];
+        if (same(x, b) && same(y, a)) return [yScore, xScore];
+      }
+    };
+    const outcome = seeds => {
+      const scores = playoff(seeds);
+      if (!scores || scores[0] === scores[1]) return { scores };
+      const win = scores[0] > scores[1] ? 0 : 1;
+      return { scores, winner: seeds[win], loser: seeds[1 - win] };
+    };
+
+    const entrant = (seed, points, result) => {
       const team = teamAt(seed);
-      const node = el("span", undefined, "entrant" + (team && team === person.assignment ? " mine" : ""));
+      const node = el("span", undefined, "entrant" + (team && team === person.assignment ? " mine" : "") +
+        (result ? " " + result : ""));
       node.append(el("span", seed ? String(seed) : "?", "pill seed"), el("span", team || "?", "entrant-name"));
+      if (points !== undefined) node.append(el("span", String(points), "entrant-score"));
       return node;
+    };
+    const entrants = seeds => {
+      const { scores, winner } = outcome(seeds);
+      return seeds.map((seed, i) => entrant(seed, scores?.[i], winner ? (winner === seed ? "won" : "lost") : ""));
     };
     const matchup = (seeds, room) => {
       const line = el("li", undefined, "matchup");
-      seeds.forEach((seed, i) => {
+      entrants(seeds).forEach((node, i) => {
         if (i) line.append(el("span", "v.", "versus"));
-        line.append(entrant(seed));
+        line.append(node);
       });
       line.append(el("span", "in " + (room || "TBD"), "pill room-pill"));
       return line;
@@ -458,7 +488,7 @@
     const box = (title, seeds, room) => {
       const slot = el("div", undefined, "slot");
       const match = el("div", undefined, "match");
-      match.append(el("span", title + " · " + (room || "TBD"), "match-head"), ...seeds.map(entrant));
+      match.append(el("span", title + " · " + (room || "TBD"), "match-head"), ...entrants(seeds));
       slot.append(match);
       return slot;
     };
@@ -475,20 +505,23 @@
       return node;
     };
     const quarter = firstPlayoffs.map(([seeds, room], i) => box("QF" + (i + 1), seeds, room));
+    const quarterWinners = firstPlayoffs.map(([seeds]) => outcome(seeds).winner || 0);
+    const semis = [quarterWinners.slice(0, 2), quarterWinners.slice(2)];
+    const semiResults = semis.map(outcome);
     const bracket = el("div", undefined, "bracket");
     bracket.append(
       stage("Quarterfinals", pair(quarter[0], quarter[1]), pair(quarter[2], quarter[3])),
-      stage("Semifinals", pair(box("SF1", [0, 0]), box("SF2", [0, 0]))),
-      stage("Final", box("Final", [0, 0])));
+      stage("Semifinals", pair(box("SF1", semis[0]), box("SF2", semis[1]))),
+      stage("Final", box("Final", semiResults.map(result => result.winner || 0))));
     const scroll = el("div", undefined, "bracket-scroll");
     scroll.tabIndex = 0;
     scroll.setAttribute("role", "region");
     scroll.setAttribute("aria-label", "Top 8 bracket");
     scroll.append(bracket);
     const third = el("ul", undefined, "matchups");
-    const thirdLine = el("li", undefined, "matchup");
-    thirdLine.append(el("strong", "3rd place"), el("span", "SF1 loser v. SF2 loser", "entrant-name"),
-      el("span", "in TBD", "pill room-pill"));
+    const losers = semiResults.map(result => result.loser || 0);
+    const thirdLine = matchup(losers, "");
+    thirdLine.prepend(el("strong", "3rd place"));
     third.append(thirdLine);
     const bracketCard = el("section", undefined, "card");
     bracketCard.append(el("h1", "Bracket"), scroll, third);

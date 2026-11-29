@@ -177,6 +177,11 @@ dialog::backdrop { background: #1b1530a0; }
 .matchups:nth-of-type(2) .matchup { background: var(--blue-tint); }
 .entrant { display: inline-flex; align-items: center; gap: .35rem; min-width: 0; font-weight: 700; overflow-wrap: anywhere; }
 .seed { min-width: 1.9rem; text-align: center; background: white; }
+.entrant-score { margin-left: .2rem; padding: 0 .35rem; border-radius: 6px; background: var(--ink); color: white; font: 700 .85rem/1.5 var(--mono); }
+.match .entrant-score { margin-left: auto; }
+.entrant.won .entrant-name { font-weight: 800; }
+.entrant.won .entrant-score { background: #2f7d4a; }
+.entrant.lost { opacity: .55; }
 .versus { font: 700 .8rem var(--mono); }
 .room-pill { margin-left: auto; background: white; }
 .mine .entrant-name, .step.mine strong { text-decoration: underline 3px var(--purple); text-underline-offset: 3px; }
