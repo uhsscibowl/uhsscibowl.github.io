@@ -474,7 +474,7 @@
         if (i) line.append(el("span", "v.", "versus"));
         line.append(node);
       });
-      line.append(el("span", "in " + (room || "TBD"), "pill room-pill"));
+      line.append(el("span", "Room " + (room || "TBD"), "pill room-pill"));
       return line;
     };
 
@@ -505,7 +505,7 @@
     const box = (title, seeds, room) => {
       const slot = el("div", undefined, "slot");
       const match = el("div", undefined, "match");
-      match.append(el("span", title + " · " + (room || "TBD"), "match-head"), ...entrants(seeds));
+      match.append(el("span", "Room " + (room || "TBD"), "match-head"), ...entrants(seeds));
       slot.append(match);
       return slot;
     };
