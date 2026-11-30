@@ -375,7 +375,7 @@
     add(head, "th", "Rank", "col");
     add(head, "th", "Points", "col");
 
-    const { ranks } = Tournament.standings(data.teams, score.results, rounds);
+    const { totals, ranks } = Tournament.standings(data.teams, score.results, rounds);
     const rows = table.createTBody();
     for (const a of data.teams) {
       const row = rows.insertRow();
@@ -427,7 +427,7 @@
   function renderPlayoffs() {
     const last = rounds[rounds.length - 1];
     const done = last && last.games.every(game => score.results.has(Tournament.pairKey(game.a, game.b)));
-    const { ranks } = Tournament.standings(data.teams, score.results, rounds);
+    const { totals, ranks } = Tournament.standings(data.teams, score.results, rounds);
     const seeded = new Map([...ranks].map(([team, rank]) => [rank, team]));
     const teamAt = seed => done ? seeded.get(seed) : undefined;
     const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -470,7 +470,7 @@
       return line;
     };
 
-    const podiumCard = el("section", undefined, "card");
+    const podiumCard = el("section", undefined, "card playoff");
     podiumCard.append(el("h1", "Top three"));
     const podium = el("ol", undefined, "podium");
     for (const place of [2, 1, 3]) {
@@ -486,7 +486,7 @@
       podiumCard.append(el("p", "*determined by round robin scores", "note"));
     }
 
-    const firstCard = el("section", undefined, "card");
+    const firstCard = el("section", undefined, "card playoff");
     firstCard.append(el("h1", "Playoffs"), el("h2", "Top 8"));
     const top = el("ul", undefined, "matchups");
     top.append(...firstPlayoffs.map(([seeds, room]) => matchup(seeds, room)));
@@ -527,7 +527,7 @@
     scroll.setAttribute("role", "region");
     scroll.setAttribute("aria-label", "Top 8 bracket");
     scroll.append(bracket);
-    const bracketCard = el("section", undefined, "card");
+    const bracketCard = el("section", undefined, "card playoff");
     bracketCard.append(el("h1", "Bracket"), scroll);
 
     main.append(podiumCard, firstCard, bracketCard);
