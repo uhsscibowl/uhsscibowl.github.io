@@ -375,7 +375,7 @@
     add(head, "th", "Rank", "col");
     add(head, "th", "Points", "col");
 
-    const { totals, ranks } = Tournament.standings(data.teams, score.results, rounds);
+    const { ranks } = Tournament.standings(data.teams, score.results, rounds);
     const rows = table.createTBody();
     for (const a of data.teams) {
       const row = rows.insertRow();
@@ -411,35 +411,41 @@
   const firstPlayoffs = [[[1, 8], "2019"], [[4, 5], "2017"], [[2, 7], "2013"], [[3, 6], "2011"]];
   const funGames = [[[9, 10], "2009"], [[11, 12, 13, 14], "1000"]];
   const playoffScores = [
-    ["Google", 58, "Jane Street", 40],
-    ["Delta", 62, "Mitsubishi", 46],
-    ["Cox", 60, "Netflix", 34],
-    ["Bell", 62, "Lyft", 64],
-    ["Adobe", 76, "Honda", 52]
+    [["Google", 58], ["Jane Street", 40]],
+    [["Delta", 62], ["Mitsubishi", 46]],
+    [["Cox", 60], ["Netflix", 34]],
+    [["Bell", 62], ["Lyft", 64]],
+    [["Adobe", 76], ["Honda", 52]],
+    [["Exxon", 54], ["Intel", 38], ["Kroger", 32], ["Fisher", -4]],
+    [["Adobe", 30], ["Lyft", 88]],
+    [["Google", 30], ["Delta", 80]],
+    [["Lyft", 52], ["Delta", 26]]
   ];
+  // Final standings, set by the organizers. A trailing "*" points to the podium note.
+  const topThree = ["Lyft", "Delta", "Google*"];
 
   function renderPlayoffs() {
     const last = rounds[rounds.length - 1];
     const done = last && last.games.every(game => score.results.has(Tournament.pairKey(game.a, game.b)));
-    const { totals, ranks } = Tournament.standings(data.teams, score.results, rounds);
+    const { ranks } = Tournament.standings(data.teams, score.results, rounds);
     const seeded = new Map([...ranks].map(([team, rank]) => [rank, team]));
     const teamAt = seed => done ? seeded.get(seed) : undefined;
     const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
-    // Scores for a two-team game as [first, second], or undefined if not played yet.
+    // Scores in seed order, or undefined if the game has not been played yet.
     const playoff = seeds => {
-      const [a, b] = seeds.map(teamAt);
-      if (seeds.length !== 2 || !a || !b) return;
-      for (const [x, xScore, y, yScore] of playoffScores) {
-        if (same(x, a) && same(y, b)) return [xScore, yScore];
-        if (same(x, b) && same(y, a)) return [yScore, xScore];
-      }
+      const teams = seeds.map(teamAt);
+      if (teams.some(team => !team)) return;
+      const game = playoffScores.find(entry => entry.length === teams.length &&
+        teams.every(team => entry.some(([name]) => same(name, team))));
+      return game && teams.map(team => game.find(([name]) => same(name, team))[1]);
     };
     const outcome = seeds => {
       const scores = playoff(seeds);
-      if (!scores || scores[0] === scores[1]) return { scores };
-      const win = scores[0] > scores[1] ? 0 : 1;
-      return { scores, winner: seeds[win], loser: seeds[1 - win] };
+      if (!scores) return {};
+      const best = Math.max(...scores);
+      const leaders = seeds.filter((seed, i) => scores[i] === best);
+      return { scores, winner: leaders.length === 1 ? leaders[0] : undefined };
     };
 
     const entrant = (seed, points, result) => {
@@ -466,16 +472,19 @@
 
     const podiumCard = el("section", undefined, "card");
     podiumCard.append(el("h1", "Top three"));
-    if (!done) podiumCard.append(el("p", "Revealed after every game in Round " + (last ? last.number : "?") + " is scored.", "note"));
     const podium = el("ol", undefined, "podium");
     for (const place of [2, 1, 3]) {
-      const team = teamAt(place);
-      const step = el("li", undefined, "step place-" + place + (team && team === person.assignment ? " mine" : ""));
-      step.append(el("span", ["🥇", "🥈", "🥉"][place - 1], "medal"), el("strong", team || "?"),
-        el("span", team ? totals.get(team) + " pts" : "– pts", "pill"), el("span", String(place), "step-number"));
+      const team = topThree[place - 1];
+      const mine = person.assignment && same(team.replace(/\*$/, ""), person.assignment);
+      const step = el("li", undefined, "step place-" + place + (mine ? " mine" : ""));
+      step.append(el("span", ["🥇", "🥈", "🥉"][place - 1], "medal"), el("strong", team),
+        el("span", String(place), "step-number"));
       podium.append(step);
     }
     podiumCard.append(podium);
+    if (topThree.some(team => team.endsWith("*"))) {
+      podiumCard.append(el("p", "*determined by round robin scores", "note"));
+    }
 
     const firstCard = el("section", undefined, "card");
     firstCard.append(el("h1", "Playoffs"), el("h2", "Top 8"));
@@ -483,7 +492,7 @@
     top.append(...firstPlayoffs.map(([seeds, room]) => matchup(seeds, room)));
     const fun = el("ul", undefined, "matchups");
     fun.append(...funGames.map(([seeds, room]) => matchup(seeds, room)));
-    firstCard.append(top, el("h2", "Just for fun · one game"), fun);
+    firstCard.append(top, el("h2", "For fun"), fun);
 
     const box = (title, seeds, room) => {
       const slot = el("div", undefined, "slot");
@@ -512,19 +521,14 @@
     bracket.append(
       stage("Quarterfinals", pair(quarter[0], quarter[1]), pair(quarter[2], quarter[3])),
       stage("Semifinals", pair(box("SF1", semis[0], "2019"), box("SF2", semis[1], "2013"))),
-      stage("Final", box("Final", semiResults.map(result => result.winner || 0))));
+      stage("Final", box("Final", semiResults.map(result => result.winner || 0), "1000")));
     const scroll = el("div", undefined, "bracket-scroll");
     scroll.tabIndex = 0;
     scroll.setAttribute("role", "region");
     scroll.setAttribute("aria-label", "Top 8 bracket");
     scroll.append(bracket);
-    const third = el("ul", undefined, "matchups");
-    const losers = semiResults.map(result => result.loser || 0);
-    const thirdLine = matchup(losers, "");
-    thirdLine.prepend(el("strong", "3rd place"));
-    third.append(thirdLine);
     const bracketCard = el("section", undefined, "card");
-    bracketCard.append(el("h1", "Bracket"), scroll, third);
+    bracketCard.append(el("h1", "Bracket"), scroll);
 
     main.append(podiumCard, firstCard, bracketCard);
   }
