@@ -431,6 +431,14 @@
     const seeded = new Map([...ranks].map(([team, rank]) => [rank, team]));
     const teamAt = seed => done ? seeded.get(seed) : undefined;
     const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+    // A team name that opens the roster dialog; "?" and unknown names stay plain text.
+    const teamLink = (label, tag = "span", className = "") => {
+      const team = label && data.teams.find(name => same(name, label.replace(/\*$/, "")));
+      if (!team) return el(tag, label || "?", className);
+      const link = button(label, () => showDetails(team, peopleList(teamMembers(team))),
+        "Show " + team + " roster", ("team-link " + className).trim());
+      return link;
+    };
 
     // Scores in seed order, or undefined if the game has not been played yet.
     const playoff = seeds => {
@@ -452,7 +460,7 @@
       const team = teamAt(seed);
       const node = el("span", undefined, "entrant" + (team && team === person.assignment ? " mine" : "") +
         (result ? " " + result : ""));
-      node.append(el("span", seed ? String(seed) : "?", "pill seed"), el("span", team || "?", "entrant-name"));
+      node.append(el("span", seed ? String(seed) : "?", "pill seed"), teamLink(team, "span", "entrant-name"));
       if (points !== undefined) node.append(el("span", String(points), "entrant-score"));
       return node;
     };
@@ -477,7 +485,7 @@
       const team = topThree[place - 1];
       const mine = person.assignment && same(team.replace(/\*$/, ""), person.assignment);
       const step = el("li", undefined, "step place-" + place + (mine ? " mine" : ""));
-      step.append(el("span", ["🥇", "🥈", "🥉"][place - 1], "medal"), el("strong", team),
+      step.append(el("span", ["🥇", "🥈", "🥉"][place - 1], "medal"), teamLink(team, "strong"),
         el("span", String(place), "step-number"));
       podium.append(step);
     }
