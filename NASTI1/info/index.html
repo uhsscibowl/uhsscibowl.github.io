@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NASTI 1</title>
+  <meta name="description" content="The first Novice Amalgam SciBowl Tournament in Irvine (NASTI 1) will be held Saturday, November 28th, 2026 at UCI.">
+  <link rel="icon" href="../../favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,400..800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+  <main>
+
+    <!-- ============ HERO ============ -->
+    <section class="hero" aria-labelledby="title">
+      <h1 id="title" class="hero-title">
+        NASTI<span class="hero-num" aria-label="1">1</span>
+      </h1>
+
+      <p class="hero-expansion">
+        the first
+        <span class="acro"><b>N</b>ovice</span>
+        <span class="acro acro-blue"><b>A</b>malgam</span>
+        <span class="acro"><b>S</b>ciBowl</span>
+        <span class="acro"><b>T</b>ournament</span>
+        <span class="acro">in <b>I</b>rvine</span>
+      </p>
+
+      <div class="hero-date" aria-label="Saturday, November 28th, 2026">
+        <div class="cal-rings" aria-hidden="true"><i></i><i></i></div>
+        <p class="cal-dow">Saturday</p>
+        <p class="cal-month">Nov</p>
+        <p class="cal-day">28</p>
+        <p class="cal-year">2026</p>
+      </div>
+
+      <figure class="hero-photo">
+        <img src="assets/team.jpg" width="1400" height="598"
+             alt="Members of the University High School Science Bowl team at the 2026 MIT Science Bowl Invitational (left to right: Stephanie Yang, Priya Kim-Ozaeta, Timothy Chen, and Carl Liu)">
+        <figcaption>University High School at the 2026 MIT Science Bowl Invitational <span class="credit">— Toby Wei</span></figcaption>
+        <span class="sticker-free"><span>100%</span><b>free</b></span>
+      </figure>
+
+      <div class="hero-facts">
+        <div class="fact fact-where">
+          <span class="fact-label">Where</span>
+          <p class="fact-big">UCI School of Business 1</p>
+          <p class="fact-small"><a href="https://maps.app.goo.gl/jtk9ThYBP89dT5X88" target="_blank" rel="noopener">4291 Pereira Drive, Irvine, CA 92697</a></p>
+        </div>
+        <div class="fact fact-when">
+          <span class="fact-label">When</span>
+          <ol class="timeline">
+            <li><b>9 AM</b> check-in</li>
+            <li><b>12 PM</b> free lunch</li>
+            <li><b>5 PM</b> awards ceremony</li>
+            <li><b>8 PM</b> optional dinner @ UTC</li>
+          </ol>
+          <p class="fact-small">(informal scrimming between 5 and 8)</p>
+        </div>
+      </div>
+    </section>
+
+    <!--
+      Each block below is a <section class="round"> styled like a Science Bowl
+      question: round-tag (type · category · format), question, ANSWER.
+      To add info later (schedule, rules, FAQ…), copy one and change the text.
+    -->
+
+    <!-- ============ ABOUT (toss-up) ============ -->
+    <section class="round round-about" aria-labelledby="about-q">
+      <p class="round-tag"><span class="tag-type">Toss-up</span><span>Math</span><span>Short answer</span></p>
+
+      <h2 id="about-q" class="q-text">How much prior experience is required?</h2>
+
+      <p class="q-answer about-answer">
+        <span class="answer-label">ANSWER:</span>
+        <b>ZERO</b>
+        <span class="answer-accept">(ACCEPT: YOU DON’T NEED TO HAVE PLAYED SCIENCE BOWL BEFORE)</span>
+      </p>
+
+      <p class="about-lead">
+        NASTI 1 is an <b>in-person Science Bowl invitational</b> for <b>emerging teams</b> near Irvine, California.
+      </p>
+
+      <p class="about-body">
+        We want players with less experience to <b>learn, compete, and get to know students from other schools.</b>
+        We hope to expand the competitiveness of our local regional competitions, so more middle- and high-school
+        students in the area can experience <b>the thrill of Science Bowl!</b> Zero prior experience is required.
+      </p>
+    </section>
+
+    <!-- ============ AMALGAM (bonus) ============ -->
+    <section class="round round-amalgam" aria-labelledby="amalgam-a">
+      <p class="round-tag"><span class="tag-type tag-bonus">Bonus</span><span>Vocabulary</span><span>Short answer</span></p>
+
+      <p class="q-stem">
+        What does Amalgam (the A in NASTI 1) mean?
+      </p>
+
+      <h2 id="amalgam-a" class="q-answer amalgam-answer">
+        <span class="answer-label">ANSWER:</span>
+        <b>YOUR TEAM IS A MIX</b>
+      </h2>
+
+      <ol class="choices">
+        <li><span class="choice-letter">1</span> <span>You tell us your <b>past Science Bowl experience</b>.</span></li>
+        <li><span class="choice-letter">2</span> <span>You tell us your <b>1–3 best subjects</b>.</span></li>
+        <li><span class="choice-letter">3</span> <span><b>The night before</b>, Claude balances the teams.</span></li>
+        <li><span class="choice-letter">4</span> <span>You compete alongside <b>students from different schools</b>.</span></li>
+      </ol>
+
+      <!-- Mixing diagram: color = school, shape = best subject.
+           Shapes double as letters: right triangle = N, triangle = A, circle = S, square = T
+           (same as the favicon). Each school is lopsided; Claude deals one of each per team. -->
+      <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+        <symbol id="s-n" viewBox="0 0 24 24"><polygon points="3,3 3,21 21,21"/></symbol>
+        <symbol id="s-a" viewBox="0 0 24 24"><polygon points="12,2.5 22,20.5 2,20.5"/></symbol>
+        <symbol id="s-s" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/></symbol>
+        <symbol id="s-t" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18"/></symbol>
+      </svg>
+
+      <div class="mixer" aria-hidden="true">
+        <div class="mixer-col">
+          <span class="mixer-label">schools</span>
+          <div class="pod">
+            <svg class="p"><use href="#s-a"/></svg><svg class="p"><use href="#s-a"/></svg>
+            <svg class="p"><use href="#s-a"/></svg><svg class="p"><use href="#s-s"/></svg>
+          </div>
+          <div class="pod">
+            <svg class="b"><use href="#s-n"/></svg><svg class="b"><use href="#s-s"/></svg>
+            <svg class="b"><use href="#s-s"/></svg><svg class="b"><use href="#s-t"/></svg>
+          </div>
+          <div class="pod">
+            <svg class="o"><use href="#s-n"/></svg><svg class="o"><use href="#s-n"/></svg>
+            <svg class="o"><use href="#s-t"/></svg><svg class="o"><use href="#s-t"/></svg>
+          </div>
+        </div>
+        <div class="mixer-arrow"><span>Claude</span></div>
+        <div class="mixer-col">
+          <span class="mixer-label">teams</span>
+          <div class="pod">
+            <svg class="o"><use href="#s-n"/></svg><svg class="p"><use href="#s-a"/></svg>
+            <svg class="p"><use href="#s-s"/></svg><svg class="o"><use href="#s-t"/></svg>
+          </div>
+          <div class="pod">
+            <svg class="o"><use href="#s-n"/></svg><svg class="p"><use href="#s-a"/></svg>
+            <svg class="b"><use href="#s-s"/></svg><svg class="b"><use href="#s-t"/></svg>
+          </div>
+          <div class="pod">
+            <svg class="b"><use href="#s-n"/></svg><svg class="p"><use href="#s-a"/></svg>
+            <svg class="b"><use href="#s-s"/></svg><svg class="o"><use href="#s-t"/></svg>
+          </div>
+        </div>      </div>
+    </section>
+
+    <!-- ============ REGISTER (toss-up) ============ -->
+    <section class="round round-register" id="register" aria-labelledby="register-h">
+      <p class="round-tag"><span class="tag-type">Toss-up</span><span>Discord</span><span>Multiple choice</span></p>
+      <h2 id="register-h" class="register-h">To register, send a <b>Discord DM</b> to either&nbsp;of:</h2>
+
+      <ul class="contacts">
+        <li class="contact">
+          <span class="choice-letter">W</span>
+          <div>
+            <p class="contact-name">Ferris Li</p>
+            <p class="contact-school">Northwood High School ’27</p>
+          </div>
+          <code class="handle" title="Discord username">ferris.wheel</code>
+        </li>
+        <li class="contact">
+          <span class="choice-letter">X</span>
+          <div>
+            <p class="contact-name">Timothy Chen</p>
+            <p class="contact-school">University High School ’27</p>
+          </div>
+          <code class="handle" title="Discord username">timothyc.</code>
+        </li>
+      </ul>
+    </section>
+
+    <!-- ============ ORGANIZERS (bonus) ============ -->
+    <section class="round round-org" aria-labelledby="org-q">
+      <p class="round-tag"><span class="tag-type tag-bonus">Bonus</span><span>Sponsors</span><span>Multiple choice</span></p>
+
+      <h2 id="org-q" class="q-stem">Which of the following organizations are behind NASTI 1?</h2>
+
+      <ol class="logo-choices">
+        <li class="logo-choice logo-dark">
+          <span class="choice-letter">W</span>
+          <img src="assets/uhs.png" width="800" height="176" alt="University High School">
+        </li>
+        <li class="logo-choice logo-dark">
+          <span class="choice-letter">X</span>
+          <img src="assets/nhs.png" width="900" height="152" alt="Northwood High School">
+        </li>
+        <li class="logo-choice logo-light">
+          <span class="choice-letter">Y</span>
+          <img class="logo-square" src="assets/schist.jpg" width="357" height="357" alt="SCHIST logo">
+        </li>
+        <li class="logo-choice logo-light logo-all">
+          <span class="choice-letter">Z</span>
+          <span class="all-text">ALL</span>
+        </li>
+      </ol>
+
+      <p class="q-answer org-answer">
+        <span class="answer-label">ANSWER:</span>
+        <b>Z) ALL</b>
+      </p>
+
+      <p class="org-text">
+        NASTI 1 is being organized by members of the <b>University and Northwood High School Science Bowl teams</b>.
+        NASTI 1 is a mirror of the
+        <a href="https://docs.google.com/document/d/1ZSC_nDlJElKl_C_q0osDb3rH__JqSQ9CUjB4f3GX59s/edit?usp=sharing" target="_blank" rel="noopener">Season Commencing Hunter Invitational Scibowl Tournament (SCHIST)</a>
+        and will reuse its questions with permission.
+      </p>
+    </section>
+
+  </main>
+
+</body>
+</html>

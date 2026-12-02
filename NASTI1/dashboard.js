@@ -5,7 +5,7 @@
   const title = document.querySelector("#dialog-title");
   const body = document.querySelector("#dialog-body");
   const keyName = "nasti1-key", identityName = "nasti1-identity";
-  let data, rounds, person, key, batch, expires, score, games, refresh, expiryTimer;
+  let data, rounds, person, key, batch, expires, score, games, refresh;
   let loading = false, generation = 0;
   let roundIndex = 0, view = "schedule", collapsed = false;
 
@@ -51,19 +51,6 @@
     localStorage.removeItem(keyName);
     key = person = data = rounds = score = games = batch = expires = undefined;
     clearInterval(refresh);
-    clearTimeout(expiryTimer);
-  }
-
-  function checkExpiry() {
-    if (!expires) return;
-    clearTimeout(expiryTimer);
-    const remaining = expires - Date.now();
-    if (remaining > 0) {
-      expiryTimer = setTimeout(checkExpiry, Math.min(remaining, 2_147_483_647));
-      return;
-    }
-    forget();
-    gate("Tournament access expired");
   }
 
   async function fetchCSV(kind) {
@@ -103,13 +90,8 @@
         gate("Incorrect access key or damaged roster");
         return;
       }
-      if (decoded.expires <= Date.now()) {
-        forget();
-        gate("Tournament access expired");
-        return;
-      }
+      // Access never expires; `expires` only checks that static.csv and scores.csv are from the same publish.
       expires = decoded.expires;
-      checkExpiry();
       const nextData = batch === decoded.batch ? data : Tournament.readStatic(decoded.csv);
       if (!nextData) {
         forget();
@@ -148,10 +130,7 @@
       else login();
     } catch (error) {
       if (session !== generation) return;
-      if (expires && expires <= Date.now()) {
-        forget();
-        gate("Tournament access expired");
-      } else if (person && !main.querySelector(".gate")) {
+      if (person && !main.querySelector(".gate")) {
         main.querySelector(".issues").textContent = error.message;
       } else gate(error.message);
     } finally {
@@ -544,7 +523,7 @@
   function render() {
     header.hidden = false;
     const brand = el("a", undefined, "brand");
-    brand.href = "../";
+    brand.href = "info/";
     brand.append(logo(32));
     const who = el("div", undefined, "current-person");
     who.append(personLabel(person, person.room ? "mod" : "player"));
@@ -612,7 +591,6 @@
     }
     load();
     refresh = setInterval(load, 60_000);
-    document.addEventListener("visibilitychange", checkExpiry);
   } catch (error) {
     gate(error.message);
   }
