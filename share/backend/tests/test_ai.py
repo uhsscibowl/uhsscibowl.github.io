@@ -27,14 +27,17 @@ def db(tmp_path, monkeypatch):
     return d
 
 
-REPLY = json.dumps({"verdict": "Major Issues", "feedback": "The fall time is $\\sqrt{40/9.8}$ seconds.", "also_accept": ["2.02"]})
+REPLY = json.dumps({"verdict": "Major Issues", "feedback": "The fall time is $\\sqrt{40/9.8}$ seconds.",
+                    "answer": "$\\frac{10\\sqrt{2}}{7}$", "also_accept": []})
 
 
 def test_check_streams_and_saves(db, monkeypatch):
     calls = []
 
-    def fake_call(model, m, system, user, image=None, temperature=0.2, max_tokens=1500, on_text=None):
+    def fake_call(model, m, system, user, image=None, temperature=0.2, max_tokens=1500, on_text=None, on_thought=None):
         calls.append(model)
+        if on_thought:
+            on_thought("Fall time t = sqrt(2h/g).")
         if model == "openai/gpt-oss-120b":
             raise ai.ModelFailed("429")
         for i in range(0, len(REPLY), 7):
@@ -49,7 +52,9 @@ def test_check_streams_and_saves(db, monkeypatch):
     assert st["done"] and not st["error"]
     assert calls[:2] == ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
     row = db.one("SELECT * FROM questions WHERE id = 'q1aaaaaa'")
-    assert row["check_verdict"] == "Major Issues" and json.loads(row["check_also_accept"]) == ["2.02"]
+    assert row["check_verdict"] == "Major Issues" and json.loads(row["check_also_accept"]) == []
+    assert row["check_model"] == "openai/gpt-oss-20b" and row["check_thoughts"].startswith("Fall time")
+    assert json.loads(row["check_answer"]) == "$\\frac{10\\sqrt{2}}{7}$"
     assert row["check_type"] == "BONUS" and row["check_subcategory"] == "Mechanics" and row["check_neg_bait"] == 0.15
     assert ai.person_usage(db, 1)["tokens"] == 3400
     assert shared.get(ai.check_state_key("q1aaaaaa"))["done"]

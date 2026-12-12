@@ -137,8 +137,9 @@ DEFAULT_SETTINGS = {
     # silently for about a minute before its first word (measured December 2026).
     "ai_order_check": ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b", "gemma-4-31b-it", "gemma-4-26b-a4b-it"],
     "ai_order_visual": ["qwen/qwen3.8-27b", "gemma-4-31b-it", "gemma-4-26b-a4b-it"],
-    "ai_model_classify": "gemini-decision-1",
-    "ai_model_review": "gemini-4-hydrogen",
+    # Classification and packet review also try their models in order (older settings hold one name).
+    "ai_model_classify": ["gemini-decision-1"],
+    "ai_model_review": ["gemini-4-hydrogen"],
     # Allowances (free tiers, checked December 2026) and the fraction at which each guard trips.
     "allowances": {
         "turso_storage_bytes": 5_000_000_000,

@@ -136,6 +136,15 @@ def put_discord(request: Request, data: dict = Body(default={})):
     return {"discord": d}
 
 
+@app.put("/api/me/grade")
+def put_grade(request: Request, data: dict = Body(default={})):
+    me = me_of(request)
+    require_person(me)
+    g = grade_of(data.get("grade"))
+    get_db().run("UPDATE people SET grade = ? WHERE id = ?", g, me.id)
+    return {"grade": g}
+
+
 @app.get("/api/directory")
 def directory(request: Request):
     me_of(request)
@@ -732,6 +741,29 @@ def set_author(qid: str, request: Request, data: dict = Body(default={})):
     return {"ok": True}
 
 
+@app.post("/api/prompt")
+def ai_prompt(request: Request, data: dict = Body(default={})):
+    """The site's own prompt with the question(s) filled in, for pasting into any AI chat:
+    kind "check" with a question (from the editor, saved or not) or packet_ids; kind "parse"."""
+    me = me_of(request)
+    require_person(me)
+    P = prompts.get()
+    if data.get("kind") == "parse":
+        return {"text": P.parse + "\n\n=== RAW TEXT ===\n(paste the questions here)\n"}
+    level = data.get("level") if data.get("level") in ("HS", "MS") else "HS"
+    if data.get("question"):
+        q, _ = clean(data["question"])
+        return {"text": P.check + "\n\n=== QUESTION ===\n" + ai.check_payload(q, level) + "\n"}
+    db = get_db()
+    pkts = export_packets(db, me, [int(x) for x in data.get("packet_ids") or []])
+    items = []
+    for p in pkts:
+        items += [ai.check_payload(q, p["level"]) for q in p["questions"] if has_content(q)]
+    head = ("\n\n=== QUESTIONS ===\nCheck each of the following questions separately, as above, and output a JSON array "
+            "with one object per question, in order.\n")
+    return {"text": P.check + head + "\n".join(items) + "\n"}
+
+
 @app.post("/api/questions/snippet")
 def snippet(request: Request, data: dict = Body(default={})):
     me_of(request)
@@ -878,6 +910,14 @@ def import_parse(request: Request, kind: str = Form("text"), text: str = Form(""
                 s["q"]["image"] = images[s["image_path"]]
         return {"rows": staged, "source": "zip"}
     content = data.decode("utf-8", "replace") if data else text
+    # the paste-parsing prompt's output, made by any AI chat (see /api/prompt)
+    if content.strip()[:1] == "[" or content.strip().startswith("```"):
+        try:
+            items = ai.extract_json(content, "[")
+            if isinstance(items, list) and items and all(isinstance(x, dict) and "stem" in x for x in items):
+                return {"rows": importer.ai_rows(items), "source": "json"}
+        except ValueError:
+            pass
     if name.endswith(".csv") or kind == "csv":
         return {"rows": importer.rows_to_staged(importer.read_csv_text(content)), "source": "csv"}
     if name.endswith(".tex") or kind == "tex" or re.search(r"\\(TossUp|Bonus)(MC|Visual)?\s*[\[{]", content):
@@ -1382,6 +1422,13 @@ def demote(pid: int, request: Request):
 def put_settings(request: Request, data: dict = Body(default={})):
     require_admin(me_of(request))
     db = get_db()
+    models = data.get("ai_models", all_settings(db)["ai_models"])
+    if not isinstance(models, dict) or not all(isinstance(m, dict) and m.get("provider") in ("google", "groq")
+                                               for m in models.values()):
+        raise ApiError(400, "bad_setting")
+    for k in ("ai_order_check", "ai_order_visual", "ai_model_classify", "ai_model_review"):
+        if k in data and (not isinstance(data[k], list) or not data[k] or any(x not in models for x in data[k])):
+            raise ApiError(400, "bad_setting")
     for k, v in data.items():
         if k in ADMIN_SETTINGS:
             set_setting(db, k, v)

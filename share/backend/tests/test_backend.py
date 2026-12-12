@@ -256,6 +256,19 @@ def test_import_and_move(client):
     assert len(tq) == 12 and all(not q["stem"] for q in tq)
     w = c.post("/api/export/check", json={"packet_ids": [a]}, headers=H(cap)).json()["warnings"]
     assert w and w[0]["warnings"]
+    # prompts for outside AI chats, and their JSON output pasted back in
+    txt = c.post("/api/prompt", json={"kind": "check", "packet_ids": [a]}, headers=H(cap)).json()["text"]
+    assert "=== QUESTIONS ===" in txt and txt.count('{"level": ') == 12
+    one = c.post("/api/prompt", json={"kind": "check", "question": p["questions"][2]}, headers=H(cap)).json()["text"]
+    assert "=== QUESTION ===" in one
+    assert "=== RAW TEXT ===" in c.post("/api/prompt", json={"kind": "parse"}, headers=H(cap)).json()["text"]
+    pasted = '```json\n[{"type": "TOSS-UP", "subject": "Physics", "kind": "SA", "stem": "What is 2+2?", "answer": "4"}]\n```'
+    rows = c.post("/api/import/parse", data={"text": pasted}, headers=H(cap)).json()
+    assert rows["source"] == "json" and rows["rows"][0]["q"]["answer"] == "4"
+    # own grade; model orders must name known models
+    assert c.put("/api/me/grade", json={"grade": "11"}, headers=H(cap)).json()["grade"] == "11"
+    assert c.put("/api/admin/settings", json={"ai_order_check": ["junk"]}, headers=H(c.admin)).status_code == 400
+    assert c.put("/api/admin/settings", json={"ai_model_review": ["gemini-4-hydrogen"]}, headers=H(c.admin)).status_code == 200
 
 
 # ------------------------------------------------------------ PDF (inside the Modal image)

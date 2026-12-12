@@ -1,14 +1,10 @@
-# Welcome to Roundshare
+# Welcome
 
-Schools in the roundshare take turns writing Science Bowl packets for each other. This site is where that happens: you write questions, your captains put them into packets, and finished packets go out as PDFs.
-
-The examples on this page are the real screens, filled with a sample packet by **ctimothy** (a captain at University) and **yrc** (a student at Wayzata). Click around as much as you like. Anything that would change something (saving, publishing, deleting) just shakes red instead.
-
-This page opens by itself the first time you sign in. To see it again, press <i class="fa-solid fa-circle-question"></i> at the top right.
+Schools take turns writing Science Bowl packets for each other :) This site makes that as easy as possible for students and captains.
 
 ## Signing in
 
-Your captain gives you a code of ten letters and digits. Type or paste it into the boxes; you're signed in as soon as the last box fills. Keep the code to yourself. If you lose it, your captain can give you a new one, and the old one stops working right away.
+Your captain should have given you a ten-character alphanumeric code. Keep the code to yourself. If you lose it, your captain can give you a new one, and the old one stops working.
 
 <div data-demo="signin"></div>
 
@@ -16,40 +12,40 @@ Your captain gives you a code of ten letters and digits. Type or paste it into t
 
 The first tab shows packets in three groups: your school's, packets other schools have shared with you, and published packets (sorted by season). Each card shows the school, the difficulty, any tags, and how many questions have text compared with the number of slots, so `12/14` means two slots are still empty. <i class="fa-solid fa-lock"></i> means published.
 
-The checkbox on a card selects it, so you can do something to several packets at once, like downloading them together.
-
 <div data-demo="shelf"></div>
 
 ## Writing questions
 
-This is the editor. The list on the left is the packet in reading order: a purple `TU` for each toss-up, with its bonus `B` indented underneath. Click a question to open it on the right.
+This is the question editor.
 
 <div data-demo="editor" data-q="1"></div>
 
 At the right end of each row:
 
-* <span class="badge major">–</span> means the question isn't finished: it has no text, or its answer isn't complete.
-* <span class="badge"></span> means it hasn't been checked by the AI yet, or it changed after its last check.
+* <span class="badge major">–</span> means the question isn't finished.
+* <span class="badge"></span> means it hasn't been checked by the AI yet.
 * <span class="badge verified">✓</span>, <span class="badge minor">!</span> and <span class="badge major">!!</span> are the AI's verdicts: nothing found, minor issues, major issues.
 * <span class="dot"></span> means you've changed it but haven't saved.
 
-Drag rows to reorder them. A thin amber line between two rows warns about the order, for example two toss-ups in a row, or a toss-up and bonus on different subjects; hover over it to see which. Under the list, `+TU`, `+B` and `+TU/B` add questions after the one you're on, <i class="fa-solid fa-right-left"></i> moves the selected questions to another packet, and <i class="fa-solid fa-trash"></i> deletes them. Shift-click selects a range of rows, and Ctrl-click picks out several.
+All AI use is optional, and it's for when your captain gets really lazy one week. You can still publish packets and do everything without clicking the AI button.
+
+Drag rows to reorder them. A thin amber line between two rows warns about the order, for example two toss-ups in a row, or a toss-up and bonus on different subjects. `shift`-click selects a range of questions, and `ctrl`-click picks out several individually.
 
 ### The question
 
-Along the top of a question, pick toss-up or bonus, the subject (type into the <i class="fa-solid fa-pen"></i> box for anything that isn't one of the six), and a subcategory. Below that, pick the kind of question:
+Along the top of a question are toss-up or bonus, the subject (type into the <i class="fa-solid fa-pen"></i> box for a nonstandard subject), and a subcategory. Below that, pick the kind of question:
 
 * **SA**, short answer
 * **MC**, multiple choice
 * **Identify**, as in "Identify all of the following three…"
 * **Order**, as in "Order the following four…"
-* **Visual**, a visual bonus with a picture and parts A, B, C… (bonuses only)
+* **Visual**, a visual bonus with a picture and parts A, B, C…
 
-For multiple choice, fill in W, X, Y and Z and click the circle next to the right one. The pill underneath shows the answer the way it will be printed. If the automatic capitals come out wrong (say, `RRNA` instead of `rRNA`), click the pill and type it yourself.
+For multiple choice, fill in W, X, Y and Z and click the circle next to the right one. The pill underneath shows the answer the way it will be printed. If the automatic capitalization goes wrong (say, `RRNA` instead of `rRNA`), click the pill and type it yourself.
 
 <div data-demo="editor" data-q="3"></div>
 
-For Identify and Order, put one item in each box. Enter starts a new item below. For Identify, tick the right items; tick none for `NONE`. For Order, drag the numbered chips underneath into the right order, or type the digits (`231`). The grip on the left of each item (<i class="fa-solid fa-grip-vertical"></i>) moves the item itself, and the answer follows it.
+For Identify and Order, put one item in each box. Enter starts a new item below. For Identify, tick the right items; tick none for `NONE`. For Order, drag the numbered chips underneath into the right order, or type the digits (`231`). The grip on the left of each item (<i class="fa-solid fa-grip-vertical"></i>) moves the item itself, and the answer will update automatically.
 
 <div data-demo="editor" data-q="2"></div>
 
@@ -59,15 +55,15 @@ The small icons under a question hold the extras: <i class="fa-regular fa-note-s
 
 Math goes between dollar signs as LaTeX, like `$x^2 + 1$`. Typing `$` gives you both signs with the cursor in between. The buttons under the text box help:
 
-* <i class="fa-solid fa-square-root-variable"></i> opens a box where you type LaTeX, such as `\frac{1}{9}`, and see it drawn as you go. Enter puts it in. <i class="fa-solid fa-circle-info"></i> links to everything KaTeX can draw.
-* <i class="fa-solid fa-flask"></i> does the same for chemistry. Type it the way you'd write it: `H2SO4`, `Cu^2+`, `Fe2O3 + 3Zn -> 2Fe + 3ZnO`. <i class="fa-solid fa-circle-info"></i> links to the mhchem guide.
-* <i class="fa-solid fa-volume-high"></i> adds `(read: …)` after the selected text. The moderator reads what's in there instead of the symbols.
+* <i class="fa-solid fa-square-root-variable"></i> opens a box where you type LaTeX, such as `\frac{1}{9}`, and see it drawn as you go. Enter puts it in.
+* <i class="fa-solid fa-flask"></i> does the same for chemistry. Type it the way you'd write it: `H2SO4`, `Cu^2+`, `Fe2O3 + 3Zn -> 2Fe + 3ZnO`.
+* <i class="fa-solid fa-volume-high"></i> adds `(read: …)` after the selected text.
 
 Try the first two on the charged-particles question below.
 
 <div data-demo="editor" data-q="5"></div>
 
-Little amber pills appear under a question when something doesn't follow the usual conventions: a formula that should be in `\ce`, a unit written as a symbol (write "4 meters per second"), an answer that isn't in capitals, and so on. Click one to jump to it. Pills marked <i class="fa-solid fa-bolt"></i> fix themselves when clicked. You can turn the pills off in Settings.
+Little amber pills appear under a question when something doesn't follow the usual conventions: a formula that should be in `\ce`, a unit written as a symbol (write "4 meters per second"), an answer that isn't in capitals, and so on. Click one to jump to it. Pills marked <i class="fa-solid fa-bolt"></i> fix themselves when clicked. You can turn these off in Settings.
 
 <i class="fa-solid fa-eye"></i> shows the question the way the moderator will see it.
 
@@ -77,15 +73,16 @@ Nothing is saved until you press **Save** or Ctrl+S. If someone else saved the s
 
 ## The AI check
 
-On a saved question, <i class="fa-solid fa-wand-magic-sparkles"></i> (or Ctrl+Enter) asks an AI to look it over. It looks for anything that would make the question wrong or open to a challenge, then for formatting problems. It never rewrites your question. Its answer appears as it's written, and you can keep working on other questions in the meantime.
+On a saved question, <i class="fa-solid fa-wand-magic-sparkles"></i> (or `ctrl+enter`) asks an AI to look it over. It looks for anything that would make the question wrong or open to a challenge, then for formatting problems. It never rewrites your question.
 
 The chitin question below has already been checked. Here's what each piece means:
 
 * **Minor Issues** is the verdict. The paragraph under it says what the AI found.
-* **Cell Biology** is a suggested subcategory. A subject change (like `Bio → Phys`) or a toss-up/bonus change shows up the same way. Click one to apply it.
-* **+ POLY-N-ACETYLGLUCOSAMINE** is another correct answer the AI thinks you should accept. Clicking it adds it to the accepted answers. For a calculation, this might be a rounded value such as `+ 2.02`.
-* **0.15**, at the top right, is the **neg bait**: how likely a strong player is to buzz in early and get it wrong because of how the question is worded, from 0 to 1. Around 0.4 or more means something late in the question changes what's being asked. For example, "How many zeros are at the end of 10 factorial plus 14 factorial?" tempts people to buzz after "10 factorial". It only applies to toss-ups and doesn't affect the verdict.
-* **RR** is the AI's guess at the round this question suits: RR (round robin, most teams know it), Early, Mid or Late DE (double elimination, harder as it goes).
+* <i class="fa-solid fa-bolt"></i> **Cell Biology** is a suggested subcategory. A subject change (like `Bio → Phys`) or a toss-up/bonus change shows up the same way. Click one to apply it. If your answer is missing or wrong, the AI's answer shows up the same way too, and clicking it fills it in.
+* **+ POLY-N-ACETYLGLUCOSAMINE** is another correct answer the AI thinks you should accept. Clicking it adds it to the accepted answers. Answers have to be exact unless the question asks for rounding, so the AI won't suggest accepting a rounded number.
+* On the right: <i class="fa-solid fa-brain"></i> shows the AI's reasoning (it streams there while the check runs), <i class="fa-solid fa-copy"></i> copies the result, and the gray pill names the model that answered.
+* **0.15**, at the top right, is the **neg bait** (only for toss-ups): how likely a strong player is to buzz in early and get it wrong because of how the question is worded, from 0 to 1. Around 0.4 or more means something late in the question changes what's being asked. For example, "How many zeros are at the end of 10 factorial plus 14 factorial?" tempts people to buzz after "10 factorial".
+* **RR** is the AI's guess at the round this question suits: RR or Early, Mid or Late DE.
 
 <div data-demo="editor" data-q="1"></div>
 
@@ -93,11 +90,15 @@ You can check one question a minute, with a daily allowance. The ring on the but
 
 ## Moving questions
 
-**Move questions** under the list opens every other packet you can edit. Drag a saved question onto one to move it there.
+**Move** under the list opens every other packet you can edit. Drag a saved question out of the list and drop it onto one to move it there; the list opens by itself once you drag out.
 
 ## Importing questions
 
 <i class="fa-solid fa-file-import"></i> in a packet's top bar brings in questions you already have. Paste them in any format (from a Google Doc, an email or a PDF), or drop in a CSV, a ZIP exported from this site, a Word document, or a text file. Nothing gets added right away. Every question shows up for review first, editable like any other, with red and amber pills on the ones that look like duplicates or didn't come through cleanly. <i class="fa-solid fa-wand-magic-sparkles"></i> hands the messy ones to the AI. Pick the packet at the top right and press **Import**.
+
+If you'd rather use your own AI chat, <i class="fa-solid fa-robot"></i> copies the instructions this site gives its AI. Paste them into the chat with your questions, then paste the chat's reply here.
+
+The same <i class="fa-solid fa-robot"></i> sits in a question's <i class="fa-solid fa-ellipsis"></i> menu and in the download window: it copies the AI check's instructions together with that question or the whole packet, which helps when you've used up today's checks.
 
 ## Downloading
 

@@ -27,7 +27,8 @@ const QUESTIONS = () => {
   return [
     Q("TOSS-UP", "Biology", "SA", "What polymer is most responsible for strengthening the cell walls of fungi and the exoskeletons of arthropods?", [],
       "CHITIN (read: KAI-TIN)", { check: { verdict: "Minor Issues", feedback: "Correct as written. A strong player may give the chemical name instead, poly-N-acetylglucosamine, so accept it.",
-        also_accept: ["POLY-N-ACETYLGLUCOSAMINE"], subcategory: "Cell Biology", neg_bait: 0.15, difficulty: "RR" } }),
+        also_accept: ["POLY-N-ACETYLGLUCOSAMINE"], subcategory: "Cell Biology", neg_bait: 0.15, difficulty: "RR", model: "openai/gpt-oss-120b",
+        thoughts: "The key is CHITIN. Fungal cell walls are mainly chitin, a polymer of N-acetylglucosamine, so the answer is right. A player could name the polymer chemically; that is equally correct and should be accepted." } }),
     Q("BONUS", "Biology", "ORDER", "Order the following three phases of mitosis from earliest to latest.", ["Telophase", "Prophase", "Anaphase"], "231",
       { subcategory: "Cell Biology", by: YRC, check: { verdict: "Verified", difficulty: "RR" } }),
     Q("TOSS-UP", "Earth and Space", "MC", "Which of the following moons of Jupiter is most volcanically active?",

@@ -27,9 +27,14 @@ def fake_ai():
     from roundshare import ai
     os.environ.setdefault("GEMINI_API_KEY", "fake")
     reply = json.dumps({"verdict": "Minor Issues", "feedback": "The answer should be exact: $\\frac{10\\sqrt{2}}{7}$ seconds.\n\n"
-                        "House style: write \"20-meter-tall\".", "also_accept": ["2.02"]})
+                        "House style: write \"20-meter-tall\".", "answer": "$\\frac{10\\sqrt{2}}{7}$", "also_accept": []})
+    thoughts = "The rock falls 20 meters from rest, so t = sqrt(2h/g) = sqrt(40/9.8), which is not 2 exactly. " * 3
 
-    def call(model, m, system, user, image=None, temperature=0.2, max_tokens=1500, on_text=None):
+    def call(model, m, system, user, image=None, temperature=0.2, max_tokens=1500, on_text=None, on_thought=None):
+        for i in range(0, len(thoughts), 20):
+            time.sleep(0.03)
+            if on_thought:
+                on_thought(thoughts[:i + 20])
         for i in range(0, len(reply), 12):
             time.sleep(0.05)
             if on_text:

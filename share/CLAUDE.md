@@ -22,7 +22,7 @@ share/
 │   ├── ScienceBowl.py, ScienceBowl.cls   CSV <-> TeX converter and LaTeX class (owner-supplied; edit with care)
 │   ├── manage.py, ci.py, diag.py, dev.py, setup.ps1, modal.ps1
 │   └── tests/
-└── docs/   AIPrompts.md and Subcategories.json (loaded at deploy), Commands.md, NewText.md
+└── docs/   AIPrompts.md and Subcategories.json (loaded at deploy), Commands.md
 ```
 
 * **Turso** (libSQL) holds all text. **Modal** runs the API and jobs; a Modal Volume holds images,
@@ -78,7 +78,7 @@ share/
   Gemini 4 Hydrogen, one per captain per day, 20 site-wide.
 * Export: CSV (standard columns + author, difficulty, neg_bait, check), TeX ZIP (`Main.tex` + class +
   `Packets/*.tex` + images), PDF (compiled in the TeX image, cached on the Volume for published packets).
-  PDF options: logo, top text, font (10), size, paper, toss-up and bonus colors, color on/off, Discord names,
+  PDF options: logo, info text, font (10), size, paper, toss-up and bonus colors, color on/off, Discord names,
   IDs, date (`\PacketDate`). The ZIP download is the TeX project (uploads to Overleaf as is).
 
 ## UI rules (from the owner)
@@ -87,8 +87,12 @@ share/
   corners and pills; no gradients, glass or decorative animation (a loading spinner and the red shake
   of a refused button are fine). American English.
 * **As little text as possible.** Any visible string longer than two words must be approved by the owner:
-  approved strings are listed in `docs/NewText.md` (with the §14 strings below); add new ones there as
-  *pending* and don't ship them until approved.
+  the approved strings are listed below. Ask the owner in chat before shipping a new one (there is no
+  pending list), then add it below once approved.
+* Refused input: the button shakes red and the fields at fault get a red outline (`shake(button, fields)`).
+* AI: every check records its model and reasoning (shown behind a button); the check also suggests an answer.
+  A question's ⋯ menu, the export window and the import window copy the site's own prompt (`/api/prompt`)
+  for use in any AI chat; the import box accepts that chat's JSON reply.
 * Every button with an async action turns purple with a spinner and blocks the page until it finishes
   (`busy()` in `js/dom.js`); refused client-side input shakes the button red (`shake()`).
 * The tutorial (`tutorial.md`) is the one place where long text is expected; the owner edits it.
@@ -111,7 +115,8 @@ share/
 `Search` · `Invalid packet order` · `No questions yet` · `Code not recognized` · `Wrap chemical formula in \ce` ·
 `Add pronunciation guide` · `Number of items doesn't match question text` · `Answers use capitals` ·
 `Write units in words` · `Unsupported character removed` · `Couldn't parse` · `Daily tokens per student` ·
-`Daily tokens site-wide` · plus everything in `docs/NewText.md`.
+`Daily tokens site-wide` · `Copy CSV row` · `Moved to {packet}` · `Set as default` · `Reset to default` ·
+`Remove from school` · `Captain reviews used` · `Save before checking`.
 
 ## Working on it
 

@@ -1,29 +1,77 @@
 // People (spec §2): the school roster; captains add students and manage them.
 import { api } from "./api.js";
 import { directory, state } from "./app.js";
-import { ask, btn, clear, closePop, confirm, dialog, download, errText, fail, h, icon, popover, showCode, toast } from "./dom.js";
-
-const GRADES = ["", "6", "7", "8", "9", "10", "11", "12", "unc"];
+import { ask, btn, clear, confirm, copyText, dialog, download, errText, fail, h, icon, showCode, toast } from "./dom.js";
+import { GRADES, myGrade } from "./settings.js";
 
 export async function peopleScreen(panel) {
   const me = state.me;
   const cap = me.person.role === "captain";
   const r = await api.get("/api/school");
   const reload = () => peopleScreen(panel);
-  const gradeSel = (p) => h("select.box", { disabled: !cap || p.role !== "student", title: "Grade", onchange: async (e) => {
-    try { await api.patch(`/api/people/${p.id}`, { grade: e.target.value || null }); } catch (er) { fail(er); }
+  const picked = new Set();
+  const gradeSel = (p) => p.id === me.person.id ? myGrade(me) : h("select.box", { disabled: !cap || p.role !== "student", title: "Grade", onchange: async (e) => {
+    try { await api.patch(`/api/people/${p.id}`, { grade: e.target.value || null }); toast("Saved", "ok", 900); } catch (er) { fail(er); }
   } }, GRADES.map((g) => h("option", { value: g, selected: (p.grade || "") === g }, g || "–")));
-  const actions = (p) => cap && p.role === "student" ? btn("btn icon flat sm", "ellipsis", null, "More", (e) => popover(e.currentTarget, h("div.menu",
-    h("button", { type: "button", onclick: async () => { closePop(); const u = await ask(null, "Username", p.username); if (u && u !== p.username) { try { await api.patch(`/api/people/${p.id}`, { username: u.trim().toLowerCase() }); reload(); } catch (er) { fail(er); } } } }, icon("pen"), "Rename"),
-    h("button", { type: "button", onclick: async () => { closePop(); if (await confirm("The old code stops working")) { try { showCode((await api.post(`/api/people/${p.id}/code`)).code, p.username); } catch (er) { fail(er); } } } }, icon("key"), "New code"),
-    h("button", { type: "button", onclick: async () => { closePop(); const d = await ask(p.username, "Discord"); if (d) { try { await api.post(`/api/people/${p.id}/promote`, { discord: d }); reload(); } catch (er) { fail(er); } } } }, icon("star"), "Make captain"),
-    h("button", { type: "button", onclick: async () => { closePop(); if (await confirm(`Remove ${p.username}?`)) { try { await api.post(`/api/people/${p.id}/remove`); reload(); } catch (er) { fail(er); } } } }, icon("user-minus"), "Remove"),
-    h("button", { type: "button", onclick: async () => { closePop(); if (await confirm(`Delete ${p.username}?`, null, "purple")) { try { await api.del(`/api/people/${p.id}`); reload(); } catch (er) { fail(er); } } } }, icon("trash"), "Delete")))) : null;
+  const ib = (ic, title, fn) => btn("btn flat sm icon fw", ic, null, title, fn);
+  const students = r.people.filter((p) => cap && p.role === "student");
 
-  const table = h("table.grid", h("tbody", r.people.map((p) => h("tr" + (p.id === me.person.id ? ".me" : ""),
-    h("td", p.role === "captain" ? h("span", { title: "Captain" }, icon("star"), " ") : null, h("b", p.username)),
-    h("td", p.discord ? h("span.mono.soft", icon("comment"), " ", p.discord) : null),
-    h("td", gradeSel(p)), h("td.n", actions(p))))));
+  // one person, or every picked person, at a time
+  const run = async (ids, fn) => { for (const id of ids) { try { await fn(id); } catch (e) { fail(e); break; } } };
+  const name = (id) => r.people.find((p) => p.id === id)?.username || "";
+  const ops = {
+    codes: async (ids) => {
+      if (!(await confirm("The old code stops working"))) return;
+      const out = [];
+      await run(ids, async (id) => out.push({ username: name(id), code: (await api.post(`/api/people/${id}/code`)).code }));
+      if (out.length) codesDialog(out);
+    },
+    remove: async (ids) => {
+      if (!(await confirm(null, names(ids)))) return;
+      await run(ids, (id) => api.post(`/api/people/${id}/remove`));
+      directory(true); reload();
+    },
+    del: async (ids) => {
+      if (!(await confirm(null, names(ids), "purple"))) return;
+      await run(ids, (id) => api.del(`/api/people/${id}`));
+      directory(true); reload();
+    },
+  };
+  const names = (ids) => h("div.row", ids.map((id) => h("span.pill.sm", name(id))));
+  const actions = (p) => cap && p.role === "student" ? h("span.acts",
+    ib("pen", "Rename", async () => { const u = await ask(null, "Username", p.username); if (u && u !== p.username) { try { await api.patch(`/api/people/${p.id}`, { username: u.trim().toLowerCase() }); reload(); } catch (er) { fail(er); } } }),
+    ib("key", "New code", () => ops.codes([p.id])),
+    ib("star", "Make captain", async () => { const d = await ask(p.username, "Discord"); if (d) { try { await api.post(`/api/people/${p.id}/promote`, { discord: d }); reload(); } catch (er) { fail(er); } } }),
+    ib("door-open", "Remove from school", () => ops.remove([p.id])),
+    ib("trash", "Delete", () => ops.del([p.id]))) : null;
+
+  const bulk = h("div.row.bulk", { hidden: true });
+  const drawBulk = () => {
+    bulk.hidden = !picked.size;
+    const ids = [...picked];
+    clear(bulk, h("span.pill.sm", String(ids.length)),
+      h("select.box", { title: "Grade", onchange: async (e) => {
+        const g = e.target.value === "-" ? null : e.target.value;
+        await run(ids, (id) => api.patch(`/api/people/${id}`, { grade: g }));
+        reload();
+      } }, h("option", { value: "", disabled: true, selected: true }, "Grade"), GRADES.map((g) => h("option", { value: g || "-" }, g || "–"))),
+      ib("key", "New code", () => ops.codes(ids)),
+      ib("door-open", "Remove from school", () => ops.remove(ids)),
+      ib("trash", "Delete", () => ops.del(ids)));
+  };
+  const allBox = h("input", { type: "checkbox", title: "All", onchange: (e) => {
+    students.forEach((p) => (e.target.checked ? picked.add(p.id) : picked.delete(p.id)));
+    table.querySelectorAll("input.pick").forEach((c) => (c.checked = e.target.checked));
+    drawBulk();
+  } });
+
+  const table = h("table.grid.people",
+    cap && students.length ? h("thead", h("tr", h("th", allBox), h("th", { colspan: 4 }, bulk))) : null,
+    h("tbody", r.people.map((p) => h("tr" + (p.id === me.person.id ? ".me" : ""),
+      cap && students.length ? h("td", p.role === "student" ? h("input.pick", { type: "checkbox", onchange: (e) => { e.target.checked ? picked.add(p.id) : picked.delete(p.id); drawBulk(); } }) : null) : null,
+      h("td", p.role === "captain" ? h("span", { title: "Captain" }, icon("star"), " ") : null, h("b", p.username)),
+      h("td", p.discord ? h("span.mono.soft", icon("comment"), " ", p.discord) : null),
+      h("td", gradeSel(p)), h("td.n", actions(p))))));
 
   let addBox = null, deleted = null;
   if (cap) {
@@ -57,15 +105,16 @@ export async function peopleScreen(panel) {
       })))));
   }
   clear(panel, h("div.toolbar", h("span.pill", icon("school"), r.school?.name || ""), h("span.pill.sm", { title: "Members" }, icon("users"), String(r.people.length))),
-    h("div.editor", { style: { gridTemplateColumns: cap ? "1fr minmax(260px, 340px)" : "1fr" } }, table, cap ? h("div.col", addBox, deleted) : null));
+    h("div.editor", { style: { gridTemplateColumns: cap ? "1fr minmax(260px, 340px)" : "1fr" } }, h("div", { style: { overflowX: "auto" } }, table), cap ? h("div.col", addBox, deleted) : null));
 }
 
-function codesDialog(people) {
+/** New codes: "username [code]" per line, plus CSV and copy. */
+export function codesDialog(people) {
   const csv = "username,code\n" + people.map((p) => `${p.username},${p.code}`).join("\n") + "\n";
-  const d = dialog(h("table.grid", h("tbody", people.map((p) => h("tr", h("td", h("b", p.username)), h("td", h("span.codebox", p.code)))))),
+  const d = dialog(h("div.codes", people.map((p) => [h("b", p.username), h("span.codebox", p.code)])),
     h("p.soft", "Will not be shown again"),
     h("div.actions",
       btn("btn", "file-csv", "CSV", "Download CSV", () => download(new Blob([csv], { type: "text/csv" }), "codes.csv")),
-      btn("btn", "copy", null, "Copy", () => { navigator.clipboard.writeText(csv); toast("Copied", "ok"); }),
+      btn("btn", "copy", null, "Copy", () => copyText(csv)),
       btn("btn solid icon", "check", null, "Done", () => d.close())));
 }

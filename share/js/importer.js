@@ -1,7 +1,7 @@
 // Import (spec §8): files or pasted text -> staging (edited with the normal card) -> Import.
 import { api } from "./api.js";
 import { state } from "./app.js";
-import { btn, clear, dialog, errText, fail, h, icon, seg, toast, toggle } from "./dom.js";
+import { btn, clear, copyText, dialog, errText, fail, h, icon, seg, toast, toggle } from "./dom.js";
 import { Editor } from "./editor.js";
 import { SUBJECTS, canon, convertText, newId } from "./text.js";
 
@@ -64,7 +64,6 @@ function sourceStep(body, next) {
   drop.addEventListener("dragleave", () => drop.classList.remove("over"));
   drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); if (e.dataTransfer.files[0]) take(e.dataTransfer.files[0]); });
   const go = btn("btn solid", "arrow-right", null, "Next", async () => {
-    go.disabled = true;
     try {
       const fd = new FormData();
       fd.append("text", ta.value);
@@ -73,10 +72,12 @@ function sourceStep(body, next) {
       const r = await api.post("/api/import/parse", fd);
       next(r.rows, r.source, ta.value);
     } catch (e) { fail(e); }
-    go.disabled = false;
   });
   clear(body, h("div.col", h("div.row", { style: { alignItems: "stretch" } }, h("div", { style: { flex: "0 0 220px" } }, drop), h("div.grow", ta)),
-    h("div.actions", go)));
+    h("div.actions",
+      // the parsing prompt, for formatting the questions in any AI chat first; its JSON reply can be pasted here
+      btn("btn icon", "robot", null, "AI prompt", async () => { try { await copyText((await api.post("/api/prompt", { kind: "parse" })).text); } catch (e) { fail(e); } }),
+      h("span.grow"), go)));
 }
 
 let mammothLoading = null;

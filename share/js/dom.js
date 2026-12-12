@@ -30,43 +30,63 @@ function add(el, kids) {
 // ---------------------------------------------------------------- busy buttons
 // A click handler that returns a promise turns its button purple with a spinner (same width) and
 // blocks the whole page until the promise settles, so nothing else can be clicked meanwhile.
-let busyCount = 0;
-const busyEls = new Set();
+// Each busy job remembers how many pausing dialogs were open when it started: a dialog opened by a busy
+// handler (e.g. a confirmation) pauses the jobs below it and stays usable, and a job started inside
+// that dialog blocks the page again until it finishes.
+const jobs = new Set();          // {el, level}
+let starting = 0, pausers = 0;
 const blocker = () => document.getElementById("blocker") || document.body.appendChild(Object.assign(document.createElement("div"), { id: "blocker" }));
-export async function busy(el, promise) {
-  busyCount++;
-  if (el) { busyEls.add(el); el.disabled = true; el.classList.add("busy"); }
-  document.body.classList.add("busy-all");
-  blocker();
+function sync() {
+  let on = false;
+  for (const j of jobs) { const live = j.level >= pausers; if (live) on = true; j.el?.classList.toggle("busy", live); }
+  document.body.classList.toggle("busy-all", on);
+  if (on) blocker();
+}
+export async function busy(el, promise, level = pausers) {
+  const job = { el, level };
+  jobs.add(job);
+  if (el) el.disabled = true;
+  sync();
   try { return await promise; } finally {
-    if (el) { busyEls.delete(el); el.classList.remove("busy"); el.disabled = false; }
-    if (--busyCount === 0) document.body.classList.remove("busy-all");
+    jobs.delete(job);
+    if (el) { el.classList.remove("busy"); el.disabled = false; }
+    sync();
   }
 }
-/** A dialog opened by a busy handler (e.g. a confirmation) must stay usable: pause the busy state. */
 function pause() {
-  if (!busyCount) return () => {};
-  const held = [...busyEls];
-  held.forEach((b) => b.classList.remove("busy"));
-  document.body.classList.remove("busy-all");
-  return () => {
-    held.filter((b) => busyEls.has(b)).forEach((b) => b.classList.add("busy"));
-    if (busyCount) document.body.classList.add("busy-all");
-  };
+  if (!jobs.size && !starting) return () => {};
+  pausers++; sync();
+  return () => { pausers--; sync(); };
 }
 function busyWrap(el, fn) {
   return (e) => {
     if (document.body.classList.contains("busy-all")) { e.preventDefault(); return; }
-    const r = fn(e);
-    if (r && typeof r.then === "function") busy(el, r);
+    const level = pausers;
+    starting++;
+    let r;
+    try { r = fn(e); } finally { starting--; }
+    if (r && typeof r.then === "function") busy(el, r, level);
   };
 }
-/** Input that JS refused: the button turns red and shakes. */
-export function shake(el) {
-  el.classList.remove("shake");
-  void el.offsetWidth;
-  el.classList.add("shake");
-  setTimeout(() => el.classList.remove("shake"), 700);
+/** Input that JS refused: the button turns red and shakes; `fields` (inputs) get a red outline until edited. */
+export function shake(el, ...fields) {
+  if (el) {
+    el.classList.remove("shake");
+    void el.offsetWidth;
+    el.classList.add("shake");
+    setTimeout(() => el.classList.remove("shake"), 700);
+  }
+  for (const f of fields.flat()) {
+    if (!f) continue;
+    f.classList.add("bad");
+    const off = () => { f.classList.remove("bad"); f.removeEventListener("input", off); f.removeEventListener("change", off); };
+    f.addEventListener("input", off); f.addEventListener("change", off);
+  }
+}
+
+/** Copy text and say so. */
+export async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); toast("Copied", "ok", 1200); } catch { toast("Failed", "bad"); }
 }
 
 export const icon = (name, style = "solid") => h(`i.fa-${style}.fa-${name}`, { "aria-hidden": "true" });
@@ -153,28 +173,42 @@ export function showCode(code, who) {
 }
 
 // ---------------------------------------------------------------- popover menus
-let openPop = null;
+let openPop = null, popAnchor = null;
 export function popover(anchor, content) {
   closePop();
-  const r = anchor.getBoundingClientRect();
   const p = h("div.pop", content);
-  // fixed to the viewport, inside the topmost open dialog if there is one (dialogs sit above the page)
+  // fixed to the viewport, inside the topmost open dialog if there is one (dialogs sit above the page);
+  // it follows its anchor when the page scrolls
   p.style.position = "fixed";
-  p.style.top = `${Math.min(r.bottom + 6, window.innerHeight - 60)}px`;
-  p.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - 380))}px`;
   const dialogs = [...document.querySelectorAll("dialog[open]")];
   (dialogs[dialogs.length - 1] || document.body).append(p);
-  openPop = p;
+  openPop = p; popAnchor = anchor;
+  placePop();
+  window.addEventListener("scroll", placePop, true);
+  window.addEventListener("resize", placePop);
   setTimeout(() => document.addEventListener("click", outside, true), 0);
   return p;
+}
+export function placePop() {
+  if (!openPop || !popAnchor) return;
+  const r = popAnchor.getBoundingClientRect(), w = openPop.offsetWidth;
+  openPop.style.top = `${Math.max(8, Math.min(r.bottom + 6, window.innerHeight - 60))}px`;
+  openPop.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - w - 12))}px`;
 }
 function outside(e) { if (openPop && !openPop.contains(e.target)) closePop(); }
 // Escape closes an open popover only, not the dialog underneath it
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && openPop) { e.preventDefault(); e.stopPropagation(); closePop(); } }, true);
 export function closePop() {
   if (openPop) openPop.remove();
-  openPop = null;
+  openPop = null; popAnchor = null;
   document.removeEventListener("click", outside, true);
+  window.removeEventListener("scroll", placePop, true);
+  window.removeEventListener("resize", placePop);
+}
+
+/** SortableJS with the site's drag style: no browser drag image or move cursor; items slide in place. */
+export function sortable(el, opts) {
+  return window.Sortable && window.Sortable.create(el, { animation: 150, forceFallback: true, fallbackOnBody: true, fallbackTolerance: 3, ...opts });
 }
 
 /** Type-to-search picker.  options: [{key, label, icon}] ; onPick(option). */

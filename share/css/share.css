@@ -265,7 +265,6 @@ button.busy::after {
   position: absolute; left: 50%; top: 50%; width: 1em; height: 1em; margin: -.5em 0 0 -.5em; text-align: center;
   animation: spin 1s steps(8) infinite;
 }
-button.busy { min-height: 2.1em; min-width: 2.4em; }
 @keyframes spin { to { transform: rotate(360deg); } }
 #blocker { display: none; }
 body.busy-all #blocker { display: block; position: fixed; inset: 0; z-index: 1000; cursor: progress; }
@@ -299,10 +298,8 @@ dialog .col + .col { margin-top: 2px; }
 dialog.tutorial-dialog { width: min(1180px, 97vw); max-width: 97vw; height: 94vh; max-height: 94vh; padding: 0; overflow: hidden; display: flex; flex-direction: column; }
 dialog.tutorial-dialog[open] { display: flex; }
 .tutorial-close { position: absolute; top: 10px; right: 14px; z-index: 2; }
-.tutorial-scroll { flex: 1; overflow-y: auto; padding: 28px 0 40px; scrollbar-width: thin; scrollbar-color: var(--purple) var(--purple-tint); }
-.tutorial-scroll::-webkit-scrollbar { width: 12px; }
-.tutorial-scroll::-webkit-scrollbar-track { background: var(--purple-tint); border-radius: 999px; margin: 18px 0; }
-.tutorial-scroll::-webkit-scrollbar-thumb { background: var(--purple); border-radius: 999px; border: 3px solid var(--purple-tint); }
+.tutorial-scroll { flex: 1; overflow-y: auto; padding: 28px 0 40px; }
+.tutorial-scroll::-webkit-scrollbar-track { margin: 18px 0; }
 .tutorial .demo { margin: 1em -2vw; padding: 12px; border: 2px dashed var(--purple); border-radius: var(--r-lg); background: var(--paper); }
 .tutorial .demo .panel, .tutorial .demo-panel { min-height: 0; }
 .tutorial .demo .rail { position: static; max-height: 420px; }
@@ -313,7 +310,7 @@ dialog.tutorial-dialog[open] { display: flex; }
 .tutorial h1 { font-size: 2.2rem; margin: 0 0 .4em; letter-spacing: -.02em; }
 .tutorial h2 { margin: 1.6em 0 .4em; padding-top: .6em; border-top: 2px dashed var(--grey-tint); }
 .tutorial h3 { margin: 1.2em 0 .3em; }
-.tutorial img { display: block; max-width: 100%; border: var(--line); border-radius: var(--r); margin: .8em 0; }
+.tutorial p > img, .tutorial > img { display: block; max-width: 100%; border: var(--line); border-radius: var(--r); margin: .8em 0; }
 .tutorial code { font-family: var(--mono); background: var(--well); border-radius: 6px; padding: .05em .35em; font-size: .9em; }
 .tutorial blockquote { margin: 1em 0; padding: .6em 1em; border-left: 6px solid var(--purple); background: var(--purple-tint); border-radius: 0 var(--r) var(--r) 0; }
 .tutorial table { border-collapse: collapse; }
@@ -328,3 +325,67 @@ dialog.tutorial-dialog[open] { display: flex; }
 dialog .picker .list { position: static; margin-top: 6px; }
 /* live examples in the tutorial get the full width of the popup */
 .tutorial .demo { margin-left: calc(-1 * clamp(0px, 3vw, 40px)); margin-right: calc(-1 * clamp(0px, 3vw, 40px)); }
+
+/* ---------------------------------------------------------------- December 2026 round 4 */
+/* scrollbars: themed, rounded, with no arrow buttons (Chromium draws arrows whenever the standard
+   scrollbar-width/-color properties are set, so those are only used where ::-webkit-scrollbar is unknown) */
+::-webkit-scrollbar { width: 12px; height: 12px; }
+::-webkit-scrollbar-track { background: var(--purple-tint); border-radius: 999px; }
+::-webkit-scrollbar-thumb { background: var(--purple); border-radius: 999px; border: 3px solid var(--purple-tint); }
+::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+::-webkit-scrollbar-corner { background: transparent; }
+dialog ::-webkit-scrollbar-track, .pop ::-webkit-scrollbar-track, dialog::-webkit-scrollbar-track { margin: 10px 0; }
+@supports not selector(::-webkit-scrollbar) { * { scrollbar-width: thin; scrollbar-color: var(--purple) var(--purple-tint); } }
+
+/* refused input: the fields at fault get a red outline until edited; unsaved admin fields too */
+.box.bad, select.bad, .chips.bad, .seg.bad { border-color: var(--red) !important; box-shadow: 0 0 0 2px var(--red-tint); }
+.box.unsaved { border-color: var(--red); box-shadow: 0 0 0 2px var(--red-tint); }
+
+/* icons in buttons take a full text line, so icon-only buttons are as tall as labelled ones */
+.btn i[class*="fa-"], .seg > button i[class*="fa-"], .toggle i[class*="fa-"] { line-height: inherit; }
+.fa-spinner.spinning, .bigspin .fa-spinner, .badge.spin .fa-spinner { animation: spin 1s steps(8) infinite; }
+.bigspin { font-size: 2rem; color: var(--purple); display: grid; place-items: center; }
+
+/* admin: sections pack into columns with no gaps under short ones */
+.masonry { columns: 420px; column-gap: 14px; }
+.masonry td .sub { font-size: .8rem; color: var(--ink-soft); }
+.masonry td select.box { max-width: 9.5em; }
+.masonry > .section { break-inside: avoid; margin-bottom: 14px; }
+.masonry .section > h3 .btn { font-size: .8rem; }
+td.nw, td.acts { white-space: nowrap; }
+td.acts { width: 1%; }
+.scrollx { overflow-x: auto; }
+.order { display: grid; gap: .3rem; justify-items: start; }
+.orderchips { width: 100%; }
+.order select.sm { padding: .15em .4em; font-size: .85rem; }
+
+/* people: codes as "username [code]", bulk actions */
+.codes { display: grid; grid-template-columns: auto auto; gap: 8px 14px; align-items: center; justify-content: start; }
+table.people .bulk { gap: .3rem; }
+table.people th:first-child, table.people td:first-child:has(input) { width: 1%; }
+table.people input[type="checkbox"] { width: 1.1rem; height: 1.1rem; accent-color: var(--blue); }
+
+/* settings: TU / B pills in the chosen colors open the color picker */
+.colorpick { position: relative; cursor: pointer; display: inline-flex; }
+.colorpick input[type="color"] { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; border: 0; padding: 0; }
+.colorpill { color: var(--white); }
+
+/* editor */
+.qcard > .editable:has(> .col > .panels):not(:has(.panels > :not([hidden]))) { display: none; }
+.cardfoot .extras { margin: 0; }
+.partlint:empty { display: none; }
+.pop:has(.texpop) { max-width: min(92vw, 880px); }
+.texprev { min-height: 2.6em; min-width: 260px; max-height: 40vh; overflow: auto; }
+.thoughts { font: .8rem/1.45 var(--mono); white-space: pre-wrap; color: var(--ink-soft); background: var(--well); border-radius: 10px; padding: 8px 10px; max-height: 16em; overflow: auto; }
+.dl-original { justify-self: start; }
+
+/* dragging: no browser drag image; inside the rail items slide in place, outside it the question floats */
+.sortable-fallback { opacity: 0 !important; }
+body.drag-out .sortable-fallback { opacity: .92 !important; background: var(--white); border: var(--line); border-radius: 10px; box-shadow: 0 6px 0 -2px var(--purple-tint); }
+body.drag-out .rail li.sortable-ghost { opacity: .3; }
+.sortable-ghost { background: var(--blue-tint) !important; }
+body.drag-out .drawer .target { padding-block: .7em; border-color: var(--blue); }
+.drawer .target:has(li) { background: var(--blue-tint); padding-block: 1em; }
+.btn.flat.on { background: var(--purple-tint); }
+.parts > .btn { align-self: flex-start; }
+.sortable-fallback { list-style: none; }

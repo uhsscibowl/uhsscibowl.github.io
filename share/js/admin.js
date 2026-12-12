@@ -1,8 +1,21 @@
 // Admin dashboard (spec §12): schools, captains, people, community packets, limits, meters, AI settings.
 import { api } from "./api.js";
-import { ask, btn, clear, confirm, fail, h, icon, seg, shake, showCode, toast } from "./dom.js";
+import { ask, btn, clear, confirm, dialog, fail, h, icon, seg, shake, showCode, sortable, toast } from "./dom.js";
 
 const GIB = 1024 ** 3;
+
+/** A small form in a popup: fields with a validity test; ✓ submits, and bad fields are outlined red. */
+function formDialog(title, fields, submit) {
+  const ok = btn("btn solid icon", "check", null, "Confirm", async () => {
+    const bad = fields.filter((f) => f.ok && !f.ok()).map((f) => f.el);
+    if (bad.length) { shake(ok, bad); return; }
+    try { if ((await submit()) !== false) d.close(); } catch (e) { fail(e); }
+  });
+  const d = dialog(h("h2", title), h("form.col", { onsubmit: (e) => { e.preventDefault(); ok.click(); } }, fields.map((f) => f.el), h("button", { type: "submit", hidden: true })),
+    h("div.actions", btn("btn icon", "xmark", null, "Cancel", () => d.close()), ok));
+  setTimeout(() => fields[0]?.el.focus?.(), 0);
+  return d;
+}
 
 export async function adminScreen(panel) {
   const s = await api.get("/api/admin");
@@ -19,63 +32,66 @@ export async function adminScreen(panel) {
   const ib = (ic, title, fn) => btn("btn flat sm icon fw", ic, null, title, fn);   // fixed-width icon buttons
   const USER = /^[a-z]{3,10}$/, DISCORD = /^[a-z0-9_.]{2,32}$/;
 
-  // schools
-  const newSchool = h("input.box", { placeholder: "School" });
-  let newLevel = "HS";
+  const addSchool = () => {
+    const name = h("input.box", { placeholder: "School" });
+    let level = "HS";
+    formDialog(icon("school"), [{ el: name, ok: () => !!name.value.trim() },
+      { el: seg([{ value: "HS", label: "HS" }, { value: "MS", label: "MS" }], level, (v) => (level = v)) }],
+    async () => { await api.post("/api/admin/schools", { name: name.value.trim(), level }); reload(); });
+  };
   const schools = h("section.section", h("h3", icon("school"), "Schools"),
     h("table.grid", h("tbody", s.schools.map((x) => h("tr", { style: x.active ? null : { opacity: ".55" } },
       h("td", h("b", x.name)),
       h("td", seg([{ value: "HS", label: "HS" }, { value: "MS", label: "MS" }], x.level || "HS", act((v) => api.patch(`/api/admin/schools/${x.id}`, { level: v })), "sm")),
-      h("td.n", { title: "Members" }, icon("users"), " ", x.people), h("td.n", { title: "Packets" }, icon("layer-group"), " ", x.packets),
-      h("td.n",
+      h("td.n.nw", { title: "Members" }, icon("users"), " ", x.people), h("td.n.nw", { title: "Packets" }, icon("layer-group"), " ", x.packets),
+      h("td.n.acts",
         ib("pen", "Rename", act(async () => { const n = await ask(null, "School", x.name); if (n) await api.patch(`/api/admin/schools/${x.id}`, { name: n }); })),
         ib(x.active ? "power-off" : "rotate-left", x.active ? "Deactivate" : "Reactivate", act(() => api.patch(`/api/admin/schools/${x.id}`, { active: !x.active }))),
-        !x.people && !x.packets ? ib("trash", "Delete", act(async () => { if (await confirm(`Delete ${x.name}?`)) await api.del(`/api/admin/schools/${x.id}`); })) : null))))),
-    h("div.row", newSchool, seg([{ value: "HS", label: "HS" }, { value: "MS", label: "MS" }], "HS", (v) => (newLevel = v), "sm"),
-      btn("btn solid icon", "plus", null, "Add school", (e) => {
-        if (!newSchool.value.trim()) { shake(e.currentTarget); return; }
-        return act(() => api.post("/api/admin/schools", { name: newSchool.value, level: newLevel }))();
-      })));
+        !x.people && !x.packets ? ib("trash", "Delete", act(async () => { if (await confirm(`Delete ${x.name}?`)) await api.del(`/api/admin/schools/${x.id}`); })) : null))))));
+  schools.querySelector("h3").append(h("span.grow"), btn("btn solid icon sm", "plus", null, "Add school", addSchool));
 
   const personActions = (p, captain) => [
     ib("pen", "Rename", act(async () => { const n = await ask(null, "Username", p.username); if (n) await api.patch(`/api/people/${p.id}`, { username: n.toLowerCase() }); })),
     captain ? ib("comment", "Discord", act(async () => { const n = await ask(null, "Discord", p.discord || ""); if (n) await api.patch(`/api/people/${p.id}`, { discord: n }); })) : null,
     ib("key", "New code", async () => { if (await confirm("The old code stops working")) { try { showCode((await api.post(`/api/people/${p.id}/code`)).code, p.username); } catch (e) { fail(e); } } }),
     captain ? ib("user-minus", "Demote", act(async () => { if (await confirm(`Demote ${p.username}?`)) await api.post(`/api/admin/people/${p.id}/demote`); })) : null,
-    p.school_id ? ib("door-open", "Remove", act(async () => { if (await confirm(`Remove ${p.username}?`)) await api.post(`/api/people/${p.id}/remove`); })) : null,
+    p.school_id ? ib("door-open", "Remove from school", act(async () => { if (await confirm(`Remove ${p.username}?`)) await api.post(`/api/people/${p.id}/remove`); })) : null,
     ib("trash", "Delete", act(async () => { if (await confirm(`Delete ${p.username}?`, null, "purple")) await api.del(`/api/people/${p.id}`); })),
   ];
 
   // captains
-  const cu = h("input.box", { placeholder: "Username", size: 10 }), cd = h("input.box", { placeholder: "Discord", size: 14 });
-  const cg = newGrade();
-  let cs = null;
-  const capSchool = schoolSel(null, (v) => (cs = v));
-  const captains = h("section.section", h("h3", icon("star"), "Captains"),
-    h("table.grid", h("tbody", s.captains.map((p) => h("tr", h("td", h("b", p.username)), h("td", schoolName(p.school_id)),
-      h("td.mono.soft", p.discord || ""), h("td", gradeSel(p)), h("td.n", personActions(p, true)))))),
-    h("div.row", capSchool, cu, cd, cg, btn("btn solid icon", "plus", null, "Add captain", async (e) => {
-      const u = cu.value.trim().toLowerCase(), d = cd.value.trim().toLowerCase();
-      if (!cs || !USER.test(u) || !DISCORD.test(d)) { shake(e.currentTarget); return; }
-      try { const r = await api.post("/api/admin/captains", { school_id: cs, username: u, discord: d, grade: cg.value || null }); showCode(r.code, u); reload(); }
-      catch (er) { fail(er); }
-    })));
+  const addCaptain = () => {
+    let cs = null;
+    const sel = schoolSel(null, (v) => (cs = v), "School");
+    const cu = h("input.box", { placeholder: "Username" }), cd = h("input.box", { placeholder: "Discord" }), cg = newGrade();
+    formDialog(icon("star"), [{ el: sel, ok: () => !!cs }, { el: cu, ok: () => USER.test(cu.value.trim().toLowerCase()) },
+      { el: cd, ok: () => DISCORD.test(cd.value.trim().toLowerCase()) }, { el: cg }],
+    async () => {
+      const u = cu.value.trim().toLowerCase();
+      const r = await api.post("/api/admin/captains", { school_id: cs, username: u, discord: cd.value.trim().toLowerCase(), grade: cg.value || null });
+      reload(); showCode(r.code, u);
+    });
+  };
+  const captains = h("section.section", h("h3", icon("star"), "Captains", h("span.grow"), btn("btn solid icon sm", "plus", null, "Add captain", addCaptain)),
+    h("div.scrollx", h("table.grid", h("tbody", s.captains.map((p) => h("tr",
+      h("td", h("b", p.username), h("div.sub", schoolName(p.school_id), p.discord ? h("span.mono", " · " + p.discord) : null)), h("td", gradeSel(p)), h("td.n.acts", personActions(p, true))))))));
 
   // students (in a school or free-floating)
-  const su = h("input.box", { placeholder: "Username", size: 10 });
-  const sg = newGrade();
-  let ss = null;
-  const students = h("section.section", h("h3", icon("user"), "Students"),
-    s.students.length ? h("table.grid", h("tbody", s.students.map((p) => h("tr",
+  const addStudent = () => {
+    let ss = null;
+    const sel = schoolSel(null, (v) => (ss = v), "No school");
+    const su = h("input.box", { placeholder: "Username" }), sg = newGrade();
+    formDialog(icon("user"), [{ el: sel }, { el: su, ok: () => USER.test(su.value.trim().toLowerCase()) }, { el: sg }], async () => {
+      const u = su.value.trim().toLowerCase();
+      const r = await api.post("/api/admin/people", { school_id: ss, username: u, grade: sg.value || null });
+      reload(); showCode(r.code, u);
+    });
+  };
+  const students = h("section.section", h("h3", icon("user"), "Students", h("span.grow"), btn("btn solid icon sm", "plus", null, "Add student", addStudent)),
+    s.students.length ? h("div.scrollx", h("table.grid", h("tbody", s.students.map((p) => h("tr",
       h("td", h("b", p.username)),
       h("td", schoolSel(p.school_id, act((v) => v ? api.post(`/api/admin/people/${p.id}/move`, { school_id: v }) : api.post(`/api/people/${p.id}/remove`)), "No school")),
-      h("td", gradeSel(p)), h("td.n", personActions(p, false)))))) : null,
-    h("div.row", schoolSel(null, (v) => (ss = v), "No school"), su, sg, btn("btn solid icon", "plus", null, "Add student", async (e) => {
-      const u = su.value.trim().toLowerCase();
-      if (!USER.test(u)) { shake(e.currentTarget); return; }
-      try { const r = await api.post("/api/admin/people", { school_id: ss, username: u, grade: sg.value || null }); showCode(r.code, u); reload(); }
-      catch (er) { fail(er); }
-    })));
+      h("td", gradeSel(p)), h("td.n.acts", personActions(p, false))))))) : null);
 
   const deleted = s.deleted.length ? h("section.section", h("h3", icon("user-slash"), "Deleted"), h("div.row", s.deleted.map((p) =>
     h("span.pill", p.username, ib("rotate-left", "Undelete", async () => {
@@ -115,30 +131,49 @@ export async function adminScreen(panel) {
         const cell = (u, l) => h("td.n", `${u}/${l || "∞"}`);
         return h("tr", h("td.mono", id), cell(mn.requests, lim.rpm), cell(mn.tokens, lim.tpm), cell(t.requests, lim.rpd), cell(t.tokens, lim.tpd));
       })))),
-    h("div.row", h("span.pill.sm", icon("list-check"), ` ${s.ai.reviews}/${set.review_daily_site}`)));
+    h("div.row", h("span.pill.sm", { title: "Captain reviews used" }, icon("list-check"), ` ${s.ai.reviews}/${set.review_daily_site}`)));
 
-  // settings
+  // settings: every field saves when changed; until then (while typing) it is outlined red
+  const saveSetting = async (body, el) => {
+    try { await api.put("/api/admin/settings", body); Object.assign(set, body); el?.classList.remove("unsaved"); toast("Saved", "ok", 1000); return true; }
+    catch (er) { fail(er); return false; }
+  };
   const num = (label, key, path = null) => {
     const val = path ? set[key][path] : set[key];
-    return h("label.row", h("span", { style: { minWidth: "13em" } }, label), h("input.box.mono", { type: "number", step: "any", value: val, style: { width: "12em" }, onchange: async (e) => {
-      const v = Number(e.target.value);
-      const body = path ? { [key]: { ...set[key], [path]: v } } : { [key]: v };
-      try { await api.put("/api/admin/settings", body); if (path) set[key][path] = v; else set[key] = v; toast("Saved", "ok", 1000); } catch (er) { fail(er); }
-    } }));
+    return h("label.row", h("span", { style: { minWidth: "13em" } }, label), h("input.box.mono", { type: "number", step: "any", value: val, style: { width: "12em" },
+      oninput: (e) => e.target.classList.add("unsaved"),
+      onchange: (e) => {
+        const v = Number(e.target.value);
+        saveSetting(path ? { [key]: { ...set[key], [path]: v } } : { [key]: v }, e.target);
+      } }));
   };
-  const listSetting = (label, key) => h("label.row", h("span", { style: { minWidth: "13em" } }, label),
-    h("input.box.mono", { value: Array.isArray(set[key]) ? set[key].join(", ") : set[key], style: { flex: 1, minWidth: "16em" }, onchange: async (e) => {
-      const v = Array.isArray(set[key]) ? e.target.value.split(",").map((x) => x.trim()).filter(Boolean) : e.target.value.trim();
-      try { await api.put("/api/admin/settings", { [key]: v }); set[key] = v; toast("Saved", "ok", 1000); } catch (er) { fail(er); }
-    } }));
-  const modelsTA = h("textarea.box.mono", { rows: 10, style: { width: "100%", fontSize: ".8rem" }, value: JSON.stringify(set.ai_models, null, 1) });
+  const models = Object.keys(set.ai_models);
+  const orderSetting = (label, key) => {
+    let list = Array.isArray(set[key]) ? [...set[key]] : [set[key]].filter(Boolean);
+    const box = h("div.order");
+    const draw = () => {
+      const chips = h("div.chips.orderchips", list.map((m, i) => h("span.pill.sm", { "data-m": m }, h("span.mono", m),
+        h("button", { type: "button", title: "Remove", onclick: () => { if (list.length > 1) { list.splice(i, 1); commit(); } else shake(chips.children[i]); } }, "×"))));
+      const add = h("select.box.sm", { title: "Add", onchange: (e) => { if (e.target.value) { list.push(e.target.value); commit(); } } },
+        h("option", { value: "" }, "+"), models.filter((m) => !list.includes(m)).map((m) => h("option", { value: m }, m)));
+      sortable(chips, { draggable: ".pill", onEnd: () => { list = [...chips.querySelectorAll(".pill")].map((x) => x.dataset.m); commit(); } });
+      clear(box, chips, add);
+    };
+    const commit = async () => { if (await saveSetting({ [key]: [...list] })) draw(); else { list = [...set[key]]; draw(); } };
+    draw();
+    return h("div.col", { style: { gap: ".25rem" } }, h("span", label), box);
+  };
+  const modelsTA = h("textarea.box.mono", { rows: 10, style: { width: "100%", fontSize: ".8rem" }, value: JSON.stringify(set.ai_models, null, 1),
+    oninput: (e) => e.target.classList.add("unsaved") });
   const aiSettings = h("section.section", h("h3", icon("sliders"), "AI"),
     num("Daily tokens per student", "ai_user_daily_tokens"), num("Daily tokens site-wide", "ai_global_daily_tokens"),
     num("Daily reviews", "review_daily_site"),
-    listSetting("Check order", "ai_order_check"), listSetting("Visual order", "ai_order_visual"),
-    listSetting("Classification", "ai_model_classify"), listSetting("Review", "ai_model_review"),
-    modelsTA, h("div.row", h("span.grow"), btn("btn solid icon", "floppy-disk", null, "Save models", async () => {
-      try { await api.put("/api/admin/settings", { ai_models: JSON.parse(modelsTA.value) }); toast("Saved", "ok"); } catch (e) { toast(e instanceof SyntaxError ? "Invalid JSON" : "Failed", "bad"); }
+    orderSetting("Check order", "ai_order_check"), orderSetting("Visual order", "ai_order_visual"),
+    orderSetting("Classification", "ai_model_classify"), orderSetting("Review", "ai_model_review"),
+    modelsTA, h("div.row", h("span.grow"), btn("btn solid icon", "floppy-disk", null, "Save models", async (e) => {
+      let v;
+      try { v = JSON.parse(modelsTA.value); } catch { shake(e.currentTarget, modelsTA); toast("Invalid JSON", "bad"); return; }
+      if (await saveSetting({ ai_models: v }, modelsTA)) reload();
     })));
   const limits = h("section.section", h("h3", icon("shield-halved"), "Limits"),
     num("Turso bytes", "allowances", "turso_storage_bytes"), num("Rows read", "allowances", "turso_rows_read"),
@@ -148,6 +183,6 @@ export async function adminScreen(panel) {
   const code = h("section.section", h("h3", icon("key"), "Admin code"),
     btn("btn", "rotate", null, "Rotate", async () => { if (await confirm("The old code stops working")) { try { showCode((await api.post("/api/admin/code")).code); } catch (e) { fail(e); } } }));
 
-  clear(panel, h("div.sections", schools, captains, students, deleted, community, usage, ai, aiSettings, limits, code));
+  clear(panel, h("div.masonry", schools, captains, students, deleted, community, usage, ai, aiSettings, limits, code));
   void seg;
 }

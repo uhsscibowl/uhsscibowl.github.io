@@ -218,7 +218,7 @@ export function lint(q, dismissed = new Set()) {
       const n = x.options.length;
       const words = (x.stem.toLowerCase().match(/[a-z]+/g) || []);
       const said = words.map((w) => COUNT.indexOf(w)).filter((i) => i > 1);
-      if (!said.includes(n)) out.push({ text: "Number of items doesn't match question text", path: [...base, "stem"] });
+      if (said.length && !said.includes(n)) out.push({ text: "Number of items doesn't match question text", path: [...base, "stem"] });
       if (!x.answer) out.push({ text: "No answer", path: [...base, "answer"] });
       if (x.kind === "ORDER" && x.answer && new Set(x.answer.split("")).size !== n) out.push({ text: "Missing item", path: [...base, "answer"] });
     }
@@ -255,8 +255,8 @@ export function renderText(s) {
 export function previewHTML(q) {
   const list = (opts, ordered) => `<${ordered ? "ol" : "ol type=\"A\""}>${opts.map((o) => `<li>${renderText(o)}</li>`).join("")}</${ordered ? "ol" : "ol"}>`;
   const mc = (opts) => `<div>${opts.map((o, i) => `<div><b>${LETTERS[i]})</b> ${renderText(o)}</div>`).join("")}</div>`;
-  const body = (x) => {
-    let s = `<div>${renderText(x.stem)}</div>`;
+  const body = (x, lead = "") => {
+    let s = `<div>${lead}${renderText(x.stem)}</div>`;
     if (x.kind === "MC") s += mc(x.options);
     if (x.kind === "IDENTIFY" || x.kind === "ORDER") s += list(x.options, true);
     return s;
@@ -268,7 +268,7 @@ export function previewHTML(q) {
     return s;
   };
   if (q.kind === "VISUAL") {
-    return `<div>${renderText(q.stem)}</div>` + q.parts.map((p) => `<div style="margin-top:.5em"><b>${p.label})</b> ${body(p)}${ans(p)}</div>`).join("") +
+    return `<div>${renderText(q.stem)}</div>` + q.parts.map((p) => `<div style="margin-top:.5em">${body(p, `<b>${p.label})</b> `)}${ans(p)}</div>`).join("") +
       (q.notes ? `<div class="read">NOTE: ${renderText(q.notes)}</div>` : "");
   }
   return body(q) + ans(q) + (q.notes ? `<div class="read">NOTE: ${renderText(q.notes)}</div>` : "");

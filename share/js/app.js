@@ -81,7 +81,7 @@ function signinScreen(err) {
     c.addEventListener("focus", () => c.select());
   });
   clear(root, h("div.signin", h("form", { onsubmit: (e) => { e.preventDefault(); submit(); } },
-    h("h1", "Round", h("span", "share")), h("div.cells", cells), msg, wait)));
+    h("div.cells", cells), msg, wait)));
   setTimeout(() => cells[0].focus(), 0);
 }
 
@@ -99,7 +99,7 @@ function shell(active) {
   const panel = h("main.panel");
   clear(root, h("div.shell",
     me.banner ? h("div.banner", icon("hard-drive"), "Storage almost full") : null,
-    h("nav.tabs", h("span.brand", "Round", h("span", "share")), tabs,
+    h("nav.tabs", tabs,
       h("div.me",
       me.admin ? null : btn("btn icon", "circle-question", null, "Tutorial", () => openTutorial()), Object.keys(me.flags || {}).map((k) => h("span.pill.sm.warn", { title: "Limit reached" },
         icon({ writes: "pen-to-square", reads: "magnifying-glass", compute: "file-pdf", uploads: "image" }[k] || "ban"),

@@ -1,7 +1,7 @@
 // Export dialog (spec §10): CSV / TeX / PDF, pairing warnings, one-off overrides of the export defaults.
 import { api, fetchFile } from "./api.js";
 import { state } from "./app.js";
-import { btn, clear, dialog, download, fail, h, icon, seg, toast } from "./dom.js";
+import { btn, clear, copyText, dialog, download, fail, h, icon, seg, toast } from "./dom.js";
 import { settingsControls } from "./settings.js";
 
 // Pairing problems are listed under "Invalid packet order"; counts (unchecked, major issues, empty,
@@ -21,16 +21,16 @@ export async function exportDialog(packets, unsaved = false, opts = {}) {
   const overrides = {};
   const warnBox = h("div.col");
   const settingsBox = h("div", { hidden: true });
-  const status = h("span");
   const go = btn("btn solid", "download", null, "Download", async () => {
-    go.disabled = true;
-    clear(status, h("span.pill.sm", icon("spinner")));
     try {
       const { blob, name } = await fetchFile("/api/export", { packet_ids: packets.map((p) => p.id), format, csv_mode: csvMode, settings: overrides });
       download(blob, name);
       d.close();
-    } catch (e) { fail(e); clear(status); }
-    go.disabled = false;
+    } catch (e) { fail(e); }
+  });
+  // the check prompt with every question, for pasting into any AI chat
+  const prompt = btn("btn icon", "robot", null, "AI prompt", async () => {
+    try { await copyText((await api.post("/api/prompt", { kind: "check", packet_ids: packets.map((p) => p.id) })).text); } catch (e) { fail(e); }
   });
   const csvSeg = seg([{ value: "combined", icon: "file-csv", title: "One file" }, { value: "separate", icon: "copy", title: "Per packet" }], csvMode, (v) => (csvMode = v), "sm");
   csvSeg.hidden = format !== "csv" || packets.length < 2;
@@ -43,7 +43,7 @@ export async function exportDialog(packets, unsaved = false, opts = {}) {
       csvSeg, h("span.grow")),
     warnBox,
     settingsBox,
-    h("div.actions", status, btn("btn icon", "xmark", null, "Cancel", () => d.close()), go));
+    h("div.actions", prompt, h("span.grow"), btn("btn icon", "xmark", null, "Cancel", () => d.close()), go));
   const gear = btn("btn icon", "gear", null, "Settings", () => { settingsBox.hidden = !settingsBox.hidden; });
   gear.hidden = format === "csv";
   d.querySelector(".row").append(gear);

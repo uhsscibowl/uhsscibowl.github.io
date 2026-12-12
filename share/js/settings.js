@@ -39,7 +39,7 @@ export function settingsControls(s, onChange) {
   return h("div.col",
     h("div.row", { style: { alignItems: "flex-start", gap: "1rem" } }, logo,
       h("div.col", { style: { flex: "1", minWidth: "0" } },
-        h("label.col", { style: { gap: ".2rem" } }, h("span.soft", "Top text (on PDF):"),
+        h("label.col", { style: { gap: ".2rem" } }, h("span.soft", "Info text"),
           h("input.box", { value: s.toptext || "", maxlength: 200, style: { width: "100%" }, onchange: (e) => set("toptext", e.target.value) })),
         fonts,
         h("div.row",
@@ -49,14 +49,31 @@ export function settingsControls(s, onChange) {
           toggle("Show color", "palette", !s.greyscale, (v) => set("greyscale", !v)),
           toggle("Show IDs", "hashtag", !!s.ids, (v) => set("ids", v)),
           toggle("Show date", "calendar", !!s.date, (v) => set("date", v))),
-        h("div.row",
-          h("label.row.colorpick", { title: "Toss-up color" }, h("input", { type: "color", value: "#" + (s.color1 || DEFAULTS.color1), onchange: (e) => set("color1", e.target.value.slice(1).toUpperCase()) }), h("span.pill.sm.tu", "TU")),
-          h("label.row.colorpick", { title: "Bonus color" }, h("input", { type: "color", value: "#" + (s.color2 || DEFAULTS.color2), onchange: (e) => set("color2", e.target.value.slice(1).toUpperCase()) }), h("span.pill.sm.b", "B"))))));
+        h("div.row", colorPill("TU", "Toss-up color", "color1"), colorPill("B", "Bonus color", "color2")))));
+
+  /** A TU or B pill in the chosen color; clicking it opens the color picker. */
+  function colorPill(text, title, key) {
+    const cur = () => "#" + (s[key] || DEFAULTS[key]);
+    const pill = h("span.pill.colorpill", { style: { background: cur(), borderColor: cur() } }, text, " ", icon("palette"));
+    const inp = h("input", { type: "color", value: cur(), oninput: (e) => { pill.style.background = pill.style.borderColor = e.target.value; },
+      onchange: (e) => set(key, e.target.value.slice(1).toUpperCase()) });
+    return h("label.colorpick", { title }, pill, inp);
+  }
 }
 
 /** The factory settings (what "Reset to default" restores). */
 export const DEFAULTS = { logo: null, discord: true, toptext: "", font: "serif1", size: 11, paper: "white", greyscale: false, ids: false, date: false,
   color1: "674EA7", color2: "0B5394" };
+
+export const GRADES = ["", "6", "7", "8", "9", "10", "11", "12", "unc"];
+
+/** Your own grade (anyone can set it). */
+export function myGrade(me, onSaved) {
+  return h("select.box", { title: "Grade", onchange: async (e) => {
+    try { const r = await api.put("/api/me/grade", { grade: e.target.value || null }); me.person.grade = r.grade; toast("Saved", "ok", 1000); onSaved?.(r.grade); }
+    catch (er) { fail(er); e.target.value = me.person.grade || ""; }
+  } }, GRADES.map((g) => h("option", { value: g, selected: (me.person.grade || "") === g }, g || "–")));
+}
 
 export async function settingsScreen(panel) {
   const me = state.me;
@@ -73,6 +90,7 @@ export async function settingsScreen(panel) {
   clear(panel, h("div.sections",
     h("section.section.wide", h("h3", icon("file-pdf"), "Customizations", h("span.grow"), reset), settingsControls(prefs, () => save())),
     h("section.section", h("h3", icon("pen"), "Editor"), h("div.row", toggle("Lint", "spell-check", prefs.lint !== false, (v) => { prefs.lint = v; save(); }))),
+    h("section.section", h("h3", icon("graduation-cap"), "Grade"), h("div.row", myGrade(me))),
     cap ? h("section.section", h("h3", icon("comment"), "Discord"),
       h("input.box.mono", { value: me.person.discord || "", placeholder: "Discord", onchange: async (e) => {
         try { const r = await api.put("/api/me/discord", { discord: e.target.value }); me.person.discord = r.discord; toast("Saved", "ok", 1200); } catch (er) { fail(er); }

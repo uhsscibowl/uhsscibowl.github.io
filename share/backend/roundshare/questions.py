@@ -181,7 +181,9 @@ def check_info(r):
     return dict(verdict=r["check_verdict"], feedback=r["check_feedback"] or "", type=r["check_type"],
                 subject=r["check_subject"], subcategory=r["check_subcategory"],
                 also_accept=jload(r["check_also_accept"], []), neg_bait=r["check_neg_bait"],
-                difficulty=r["check_difficulty"], at=r["checked_at"], stale=r["check_hash"] != check_hash(q))
+                difficulty=r["check_difficulty"], at=r["checked_at"], stale=r["check_hash"] != check_hash(q),
+                model=r.get("check_model"), thoughts=r.get("check_thoughts") or "",
+                suggested=jload(r.get("check_answer"), None))
 
 
 # ------------------------------------------------------------ numbering and pairing

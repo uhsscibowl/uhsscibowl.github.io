@@ -4,7 +4,7 @@ import { directory, state } from "./app.js";
 import { btn, clear, debounce, download, fail, h, icon, popover } from "./dom.js";
 import { SUBJECTS, previewHTML } from "./text.js";
 
-const KEYS = [["author:", "author:timothy"], ["contributor:", "contributor:yanru"], ["sub:", "sub:chem"], ["cat:", 'cat:"organic chemistry"'],
+const KEYS = [["author:", "author:ctimothy"], ["contributor:", "contributor:yrc"], ["sub:", "sub:chem"], ["cat:", 'cat:"organic chemistry"'],
   ["type:", "type:tu"], ["kind:", "kind:mc"], ["packet:", 'packet:"Dec 3"'], ["school:", "school:hunter"], ["tag:", "tag:practice"],
   ["season:", "season:2026-27"], ["level:", "level:ms"], ["check:", "check:verified"], ["published:", "published:yes"]];
 

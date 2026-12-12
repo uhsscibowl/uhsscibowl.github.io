@@ -66,11 +66,16 @@ def status(db, person_id, captain=False):
     b["visual"] = free(st["ai_order_visual"])
     review = None
     if captain:
-        if rv_site[0]["n"] >= st["review_daily_site"] or not free([st["ai_model_review"]]):
+        if rv_site[0]["n"] >= st["review_daily_site"] or not free(as_order(st["ai_model_review"])):
             review = "site"
         elif rv_mine[0]["n"] >= 1:
             review = "mine"
     return {"budget": b, "review": review}
+
+
+def as_order(v):
+    """A model-order setting as a list (older settings stored one model name)."""
+    return [v] if isinstance(v, str) else list(v or [])
 
 
 def budget_state(db, person_id, visual=False):
@@ -203,7 +208,7 @@ def _google_body(model, m, system, user, image, temperature, max_tokens):
     if not q.get("no_system"):
         body["systemInstruction"] = {"parts": [{"text": system}]}
     if m.get("reasoning") and not q.get("no_thinking"):
-        body["generationConfig"]["thinkingConfig"] = {"thinkingLevel": m["reasoning"]}
+        body["generationConfig"]["thinkingConfig"] = {"thinkingLevel": m["reasoning"], "includeThoughts": True}
     return body
 
 
@@ -246,7 +251,7 @@ def _groq_body(model, m, system, user, image, temperature, max_tokens, stream):
     r = m.get("reasoning")
     if r and "gpt-oss" in model:
         body["reasoning_effort"] = r
-        body["include_reasoning"] = False
+        body["include_reasoning"] = True     # streamed separately (shown on request), never mixed into the answer
     elif r == "none":
         body["reasoning_effort"] = "none"
     elif r:
@@ -266,13 +271,19 @@ def _strip_think(s):
     return re.sub(r"<think>.*?(</think>|$)", "", s, flags=re.S)
 
 
-def call(model, m, system, user, image=None, temperature=0.2, max_tokens=1500, on_text=None):
-    """One request.  Streams through `on_text(full_text_so_far)` if given.  Returns (text, tokens, limits)."""
+def _think_of(s):
+    return "\n".join(m.strip() for m in re.findall(r"<think>(.*?)(?:</think>|$)", s, flags=re.S))
+
+
+def call(model, m, system, user, image=None, temperature=0.2, max_tokens=1500, on_text=None, on_thought=None):
+    """One request.  Streams through `on_text(full_text_so_far)` (and the model's reasoning through
+    `on_thought(full_reasoning_so_far)`) if given.  Returns (text, tokens, limits)."""
+    on_thought = on_thought or (lambda t: None)
     for _ in range(3):
         try:
             if m["provider"] == "google":
-                return _call_google(model, m, system, user, image, temperature, max_tokens, on_text)
-            return _call_groq(model, m, system, user, image, temperature, max_tokens, on_text)
+                return _call_google(model, m, system, user, image, temperature, max_tokens, on_text, on_thought)
+            return _call_groq(model, m, system, user, image, temperature, max_tokens, on_text, on_thought)
         except _Retry:
             continue
     raise ModelFailed("adapt")
@@ -282,7 +293,7 @@ class _Retry(Exception):
     pass
 
 
-def _call_google(model, m, system, user, image, temperature, max_tokens, on_text):
+def _call_google(model, m, system, user, image, temperature, max_tokens, on_text, on_thought):
     body = _google_body(model, m, system, user, image, temperature, max_tokens)
     hdr = {"x-goog-api-key": key_for("google")}
     with httpx.Client(timeout=httpx.Timeout(300, connect=15)) as c:
@@ -295,7 +306,7 @@ def _call_google(model, m, system, user, image, temperature, max_tokens, on_text
             text = "".join(p.get("text", "") for cand in d.get("candidates", [])[:1]
                            for p in cand.get("content", {}).get("parts", []) if not p.get("thought"))
             return text, _google_usage(d.get("usageMetadata")), None
-        text, usage = "", {}
+        text, thoughts, usage = "", "", {}
         with c.stream("POST", f"{GOOGLE}/models/{model}:streamGenerateContent?alt=sse", json=body, headers=hdr) as r:
             if r.status_code >= 400:
                 r.read()
@@ -311,14 +322,17 @@ def _call_google(model, m, system, user, image, temperature, max_tokens, on_text
                     continue
                 for cand in d.get("candidates", [])[:1]:
                     for p in cand.get("content", {}).get("parts", []):
-                        if not p.get("thought") and p.get("text"):
+                        if p.get("thought") and p.get("text"):
+                            thoughts += p["text"]
+                            on_thought(thoughts)
+                        elif p.get("text"):
                             text += p["text"]
                             on_text(text)
                 usage = d.get("usageMetadata") or usage
         return text, _google_usage(usage), None
 
 
-def _call_groq(model, m, system, user, image, temperature, max_tokens, on_text):
+def _call_groq(model, m, system, user, image, temperature, max_tokens, on_text, on_thought):
     body = _groq_body(model, m, system, user, image, temperature, max_tokens, on_text is not None)
     hdr = {"Authorization": f"Bearer {key_for('groq')}"}
     with httpx.Client(timeout=httpx.Timeout(300, connect=15)) as c:
@@ -328,7 +342,7 @@ def _call_groq(model, m, system, user, image, temperature, max_tokens, on_text):
             d = r.json()
             limits = {k: v for k, v in r.headers.items() if k.startswith("x-ratelimit")}
             return _strip_think(d["choices"][0]["message"].get("content") or ""), _groq_usage(d.get("usage")), limits
-        text, usage, limits = "", {}, None
+        text, reasoning, usage, limits = "", "", {}, None
         with c.stream("POST", GROQ, json=body, headers=hdr) as r:
             if r.status_code >= 400:
                 r.read()
@@ -342,16 +356,22 @@ def _call_groq(model, m, system, user, image, temperature, max_tokens, on_text):
                 except ValueError:
                     continue
                 for ch in d.get("choices", [])[:1]:
-                    piece = (ch.get("delta") or {}).get("content")
+                    delta = ch.get("delta") or {}
+                    if delta.get("reasoning"):
+                        reasoning += delta["reasoning"]
+                        on_thought(reasoning)
+                    piece = delta.get("content")
                     if piece:
                         text += piece
                         on_text(_strip_think(text))
+                        if "<think>" in text:
+                            on_thought(_think_of(text))
                 usage = d.get("usage") or (d.get("x_groq") or {}).get("usage") or usage
         return _strip_think(text), _groq_usage(usage), limits
 
 
 def run_with_fallback(db, order, system, user, image=None, temperature=0.2, max_tokens=1500, on_text=None,
-                      small_max=None):
+                      small_max=None, on_thought=None):
     """Try each model in order until one answers.  Returns (text, tokens, model)."""
     est = prompts.get().estimate(system + user) + (2048 if image else 0) + max_tokens
     tried = set()
@@ -360,7 +380,10 @@ def run_with_fallback(db, order, system, user, image=None, temperature=0.2, max_
         tried.add(model)
         mt = small_max if (small_max and m["provider"] == "groq" and "qwen" in model) else max_tokens
         try:
-            text, tokens, limits = call(model, m, system, user, image, temperature, mt, on_text)
+            if on_text:
+                on_text("", model)
+            text, tokens, limits = call(model, m, system, user, image, temperature, mt,
+                                        on_text and (lambda t: on_text(t, model)), on_thought)
         except (ModelFailed, httpx.HTTPError):
             if len(tried) >= len(order):
                 raise Exhausted()
@@ -380,6 +403,21 @@ def extract_json(text, opener="{"):
 
 
 # ------------------------------------------------------------ the question check
+def suggested_answer(q, ans):
+    """The check's "answer" (the key it would write) when it differs from the current one:
+    a string, or for a visual bonus {part label: answer}.  None if it agrees or is missing."""
+    norm = lambda a: re.sub(r"\s+", " ", str(a or "")).strip()
+    if q["kind"] == "VISUAL":
+        if not isinstance(ans, dict):
+            return None
+        cur = {p["label"]: p["answer"] for p in q["parts"]}
+        out = {k: norm(v) for k, v in ans.items() if k in cur and norm(v) and norm(v) != norm(cur[k])}
+        return out or None
+    if not isinstance(ans, str) or not norm(ans) or norm(ans) == norm(q["answer"]):
+        return None
+    return norm(ans)
+
+
 def check_payload(q, level):
     d = {"level": level, "type": q["type"], "subject": q["subject"], "subcategory": q["subcategory"],
          "kind": q["kind"], "stem": q["stem"], "options": q["options"], "answer": q["answer"],
@@ -427,14 +465,20 @@ def run_check(qid, person_id, job):
         t.start()
         order = s["ai_order_visual"] if q["kind"] == "VISUAL" else s["ai_order_check"]
 
-        def on_text(txt):
+        def on_text(txt, model):
+            if state.get("model") != model:
+                state.update(model=model, thoughts="")
             state["text"] = txt
+            put()
+
+        def on_thought(txt):
+            state["thoughts"] = txt
             put()
 
         result, spent = None, 0
         try:
             text, tokens, model = run_with_fallback(db, order, P.check, user, image, P.check_settings["temperature"],
-                                                    P.check_settings["max_tokens"], on_text)
+                                                    P.check_settings["max_tokens"], on_text, on_thought=on_thought)
             spent += tokens
             try:
                 result = extract_json(text)
@@ -459,10 +503,12 @@ def run_check(qid, person_id, job):
                 verdict = "Minor Issues"
             fb = result.get("feedback") or ""
             also = [a for a in (result.get("also_accept") or []) if isinstance(a, str)]
-            state.update(verdict=verdict, feedback=fb, also_accept=also)
+            sug = suggested_answer(q, result.get("answer"))
+            state.update(verdict=verdict, feedback=fb, also_accept=also, suggested=sug, model=model)
             sets = ["check_hash = ?", "check_verdict = ?", "check_feedback = ?", "check_also_accept = ?",
-                    "checked_at = ?", "checked_by = ?"]
-            args = [h, verdict, fb, jdump(also), iso(), person_id]
+                    "checked_at = ?", "checked_by = ?", "check_model = ?", "check_thoughts = ?", "check_answer = ?"]
+            args = [h, verdict, fb, jdump(also), iso(), person_id, model, (state.get("thoughts") or "")[:20000],
+                    jdump(sug) if sug else None]
             if cls:
                 sets += ["check_type = ?", "check_subject = ?", "check_subcategory = ?", "check_neg_bait = ?",
                          "check_difficulty = ?"]
@@ -492,12 +538,10 @@ NEG_VALUES = [0.0, 0.15, 0.45, 0.9, 1.0]
 def classify(db, q, user):
     """Decisions API (AIPrompts.md §3).  Returns the suggestion fields, or None on failure."""
     s = all_settings(db)
-    model = s["ai_model_classify"]
-    m = s["ai_models"].get(model)
-    if not m or not key_for("google"):
-        return None
-    ok, _ = model_free(s, model, 1500, pace_state(), day_usage(db))
-    if not ok:
+    usage, pace = day_usage(db), pace_state()
+    model = next((x for x in as_order(s["ai_model_classify"])
+                  if s["ai_models"].get(x, {}).get("provider") == "google" and model_free(s, x, 1500, pace, usage)[0]), None)
+    if not model or not key_for("google"):
         return None
     tpl = prompts.get().classify
     keymap = {}
@@ -647,11 +691,8 @@ def run_review(review_id, packet_id, visible_ids):
         user, images, refs = review_payload(db, pkt, visible_ids)
         P = prompts.get()
         s = all_settings(db)
-        model = s["ai_model_review"]
-        m = s["ai_models"][model]
-        text, tokens, limits = call(model, m, P.review, user, images or None,
-                                    P.review_settings["temperature"], P.review_settings["max_tokens"])
-        record_model(db, model, tokens, limits)
+        text, tokens, model = run_with_fallback(db, as_order(s["ai_model_review"]), P.review, user, images or None,
+                                                P.review_settings["temperature"], P.review_settings["max_tokens"])
         result = extract_json(text)
         result["_refs"] = refs
         db.run("UPDATE packet_reviews SET status = 'done', result = ?, finished_at = ? WHERE id = ?",

@@ -54,6 +54,7 @@ You are a senior question editor for National Science Bowl-style competitions. A
 - A TOSS-UP is read to both teams, and any player may interrupt at any moment; a wrong interruption loses points. After the full reading, players have 5 seconds. A BONUS goes to the team that won the toss-up, which confers for 20 seconds; it cannot be interrupted.
 - Multiple choice (MC) has four choices, W, X, Y, Z, all read aloud. A player may answer with the letter or the choice's exact words. Only the best choice is accepted; if several are equally correct, any is accepted (a defect); if none is correct, the question is thrown out.
 - List questions number their items 1), 2), 3). IDENTIFY asks for every item with a property; ORDER asks for all items in a stated order. Players answer with numbers or names, and "all" or "none" are valid.
+- In "Identify all of the following four ...", the number counts the items read, not the correct ones: any subset (one, several, all or none) can be the answer, and an answer selecting fewer items than the count is normal.
 - A VISUAL bonus shows the team an image. If the image is attached, check the question against it; otherwise judge only the text.
 
 === STANDING CONVENTIONS (assumed unless the question says otherwise) ===
@@ -71,7 +72,7 @@ The user message is one JSON object with "level" (HS or MS), "type", "subject" (
 
 === WHAT TO CHECK ===
 1. Correctness: work the answer out yourself, exactly, and check that the requested rounding or form matches the key.
-2. Other answers: a different answer that is equally correct and not covered by "answer", "accept" or the conventions goes in "also_accept". If it makes the question ambiguous rather than merely needing an accept, report it.
+2. Other answers: a different answer that is equally correct and not covered by "answer", "accept" or the conventions goes in "also_accept". If it makes the question ambiguous rather than merely needing an accept, report it. Answers are exact unless the question asks for rounding or an approximation: a decimal approximation of an exact value (2.02 for 10 sqrt(2)/7) is never an accept.
 3. Ambiguity: two reasonable readings; missing information (units, rounding, reference frame, sign convention, net vs. magnitude); undefined terms; false or outdated premises; textbook-dependent answers.
 4. Required form: the question demands, or the key gives, a form the conventions forbid.
 5. MC: check every choice. Report two defensible choices, no correct choice, choices that overlap, a choice correct under a common alternative convention, and giveaways: the correct choice is the only longer or more qualified one, the only one grammatically consistent with the stem, the only one in the right category or units, or an obvious odd one out.
@@ -95,7 +96,8 @@ Plain text addressed to the writer, LaTeX allowed, as long as the problems requi
 
 === OUTPUT ===
 Output only one JSON object, no code fences or other text, with these keys in this order:
-{"verdict": "...", "feedback": "...", "also_accept": [...]}
+{"verdict": "...", "feedback": "...", "answer": "...", "also_accept": [...]}
+"answer" is the key you would write, in the house style: the given answer if it is correct, the correct one if it is wrong, and your own if the answer is missing. For VISUAL, "answer" is an object from part label to answer ({"A": "...", "B": "..."}).
 "also_accept" holds genuinely correct, distinct answers in the house style, or []. Escape backslashes (\\frac) and double quotes.
 ```
 
@@ -110,7 +112,7 @@ For a visual bonus, the user message is multimodal: the JSON text, then the imag
 ### 1.4 Expected output for the sample
 
 ```json
-{"verdict": "Major Issues", "feedback": "With $g = 9.8$ meters per second squared, the fall time is $\\sqrt{40/9.8} \\approx 2.02$ seconds, not exactly 2, and the question gives no rounding instruction, so the exact answer is $\\frac{10\\sqrt{2}}{7}$ seconds and a player who gives that or 2.02 cannot be marked wrong while 2 is incorrect. The key and the requested precision need to agree.\n\nHouse style: the compound adjective should be hyphenated, \"20-meter-tall building\".", "also_accept": []}
+{"verdict": "Major Issues", "feedback": "With $g = 9.8$ meters per second squared, the fall time is $\\sqrt{40/9.8} = \\frac{10\\sqrt{2}}{7}$ seconds, not 2, and the question gives no rounding instruction, so the key must be this exact value, or the question must ask for rounding (to the nearest tenth, 2.0).\n\nHouse style: the compound adjective should be hyphenated, \"20-meter-tall building\".", "answer": "$\\frac{10\\sqrt{2}}{7}$", "also_accept": []}
 ```
 
 ### 1.5 Request settings

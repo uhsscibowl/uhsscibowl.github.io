@@ -1,7 +1,7 @@
 // The packet editor (spec §5): top bar, question rail, question card, saving and the AI check.
 import { api, fetchFile, imageBlob, imageURL, stream } from "./api.js";
 import { directory, setLeaveGuard, state } from "./app.js";
-import { ask, btn, clear, closePop, confirm, debounce, dialog, download, errText, fail, h, icon, picker, popover, seg, shake, toast, toggle } from "./dom.js";
+import { ask, btn, clear, closePop, confirm, copyText, debounce, dialog, download, errText, fail, h, icon, picker, placePop, popover, seg, shake, sortable, toast, toggle } from "./dom.js";
 import { uploadImage } from "./images.js";
 import {
   CHECK_FIELDS, LETTERS, SHORT, SUBJECTS, canon, composeAnswer, convertText, emptyPart, emptyQuestion, get, hasContent, label, lint,
@@ -152,22 +152,56 @@ export class Editor {
   drawerBox() {
     if (!this.editable) return null;
     this.drawer = h("div.drawer", { hidden: true });
-    this.drawerToggle = btn("btn sm", "box-archive", "Move questions", "Move questions", async () => {
-      this.drawer.hidden = !this.drawer.hidden;
-      this.drawerToggle.classList.toggle("solid", !this.drawer.hidden);
-      if (!this.drawer.hidden) await this.fillDrawer();
-    });
+    this.drawerToggle = btn("btn sm", "box-archive", "Move", "Move", () => this.showDrawer(this.drawer.hidden));
     return h("div", { style: { marginTop: "8px" } }, this.drawerToggle, this.drawer);
   }
 
+  async showDrawer(on) {
+    this.drawer.hidden = !on;
+    this.drawerToggle.classList.toggle("solid", on);
+    if (on && !this.drawer.dataset.filled) await this.fillDrawer();
+  }
+
+  targets() {
+    this.targetsP ||= api.get("/api/packets").then(({ packets }) => packets.filter((x) => x.can_edit && x.id !== this.p.id))
+      .catch((e) => { this.targetsP = null; throw e; });
+    return this.targetsP;
+  }
+
   async fillDrawer() {
-    const { packets } = await api.get("/api/packets");
-    const targets = packets.filter((x) => x.can_edit && x.id !== this.p.id);
+    const targets = await this.targets();
+    this.drawer.dataset.filled = "1";
     clear(this.drawer, targets.map((t) => {
       const zone = h("ul.target", { "data-id": t.id, title: t.school_name }, t.name);
-      window.Sortable.create(zone, { group: { name: "q", pull: false, put: true }, onAdd: (ev) => { ev.item.remove(); this.moveTo(t.id, [ev.item.dataset.id], t.name); } });
+      sortable(zone, { group: { name: "q", pull: false, put: true }, onAdd: (ev) => { ev.item.remove(); this.moveTo(t.id, [ev.item.dataset.id], t.name); } });
       return zone;
     }));
+  }
+
+  /** While a rail question is dragged: inside the rail it slides in place; outside it floats with the
+   *  pointer and the move drawer opens (closing again if it opened by itself and the pointer returns). */
+  dragWatch(on) {
+    if (!on) {
+      document.removeEventListener("pointermove", this.dragMove, true);
+      document.removeEventListener("mousemove", this.dragMove, true);
+      document.body.classList.remove("drag-out");
+      if (this.dragAuto && this.drawer) this.showDrawer(false);
+      this.dragAuto = false;
+      return;
+    }
+    if (this.drawer) this.targets().catch(() => {});
+    this.dragMove = (e) => {
+      const r = this.rail.getBoundingClientRect();
+      const out = e.clientX < r.left - 8 || e.clientX > r.right + 8 || e.clientY < r.top - 8 || e.clientY > r.bottom + 8;
+      document.body.classList.toggle("drag-out", out);
+      if (!this.drawer) return;
+      const r2 = this.drawer.getBoundingClientRect();
+      const inDrawer = !this.drawer.hidden && e.clientX >= r2.left && e.clientX <= r2.right && e.clientY >= r2.top && e.clientY <= r2.bottom;
+      if (out && this.drawer.hidden) { this.dragAuto = true; this.showDrawer(true); }
+      else if (!out && !inDrawer && this.dragAuto && !this.drawer.hidden) { this.dragAuto = false; this.showDrawer(false); }
+    };
+    document.addEventListener("pointermove", this.dragMove, true);
+    document.addEventListener("mousemove", this.dragMove, true);
   }
 
   drawRail() {
@@ -186,10 +220,11 @@ export class Editor {
           : this.isDirty(q) ? h("span.dot", { title: "Unsaved" }) : h("span"));
     }));
     if (this.editable && window.Sortable && !this.sortable) {
-      this.sortable = window.Sortable.create(this.rail, {
-        // dragging out of the rail (onto a packet) only while the move drawer is open
-        group: { name: "q", pull: () => !!this.drawer && !this.drawer.hidden, put: false }, animation: 150, filter: ".empty-rail",
+      this.sortable = sortable(this.rail, {
+        group: { name: "q", pull: true, put: false }, filter: ".empty-rail",
+        onStart: () => this.dragWatch(true),
         onEnd: (ev) => {
+          this.dragWatch(false);
           if (ev.to !== this.rail) return;
           const ids = [...this.rail.children].map((li) => li.dataset.id).filter(Boolean);
           this.qs = ids.map((id) => this.qs.find((q) => q.id === id));
@@ -306,6 +341,7 @@ export class Editor {
       oninput: (e) => { q.subcategory = e.target.value; this.changed(); } }), h("datalist", { id: listId }, subcats.map((s) => h("option", { value: s }))));
     const kinds = seg([...KIND_OPTS, { value: "VISUAL", icon: "image", label: "Visual", title: "Visual bonus", disabled: q.type !== "BONUS" }], q.kind, (v) => this.switchKind(q, v));
 
+    const ex = this.extras(q, [], true);
     [
       h("div.row", wrap(h("div.row", typeSeg, subjects, subcat)), this.corner(q)),
       wrap(kinds),
@@ -313,12 +349,13 @@ export class Editor {
       q.kind === "VISUAL" ? wrap(this.imageBox(q)) : null,
       wrap(this.stemBox(q, ["stem"])),
       wrap(this.kindArea(q, [])),
-      wrap(this.extras(q, [], true)),
+      wrap(ex),
       this.lintBox = h("div.lint"),
       this.previewBox = h("div.preview", { hidden: !this.preview }),
       h("div.cardfoot",
-        this.authorBits(q),
+        ex.bar.children.length ? wrap(ex.bar) : null,
         h("span.grow"),
+        this.authorBits(q),
         btn("btn icon" + (this.preview ? " solid" : ""), "eye", null, "Preview", (e) => { this.preview = !this.preview; e.currentTarget.classList.toggle("solid"); this.previewBox.hidden = !this.preview; this.refresh(); }),
         btn("btn icon", "ellipsis", null, "More", (e) => this.moreMenu(e.currentTarget, q)),
         this.editable ? this.checkButton(q) : null),
@@ -378,7 +415,10 @@ export class Editor {
   textKeys(e, el) {
     const v = el.value, a = el.selectionStart, b = el.selectionEnd;
     const inMath = ((v.slice(0, a).match(/(?<!\\)\$/g) || []).length % 2) === 1;
+    const solid = (c) => c !== undefined && c !== "$" && !/\s/.test(c);
     if (e.key === "$" && !e.ctrlKey && v[a - 1] !== "\\" && el.dataset.math !== "off") {
+      // next to a word (not a space or another $) a single $ is typed, e.g. to wrap an existing variable
+      if (a === b && v[a - 1] !== "$" && v[a] !== "$" && (solid(v[a - 1]) || solid(v[a]))) return;
       e.preventDefault();
       if (a === b && inMath && v[a] === "$") { el.setSelectionRange(a + 1, a + 1); return; }
       this.insert(el, "$" + v.slice(a, b) + "$", a === b ? 1 : b - a + 2);
@@ -386,18 +426,20 @@ export class Editor {
       e.preventDefault(); this.insert(el, "\\times ", 7);
     } else if (inMath && e.key === "(" && /sqrt$/.test(v.slice(0, a)) && !/\\sqrt$/.test(v.slice(0, a))) {
       e.preventDefault();
-      el.setRangeText("\\sqrt{}", a - 4, b, "end");
-      el.setSelectionRange(a + 2, a + 2);
-      el.dispatchEvent(new Event("input"));
+      el.setSelectionRange(a - 4, b);
+      this.insert(el, "\\sqrt{}", 6);
     }
   }
 
   insert(el, text, caret) {
-    const a = el.selectionStart, b = el.selectionEnd;
-    el.setRangeText(text, a, b, "end");
-    el.setSelectionRange(a + caret, a + caret);
+    const a = el.selectionStart;
     el.focus();
-    el.dispatchEvent(new Event("input"));
+    // execCommand keeps the change on the undo stack (Ctrl+Z); setRangeText is the fallback
+    if (!document.execCommand?.("insertText", false, text)) {
+      el.setRangeText(text, a, el.selectionEnd, "end");
+      el.dispatchEvent(new Event("input"));
+    }
+    el.setSelectionRange(a + caret, a + caret);
   }
 
   stemBox(x, path) {
@@ -420,10 +462,14 @@ export class Editor {
     let sel = v.slice(a, b).replace(/^\$|\$$/g, "");
     if (chem) sel = sel.replace(/^\\ce\{|\}$/g, "");
     const inMath = ((v.slice(0, a).match(/(?<!\\)\$/g) || []).length % 2) === 1;
-    const prev = h("div.preview", { style: { minHeight: "2.6em", minWidth: "260px" } });
+    const prev = h("div.preview.texprev");
     const inp = h("input.box.mono", { value: sel, placeholder: chem ? "H2SO4" : "\\frac{1}{9}", style: { flex: "1" }, "aria-label": chem ? "Chemistry" : "Math" });
     const body = () => (chem ? `\\ce{${inp.value}}` : inp.value);
-    const draw = () => { prev.innerHTML = inp.value.trim() ? renderText(`$${body()}$`) : ""; };
+    const draw = () => {
+      inp.size = Math.min(80, Math.max(20, inp.value.length + 2));
+      prev.innerHTML = inp.value.trim() ? renderText(`$${body()}$`) : "";
+      placePop();
+    };
     const go = () => {
       if (!inp.value.trim()) { closePop(); return; }
       const text = inMath ? body() : `$${body()}$`;
@@ -434,8 +480,8 @@ export class Editor {
     };
     inp.addEventListener("input", draw);
     inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } if (e.key === "Escape") closePop(); });
-    popover(anchor, h("div.col",
-      h("div.row", inp, h("a.btn.icon.flat", { href: chem ? "https://mhchem.github.io/MathJax-mhchem/" : "https://katex.org/docs/supported.html",
+    popover(anchor, h("div.col.texpop",
+      h("div.row", { style: { flexWrap: "nowrap" } }, inp, h("a.btn.icon.flat", { href: chem ? "https://mhchem.github.io/MathJax-mhchem/" : "https://katex.org/docs/supported.html",
         target: "_blank", rel: "noopener", title: chem ? "mhchem" : "KaTeX" }, icon("circle-info")),
       btn("btn icon solid", "check", null, "Insert", go)), prev));
     draw();
@@ -526,12 +572,12 @@ export class Editor {
           x.answer = e.target.value.replace(/[^0-9]/g, ""); pill.textContent = x.answer || "–"; drawStrip(); this.changed();
         } });
         drawStrip();
-        setTimeout(() => window.Sortable && window.Sortable.create(strip, { animation: 150, onEnd: () => {
+        setTimeout(() => sortable(strip, { onEnd: () => {
           x.answer = [...strip.children].map((c) => c.dataset.k).join(""); digits.value = x.answer; pill.textContent = x.answer; drawStrip(); this.changed();
         } }), 0);
       }
       clear(box, items, h("div.row", add), order ? h("div.row", strip, digits) : null, h("div.row", pill));
-      if (window.Sortable) window.Sortable.create(items, { handle: ".handle", animation: 150, onEnd: (ev) => {
+      sortable(items, { handle: ".handle", onEnd: (ev) => {
         if (ev.oldIndex === ev.newIndex) return;
         const perm = [...Array(n).keys()];
         const [m] = perm.splice(ev.oldIndex, 1);
@@ -556,13 +602,14 @@ export class Editor {
           seg(KIND_OPTS, p.kind, (v) => this.switchKind(p, v, () => draw()), "sm"), h("span.grow"),
           btn("btn flat sm icon", "xmark", null, "Remove part", async () => {
             if (hasContent({ ...p, image: null, parts: [] }) && !(await confirm(null, h("pre.raw", partText(p))))) return;
-            q.parts.splice(i, 1); this.changed(true); draw();
+            q.parts.splice(i, 1); this.changed(true); draw(); this.refresh();
           })),
         this.partStem(q, i),
         this.kindArea(p, ["parts", i]),
-        this.extras(p, ["parts", i], false))),
+        this.extras(p, ["parts", i], false),
+        h("div.lint.partlint", { "data-part": i }))),
       btn("btn icon", "plus", null, "Add part", () => { q.parts.push(emptyPart(q.parts.length)); this.changed(true); draw(); }));
-      if (window.Sortable) window.Sortable.create(box, { handle: ".handle", draggable: ".part", animation: 150, onEnd: (ev) => {
+      sortable(box, { handle: ".handle", draggable: ".part", onEnd: (ev) => {
         const [m] = q.parts.splice(ev.oldDraggableIndex, 1); q.parts.splice(ev.newDraggableIndex, 0, m); this.changed(true); draw();
       } });
     };
@@ -579,7 +626,7 @@ export class Editor {
    *  Multiple choice has no accept or reject. */
   extras(x, base, withNotes) {
     const bar = h("div.row.extras");
-    const panels = h("div.col");
+    const panels = h("div.col.panels");
     const toggle = (ic, title, filled, panel, cls = "") => {
       const b = h("button.btn.icon.flat" + cls, { type: "button", title, onclick: () => { panel.hidden = !panel.hidden; if (!panel.hidden) panel.querySelector("input")?.focus(); } },
         icon(ic, filled ? "solid" : "regular"));
@@ -608,7 +655,10 @@ export class Editor {
         panels.append(box);
       }
     }
-    return h("div.col", bar.children.length ? bar : null, panels);
+    // top level: the toggles go in the card's footer row (out.bar); in a visual part they head its panels
+    const out = h("div.col", withNotes || !bar.children.length ? null : bar, panels);
+    out.bar = bar;
+    return out;
   }
 
   chips(x, field, cls, sign, onCount) {
@@ -629,7 +679,7 @@ export class Editor {
       inp.commit = () => commit(inp);
       clear(box, h("b", sign), x[field].map((a, i) => h("span.pill.sm", { "data-i": i }, h("span", { html: renderText(a) }),
         h("button", { type: "button", title: "Remove", onclick: () => { x[field].splice(i, 1); this.changed(); onCount(x[field].length); draw(); } }, "×"))), inp);
-      if (window.Sortable) window.Sortable.create(box, { draggable: ".pill", animation: 150, onEnd: (ev) => {
+      sortable(box, { draggable: ".pill", onEnd: (ev) => {
         const [m] = x[field].splice(ev.oldDraggableIndex, 1); x[field].splice(ev.newDraggableIndex, 0, m); this.changed(); draw();
       } });
     };
@@ -648,6 +698,7 @@ export class Editor {
     const pickFile = () => { const f = h("input", { type: "file", accept: "image/*" }); f.onchange = () => f.files[0] && take(f.files[0]); f.click(); };
     const take = async (file) => {
       const prev = q.image;
+      clear(area, h("span.bigspin", icon("spinner")));
       try {
         const r = await uploadImage(file, 1920);
         q.image = r.id;
@@ -655,13 +706,14 @@ export class Editor {
         show();
         if (prev && prev !== r.id) {
           const nums = numbers(this.qs), n = nums[this.qs.indexOf(q)];
-          const dl = btn("btn sm", "download", null, "Previous image", async () => {
+          area.parentElement?.querySelector(".dl-original")?.remove();
+          const dl = btn("btn sm dl-original", "download", "Download original", "Download original", async () => {
             const b = await imageBlob(prev);
             download(b, `${this.p.name} B${n} original.${b.type.includes("png") ? "png" : "jpg"}`);
           });
           area.after(dl);
         }
-      } catch (e) { fail(e); }
+      } catch (e) { fail(e); show(); }
     };
     area.addEventListener("click", pickFile);
     area.addEventListener("dragover", (e) => { e.preventDefault(); area.classList.add("over"); });
@@ -684,6 +736,8 @@ export class Editor {
       h("button", { type: "button", onclick: () => { closePop(); this.copyTex(q); } }, icon("copy"), "Copy TeX"),
       h("button", { type: "button", onclick: async () => { closePop(); try { const r = await api.post("/api/questions/snippet", { question: q }); await navigator.clipboard.writeText(r.csv); toast("Copied", "ok"); } catch (e) { fail(e); } } },
         icon("table"), "Copy CSV row"),
+      h("button", { type: "button", onclick: async () => { closePop(); try { await copyText((await api.post("/api/prompt", { kind: "check", question: q, level: this.p.level })).text); } catch (e) { fail(e); } } },
+        icon("robot"), "AI prompt"),
       cap && q.version != null ? h("button", { type: "button", onclick: () => { closePop(); this.authorPop(anchor, q); } }, icon("pen-nib"), "Author") : null));
   }
 
@@ -756,11 +810,15 @@ export class Editor {
     if (row) { this.drawRail(); }
     if (this.lintBox && state.me.prefs?.lint !== false) {
       const items = lint(q, this.dismissed);
+      const pill = (it) => h("span.pill.warn", { onclick: () => this.applyLint(q, it), title: it.fix ? "Fix" : null },
+        it.fix ? icon("bolt") : it.guide !== undefined ? icon("volume-high") : null, it.text,
+        it.dismiss ? h("button.btn.flat.sm", { type: "button", title: "Dismiss", onclick: (e) => { e.stopPropagation(); this.dismissed.add(it.dismiss); this.refresh(); } }, "×") : null);
+      // a visual bonus's part problems are shown inside that part
+      const partBoxes = [...this.cardEl.querySelectorAll(".partlint")];
+      partBoxes.forEach((b) => clear(b, items.filter((it) => it.path[0] === "parts" && String(it.path[1]) === b.dataset.part).map(pill)));
       clear(this.lintBox,
         this.removedFlag.has(q.id) ? h("span.pill.warn", { onclick: () => { this.removedFlag.delete(q.id); this.refresh(); } }, "Unsupported character removed") : null,
-        items.map((it) => h("span.pill.warn", { onclick: () => this.applyLint(q, it), title: it.fix ? "Fix" : null },
-          it.fix ? icon("bolt") : it.guide !== undefined ? icon("volume-high") : null, it.text,
-          it.dismiss ? h("button.btn.flat.sm", { type: "button", title: "Dismiss", onclick: (e) => { e.stopPropagation(); this.dismissed.add(it.dismiss); this.refresh(); } }, "×") : null)));
+        items.filter((it) => !(it.path[0] === "parts" && partBoxes.length)).map(pill));
     } else if (this.lintBox) clear(this.lintBox, this.removedFlag.has(q.id) ? h("span.pill.warn", "Unsupported character removed") : null);
     if (this.preview && this.previewBox) this.previewBox.innerHTML = previewHTML(q);
     if (this.checkBtn) this.updateCheckButton(q);
@@ -868,7 +926,7 @@ export class Editor {
     const b = state.me.budget || {};
     let title = "Check (Ctrl+Enter)", disabled = false, ic = icon("wand-magic-sparkles");
     if (this.streams[q.id] || q.checking) { disabled = true; ic = icon("spinner"); title = "Checking"; }
-    else if (this.isDirty(q)) { disabled = true; title = "Save first"; }
+    else if (this.isDirty(q)) { disabled = true; title = "Save before checking"; }
     else if (b.reason === "budget") { disabled = true; ic = icon("clock"); title = "AI budget resets at midnight"; }
     else if (b.reason === "minute") { disabled = true; title = "One check per minute"; }
     else if (q.kind === "VISUAL" && b.visual === false) { disabled = true; title = "Not available for visual bonuses"; }
@@ -913,22 +971,45 @@ export class Editor {
   drawAI(q) {
     if (!this.aiBox) return;
     const live = q._live ? readPartial(q._live.text || "") : null;
-    const c = live ? { verdict: live.verdict, feedback: live.feedback || "", also_accept: live.complete ? live.also_accept || [] : [] } : q.check;
+    const c = live ? { verdict: live.verdict, feedback: live.feedback || "", also_accept: live.complete ? live.also_accept || [] : [],
+      model: q._live.model, thoughts: q._live.thoughts || "" } : q.check;
     const cls = live ? q._live.class : q.check;
     if (!c && !cls) { clear(this.aiBox); return; }
     const v = c?.verdict && VERDICT[c.verdict];
     const fb = (c?.feedback || "").split(/\n\s*\n/).filter(Boolean).map((para) => h("p", { html: renderText(para) }));
     const pills = [];
+    const fix = (title, onclick, ...body) => h("button.pill.sm.review", { type: "button", title, onclick }, icon("bolt"), ...body);
     if (cls && !live) {
-      if (cls.type && cls.type !== q.type && q.kind !== "VISUAL") pills.push(h("button.pill.sm.review", { type: "button", onclick: () => { q.type = cls.type; this.changed(true); this.drawCard(); } }, `${q.type} → ${cls.type}`));
-      if (cls.subject && cls.subject !== q.subject) pills.push(h("button.pill.sm.review", { type: "button", onclick: () => { q.subject = cls.subject; this.changed(true); this.drawCard(); } }, `${SHORT[q.subject] || q.subject} → ${SHORT[cls.subject] || cls.subject}`));
-      if (cls.subcategory && cls.subcategory !== q.subcategory) pills.push(h("button.pill.sm.review", { type: "button", onclick: () => { q.subcategory = cls.subcategory; this.changed(); this.drawCard(); } }, cls.subcategory));
+      if (cls.type && cls.type !== q.type && q.kind !== "VISUAL") pills.push(fix("Type", () => { q.type = cls.type; this.changed(true); this.drawCard(); }, `${q.type} → ${cls.type}`));
+      if (cls.subject && cls.subject !== q.subject) pills.push(fix("Subject", () => { q.subject = cls.subject; this.changed(true); this.drawCard(); }, `${SHORT[q.subject] || q.subject} → ${SHORT[cls.subject] || cls.subject}`));
+      if (cls.subcategory && cls.subcategory !== q.subcategory) pills.push(fix("Subcategory", () => { q.subcategory = cls.subcategory; this.changed(); this.drawCard(); }, cls.subcategory));
     }
-    const also = (c?.also_accept || []).filter((a) => !q.accept.includes(a)).map((a) => h("button.pill.sm.ok", { type: "button", onclick: () => { q.accept.push(a); this.changed(); this.drawCard(); } }, "+ ", h("span", { html: renderText(a) })));
+    // the answer the check would write (fills a missing answer, or replaces a wrong one)
+    const sug = !live && c?.suggested;
+    const setAnswer = (x, a) => {
+      if (x.kind === "MC") { const L = a.trim().toUpperCase()[0]; if (LETTERS.includes(L)) { x.answer = L; x.answer_text = ""; } }
+      else if (x.kind === "SA") x.answer = a;
+      else { const t = a.trim().toUpperCase(); x.answer = /^(ALL|NONE)$/.test(t) ? t : t.replace(/\D/g, ""); }
+      this.changed(true); this.drawCard();
+    };
+    const answerPills = !sug ? [] : typeof sug === "string"
+      ? (sug !== q.answer ? [fix("Answer", () => setAnswer(q, sug), h("span", { html: renderText(sug) }))] : [])
+      : Object.entries(sug).map(([L, a]) => { const part = q.parts.find((x) => x.label === L); return part && part.answer !== a ? fix("Answer", () => setAnswer(part, a), `${L}: `, h("span", { html: renderText(a) })) : null; }).filter(Boolean);
+    const also = (c?.also_accept || []).filter((a) => !q.accept.includes(a)).map((a) => h("button.pill.sm.ok", { type: "button", title: "Accept", onclick: () => { q.accept.push(a); this.changed(); this.drawCard(); } }, "+ ", h("span", { html: renderText(a) })));
+    const thoughts = c?.thoughts || "";
+    const thoughtBox = thoughts && this.showThoughts ? h("div.thoughts", thoughts) : null;
+    const copy = c?.verdict ? btn("btn icon flat sm", "copy", null, "Copy", () => copyText([c.verdict, c.feedback,
+      c.also_accept?.length ? "+ " + c.also_accept.join("; ") : ""].filter(Boolean).join("\n\n"))) : null;
     clear(this.aiBox, h("div.ai" + (!live && this.stale(q) ? ".stale" : ""),
-      h("div.row", v ? h("span.pill." + v[2], c.verdict) : live ? h("span.pill.sm", icon("spinner")) : null, pills),
+      h("div.row", v ? h("span.pill." + v[2], c.verdict) : live ? h("span.pill.sm", h("i.fa-solid.fa-spinner.spinning")) : null, pills,
+        h("span.grow"),
+        thoughts ? btn("btn icon flat sm" + (this.showThoughts ? " on" : ""), "brain", null, "Reasoning", () => { this.showThoughts = !this.showThoughts; this.drawAI(q); }) : null,
+        copy,
+        c?.model ? h("span.pill.sm.ghost.mono", { title: "Model" }, c.model.replace(/^.*\//, "")) : null),
+      thoughtBox,
       fb.length ? h("div.fb", fb) : null,
-      also.length ? h("div.row", also) : null));
+      answerPills.length || also.length ? h("div.row", answerPills, also) : null));
+    if (thoughtBox && live) thoughtBox.scrollTop = thoughtBox.scrollHeight;
   }
 
   // ------------------------------------------------------------------ review
