@@ -1,0 +1,64 @@
+{
+  "Mathematics": [
+    "Algebra",
+    "Geometry",
+    "Trigonometry",
+    "Calculus",
+    "Number Theory",
+    "Probability & Statistics",
+    "Linear Algebra",
+    "Modern Math"
+  ],
+  "Physics": [
+    "Mechanics",
+    "Fluids",
+    "Electricity & Magnetism",
+    "Thermodynamics",
+    "Waves",
+    "Optics",
+    "Modern Physics"
+  ],
+  "Chemistry": [
+    "Atoms",
+    "Bonding",
+    "Stoichiometry",
+    "Reactions",
+    "Thermochemistry",
+    "Kinetics",
+    "Equilibrium",
+    "Acids & Bases",
+    "Electrochemistry & Nuclear",
+    "Organic Chemistry",
+    "Analytical Chemistry"
+  ],
+  "Biology": [
+    "Biochemistry",
+    "Cell Biology",
+    "Genetics",
+    "Anatomy & Physiology",
+    "Botany",
+    "Zoology",
+    "Microbiology",
+    "Evolution & Ecology"
+  ],
+  "Earth and Space": [
+    "Astronomy",
+    "Solar System",
+    "Mineralogy",
+    "Petrology",
+    "Plate Tectonics",
+    "Earth History",
+    "Paleontology",
+    "Meteorology",
+    "Oceanography",
+    "Hydrology"
+  ],
+  "Energy": [
+    "Energy",
+    "Materials",
+    "Computing",
+    "Biology",
+    "Chemistry",
+    "Physics"
+  ]
+}
