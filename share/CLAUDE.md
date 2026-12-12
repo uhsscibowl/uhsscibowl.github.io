@@ -91,7 +91,8 @@ share/
 * Every button with an async action turns purple with a spinner and blocks the page until it finishes
   (`busy()` in `js/dom.js`); refused client-side input shakes the button red (`shake()`).
 * The tutorial (`tutorial.md`) is the one place where long text is expected; the owner edits it.
-  Don't put `{{` or `{%` in it (Jekyll would treat them as Liquid).
+  GitHub Pages runs every Markdown file in the repository through Liquid, so never write a double
+  opening brace, or a brace followed by a percent sign, in any `.md` file here.
 
 ### Approved strings (former spec §14)
 

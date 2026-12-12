@@ -183,3 +183,11 @@ def rmtest():
     db.run("DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM packet_tags)")
     db.run("DELETE FROM schools WHERE id = ?", s["id"])
     print("removed")
+
+
+@app.function(**FN)
+def settings():
+    """Which settings are stored (and so override the code's defaults)."""
+    from roundshare.db import get_db
+    for r in get_db().all("SELECT key FROM settings ORDER BY key"):
+        print(r["key"])
