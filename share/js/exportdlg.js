@@ -1,7 +1,7 @@
 // Export dialog (spec §10): CSV / TeX / PDF, pairing warnings, one-off overrides of the export defaults.
 import { api, fetchFile } from "./api.js";
 import { state } from "./app.js";
-import { btn, clear, dialog, download, fail, h, icon, seg } from "./dom.js";
+import { btn, clear, dialog, download, fail, h, icon, seg, toast } from "./dom.js";
 import { settingsControls } from "./settings.js";
 
 // Pairing problems are listed under "Invalid packet order"; counts (unchecked, major issues, empty,
@@ -16,6 +16,7 @@ const COUNTS = {
 
 export async function exportDialog(packets, unsaved = false, opts = {}) {
   let format = opts.format || localStorage.getItem("share.exportFormat") || "pdf";
+  if (format === "tex") format = "zip";
   let csvMode = "combined";
   const overrides = {};
   const warnBox = h("div.col");
@@ -37,7 +38,7 @@ export async function exportDialog(packets, unsaved = false, opts = {}) {
     h("h2", icon(opts.published ? "bullhorn" : "download"), " ", packets.length === 1 ? packets[0].name : `${packets.length}`),
     unsaved ? h("div.pill.warn", "Unsaved changes") : null,
     h("div.row",
-      seg([{ value: "pdf", icon: "file-pdf", label: "PDF" }, { value: "tex", icon: "file-code", label: "TeX" }, { value: "csv", icon: "file-csv", label: "CSV" }],
+      seg([{ value: "pdf", icon: "file-pdf", label: "PDF" }, { value: "zip", icon: "file-zipper", label: "ZIP", title: "ZIP (Overleaf)" }, { value: "csv", icon: "file-csv", label: "CSV" }],
         format, (v) => { format = v; localStorage.setItem("share.exportFormat", v); csvSeg.hidden = v !== "csv" || packets.length < 2; gear.hidden = v === "csv"; if (v === "csv") settingsBox.hidden = true; }),
       csvSeg, h("span.grow")),
     warnBox,
@@ -46,7 +47,11 @@ export async function exportDialog(packets, unsaved = false, opts = {}) {
   const gear = btn("btn icon", "gear", null, "Settings", () => { settingsBox.hidden = !settingsBox.hidden; });
   gear.hidden = format === "csv";
   d.querySelector(".row").append(gear);
-  clear(settingsBox, settingsControls({ ...state.me.prefs }, (k, v) => (overrides[k] = v)));
+  clear(settingsBox, settingsControls({ ...state.me.prefs }, (k, v) => (overrides[k] = v)),
+    h("div.row", { style: { justifyContent: "flex-end", marginTop: "6px" } }, btn("btn sm", "thumbtack", "Set as default", "Set as default", async () => {
+      try { const r = await api.put("/api/me/prefs", { prefs: { ...state.me.prefs, ...overrides } }); state.me.prefs = r.prefs; toast("Saved", "ok", 1200); }
+      catch (e) { fail(e); }
+    })));
   try {
     const { warnings } = await api.post("/api/export/check", { packet_ids: packets.map((p) => p.id) });
     const rows = warnings.map((pw) => {

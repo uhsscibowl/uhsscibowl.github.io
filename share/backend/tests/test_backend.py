@@ -283,6 +283,6 @@ def test_every_font_compiles(tmp_path, font):
            "first_published_at": None, "published_at": None, "difficulty": None, "print_difficulty": 0,
            "contacts": [], "questions": [importer.row_to_question(r)[0] for r in rows]}
     s = exporter.clean_settings({"font": font, "size": 12, "paper": "cream", "greyscale": True, "ids": True,
-                                 "date": True, "toptext": "For practice only & fun"})
+                                 "date": True, "color1": "B42318", "color2": "2E7D4F", "toptext": "For practice only & fun"})
     out = exporter.compile_pdfs(db, [pkt], s)
     assert out[1][:4] == b"%PDF"

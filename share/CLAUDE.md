@@ -78,7 +78,8 @@ share/
   Gemini 4 Hydrogen, one per captain per day, 20 site-wide.
 * Export: CSV (standard columns + author, difficulty, neg_bait, check), TeX ZIP (`Main.tex` + class +
   `Packets/*.tex` + images), PDF (compiled in the TeX image, cached on the Volume for published packets).
-  PDF options: logo, top text, font (10), size, paper, color, Discord names, IDs, date (`\PacketDate`).
+  PDF options: logo, top text, font (10), size, paper, toss-up and bonus colors, color on/off, Discord names,
+  IDs, date (`\PacketDate`). The ZIP download is the TeX project (uploads to Overleaf as is).
 
 ## UI rules (from the owner)
 
@@ -91,6 +92,12 @@ share/
 * Every button with an async action turns purple with a spinner and blocks the page until it finishes
   (`busy()` in `js/dom.js`); refused client-side input shakes the button red (`shake()`).
 * The tutorial (`tutorial.md`) is the one place where long text is expected; the owner edits it.
+  `<div data-demo="editor" data-q="3">` (also `signin`, `shelf`, `search` with `data-query`, `board`,
+  `settings`, `people`) mounts the real screen with the sample packet from `js/demo.js` (ctimothy,
+  captain at University, Discord `timothyc.`; yrc, student at Wayzata). While the tutorial is open,
+  `api.js` is in demo mode: fixtures answer, GETs of the directory and tags reach the real backend,
+  and every write is refused with a red shake. The one picture, `img/tutorial/pdf.png`, is rendered by
+  `backend/pdfdemo.py` from the sample packet.
   GitHub Pages runs every Markdown file in the repository through Liquid, so never write a double
   opening brace, or a brace followed by a percent sign, in any `.md` file here.
 

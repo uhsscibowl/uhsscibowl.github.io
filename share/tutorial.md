@@ -1,215 +1,186 @@
 # Welcome to Roundshare
 
-Roundshare is where schools in the roundshare write Science Bowl packets for each other. Students write questions, captains organize them into packets, and finished packets are published as PDFs for other schools to practice with.
+Schools in the roundshare take turns writing Science Bowl packets for each other. This site is where that happens: you write questions, your captains put them into packets, and finished packets go out as PDFs.
 
-This tutorial opens once, the first time you sign in. You can always open it again with the **?** button at the top right.
+The examples on this page are the real screens, filled with a sample packet by **ctimothy** (a captain at University) and **yrc** (a student at Wayzata). Click around as much as you like. Anything that would change something (saving, publishing, deleting) just shakes red instead.
 
-Throughout, we'll follow two people: **Timothy**, a captain at **University**, and **Yan-Ru**, a captain at **Wayzata**.
+This page opens by itself the first time you sign in. To see it again, press <i class="fa-solid fa-circle-question"></i> at the top right.
 
 ## Signing in
 
-![The sign-in screen](img/tutorial/signin.jpg)
+Your captain gives you a code of ten letters and digits. Type or paste it into the boxes; you're signed in as soon as the last box fills. Keep the code to yourself. If you lose it, your captain can give you a new one, and the old one stops working right away.
 
-Your captain gives you a **10-character code**. Type it, or paste it, into the ten boxes. The site signs you in as soon as the last box is filled. The code is your only password, so keep it private. If you lose it, your captain can make you a new one, and the old one stops working at once.
+<div data-demo="signin"></div>
 
-Your browser remembers you until you press the sign-out button (top right).
+## Packets
 
-## The packet shelf
+The first tab shows packets in three groups: your school's, packets other schools have shared with you, and published packets (sorted by season). Each card shows the school, the difficulty, any tags, and how many questions have text compared with the number of slots, so `12/14` means two slots are still empty. <i class="fa-solid fa-lock"></i> means published.
 
-![Timothy's packet shelf](img/tutorial/shelf.jpg)
+The checkbox on a card selects it, so you can do something to several packets at once, like downloading them together.
 
-**Packets** is the first tab. The three tabs on the shelf are:
-
-* **your school** (here, *University*): packets your school owns that you can edit;
-* **Shared**: packets other schools have shared with you;
-* **Published**: finished packets you can read and download, grouped by season (2026–27, and so on).
-
-Each card shows the packet's name, its school, its difficulty and tags, and how many questions have text out of how many slots there are (for example `12/12` or `0/48`). A lock means the packet is published. Click a card to open it.
-
-The small boxes in the corner of each card select packets for a bulk action, such as exporting several packets at once. Click **#practice**-style tags at the top to show only packets with that tag.
+<div data-demo="shelf"></div>
 
 ## Writing questions
 
-![The packet editor](img/tutorial/editor.jpg)
+This is the editor. The list on the left is the packet in reading order: a purple `TU` for each toss-up, with its bonus `B` indented underneath. Click a question to open it on the right.
 
-The editor has the **question list** on the left and the **question card** on the right.
+<div data-demo="editor" data-q="1"></div>
 
-### The question list
+At the right end of each row:
 
-Each row is one question, in reading order: `TU` (toss-up, purple) and `B` (bonus, blue, indented under its toss-up), its number, and the first words of its text. On the right of each row:
+* <span class="badge major">–</span> means the question isn't finished: it has no text, or its answer isn't complete.
+* <span class="badge"></span> means it hasn't been checked by the AI yet, or it changed after its last check.
+* <span class="badge verified">✓</span>, <span class="badge minor">!</span> and <span class="badge major">!!</span> are the AI's verdicts: nothing found, minor issues, major issues.
+* <span class="dot"></span> means you've changed it but haven't saved.
 
-* a **red dash**: the question isn't finished yet (no text, or no complete answer);
-* a **hollow circle**: finished but not checked by the AI yet, or changed since its check;
-* **✓ / ! / !!** (green, amber, red): the AI check found nothing, minor issues, or major issues;
-* an **amber dot**: you have unsaved changes to it.
+Drag rows to reorder them. A thin amber line between two rows warns about the order, for example two toss-ups in a row, or a toss-up and bonus on different subjects; hover over it to see which. Under the list, `+TU`, `+B` and `+TU/B` add questions after the one you're on, <i class="fa-solid fa-right-left"></i> moves the selected questions to another packet, and <i class="fa-solid fa-trash"></i> deletes them. Shift-click selects a range of rows, and Ctrl-click picks out several.
 
-Drag rows to reorder them. Thin amber lines between rows warn about pairing problems, such as two toss-ups in a row or a toss-up and bonus on different subjects; hover to see the details. The buttons underneath add a toss-up (`+TU`), a bonus (`+B`) or a pair (`+TU|B`) after the selected question, move the selected questions to another packet (⇄), or delete them (🗑).
+### The question
 
-Shift-click to select a range of rows, and Ctrl-click to select several.
+Along the top of a question, pick toss-up or bonus, the subject (type into the <i class="fa-solid fa-pen"></i> box for anything that isn't one of the six), and a subcategory. Below that, pick the kind of question:
 
-### The question card
+* **SA**, short answer
+* **MC**, multiple choice
+* **Identify**, as in "Identify all of the following three…"
+* **Order**, as in "Order the following four…"
+* **Visual**, a visual bonus with a picture and parts A, B, C… (bonuses only)
 
-At the top of the card, choose **TU or B**, the **subject** (type in the ✎ box for anything else), and a **subcategory**. Then choose the **kind** of question:
+For multiple choice, fill in W, X, Y and Z and click the circle next to the right one. The pill underneath shows the answer the way it will be printed. If the automatic capitals come out wrong (say, `RRNA` instead of `rRNA`), click the pill and type it yourself.
 
-* **SA**: short answer;
-* **MC**: multiple choice (W, X, Y, Z);
-* **Identify**: "Identify all of the following three…";
-* **Order**: "Order the following four…";
-* **Visual**: a visual bonus with an image and parts A, B, C…
+<div data-demo="editor" data-q="3"></div>
 
-![A multiple choice question](img/tutorial/mc.jpg)
+For Identify and Order, put one item in each box. Enter starts a new item below. For Identify, tick the right items; tick none for `NONE`. For Order, drag the numbered chips underneath into the right order, or type the digits (`231`). The grip on the left of each item (<i class="fa-solid fa-grip-vertical"></i>) moves the item itself, and the answer follows it.
 
-For **multiple choice**, type the four choices and click the circle next to the correct one. The pill below shows the answer exactly as it will be printed (`W) IO`). Click it if the automatic capitals are wrong, for example for `rRNA`.
+<div data-demo="editor" data-q="2"></div>
 
-![An Order question](img/tutorial/order.jpg)
-
-For **Identify** and **Order**, type one item per box and press **Enter** to start a new item below. For Identify, tick the correct items: ticking none gives `NONE` and ticking all gives `ALL`. For Order, drag the numbered chips into the correct order, or type the digits (`231`). Drag the handles (⋮⋮) to reorder the items themselves; the answer follows them.
-
-Under the question, the small icons open the **notes** for the moderator (📝), extra **accepted answers** (green), and answers **not to accept** (red). They fill in when something is there. Type an answer and press **Enter** (or just click away) to add it.
+The small icons under a question hold the extras: <i class="fa-regular fa-note-sticky"></i> a note for the moderator, <i class="fa-regular fa-circle-check"></i> other answers to accept, and <i class="fa-regular fa-circle-xmark"></i> answers not to accept. An icon is filled in when something's there. Type an answer and press Enter, or just click away, to add it.
 
 ### Math and chemistry
 
-![Typing a fraction](img/tutorial/math.jpg)
+Math goes between dollar signs as LaTeX, like `$x^2 + 1$`. Typing `$` gives you both signs with the cursor in between. The buttons under the text box help:
 
-Question text is plain text with LaTeX math inside dollar signs, like `$x^2 + 1$`. Typing `$` gives you a pair with the cursor inside. The three buttons under the text box are:
+* <i class="fa-solid fa-square-root-variable"></i> opens a box where you type LaTeX, such as `\frac{1}{9}`, and see it drawn as you go. Enter puts it in. <i class="fa-solid fa-circle-info"></i> links to everything KaTeX can draw.
+* <i class="fa-solid fa-flask"></i> does the same for chemistry. Type it the way you'd write it: `H2SO4`, `Cu^2+`, `Fe2O3 + 3Zn -> 2Fe + 3ZnO`. <i class="fa-solid fa-circle-info"></i> links to the mhchem guide.
+* <i class="fa-solid fa-volume-high"></i> adds `(read: …)` after the selected text. The moderator reads what's in there instead of the symbols.
 
-* **√x**, math: type LaTeX (for example `\frac{1}{9}`) and see it rendered; press Enter to insert it. The ⓘ links to the list of everything KaTeX supports.
-* **flask**, chemistry: type a formula naturally, like `H2SO4`, `Cu^2+` or `Fe2O3 + 3Zn -> 2Fe + 3ZnO`, and press Enter. The ⓘ links to the mhchem manual.
-* **speaker**, pronunciation: adds `(read: …)` after the selected text, for the moderator to read instead of the symbols.
+Try the first two on the charged-particles question below.
 
-Write units in words ("4 meters per second"), not as symbols. Small amber pills under the card point out house-style slips as you type, such as a chemical formula outside `\ce`, a unit written as a symbol, or an answer that isn't in capitals. Click one to jump to the spot; pills with ⚡ fix themselves when clicked. You can turn these pills off in Settings.
+<div data-demo="editor" data-q="5"></div>
 
-The 👁 button shows the whole question as the moderator will see it.
+Little amber pills appear under a question when something doesn't follow the usual conventions: a formula that should be in `\ce`, a unit written as a symbol (write "4 meters per second"), an answer that isn't in capitals, and so on. Click one to jump to it. Pills marked <i class="fa-solid fa-bolt"></i> fix themselves when clicked. You can turn the pills off in Settings.
+
+<i class="fa-solid fa-eye"></i> shows the question the way the moderator will see it.
 
 ### Saving
 
-Nothing is saved until you press **Save** (or Ctrl+S). Unsaved questions have an amber dot, and the site asks before you leave with unsaved work.
-
-If someone else saved the same question after you opened it, your card says so: **Overwrite** saves yours anyway, and **Reload** takes theirs. Merging two versions is up to you.
+Nothing is saved until you press **Save** or Ctrl+S. If someone else saved the same question after you opened it, the question tells you. **Overwrite** keeps your version and **Reload** takes theirs. Either way, check that nothing important got lost.
 
 ## The AI check
 
-![The result of an AI check](img/tutorial/check.jpg)
+On a saved question, <i class="fa-solid fa-wand-magic-sparkles"></i> (or Ctrl+Enter) asks an AI to look it over. It looks for anything that would make the question wrong or open to a challenge, then for formatting problems. It never rewrites your question. Its answer appears as it's written, and you can keep working on other questions in the meantime.
 
-Press the purple ✨ button (or Ctrl+Enter) on a **saved** question to have an AI check it. It reports problems that would make the question wrong or challengeable, then house-style and LaTeX problems, and it never rewrites your question. Answers stream in as the AI writes them, and you can keep editing other questions meanwhile.
+The chitin question below has already been checked. Here's what each piece means:
 
-The pills show the verdict (**Verified**, **Minor Issues** or **Major Issues**), suggested subject or subcategory changes (click to apply), and extra answers you may want to accept (click to add). In the card's corner, the number is the probability that the wording tricks a strong player into buzzing wrongly (toss-ups only), and the round label is the estimated difficulty.
+* **Minor Issues** is the verdict. The paragraph under it says what the AI found.
+* **Cell Biology** is a suggested subcategory. A subject change (like `Bio → Phys`) or a toss-up/bonus change shows up the same way. Click one to apply it.
+* **+ POLY-N-ACETYLGLUCOSAMINE** is another correct answer the AI thinks you should accept. Clicking it adds it to the accepted answers. For a calculation, this might be a rounded value such as `+ 2.02`.
+* **0.15**, at the top right, is the **neg bait**: how likely a strong player is to buzz in early and get it wrong because of how the question is worded, from 0 to 1. Around 0.4 or more means something late in the question changes what's being asked. For example, "How many zeros are at the end of 10 factorial plus 14 factorial?" tempts people to buzz after "10 factorial". It only applies to toss-ups and doesn't affect the verdict.
+* **RR** is the AI's guess at the round this question suits: RR (round robin, most teams know it), Early, Mid or Late DE (double elimination, harder as it goes).
 
-You can run one check per minute, and there's a daily allowance. The ring on the button shows how much is left, and it turns into a clock when the allowance runs out; it resets at midnight Pacific time. If you change a question after checking it, its old result greys out until you check it again.
+<div data-demo="editor" data-q="1"></div>
+
+You can check one question a minute, with a daily allowance. The ring on the button shows how much of today's allowance is left; it becomes <i class="fa-solid fa-clock"></i> when it runs out, and resets at midnight Pacific time. If you edit a question after checking it, the old result greys out until you check again.
 
 ## Moving questions
 
-![The move drawer](img/tutorial/drawer.jpg)
-
-**Move questions** (under the list) opens a drawer with every packet you can edit. Drag a saved question from the list onto a packet to move it there. You can also select questions and use ⇄ under the list.
+**Move questions** under the list opens every other packet you can edit. Drag a saved question onto one to move it there.
 
 ## Importing questions
 
-![Pasting questions](img/tutorial/paste.jpg)
+<i class="fa-solid fa-file-import"></i> in a packet's top bar brings in questions you already have. Paste them in any format (from a Google Doc, an email or a PDF), or drop in a CSV, a ZIP exported from this site, a Word document, or a text file. Nothing gets added right away. Every question shows up for review first, editable like any other, with red and amber pills on the ones that look like duplicates or didn't come through cleanly. <i class="fa-solid fa-wand-magic-sparkles"></i> hands the messy ones to the AI. Pick the packet at the top right and press **Import**.
 
-The import button (📥 in the packet's top bar) takes questions you already have:
+## Downloading
 
-* paste text in **any format**, for example from a Google Doc, an email or a PDF;
-* or drop a file: **CSV**, **TeX**, a **ZIP** exported from this site, a Word document (**.docx**), or plain text.
+<i class="fa-solid fa-download"></i> downloads a packet as a **PDF** for reading, as a **ZIP** you can upload straight to Overleaf (or compile with `pdflatex`), or as a **CSV** spreadsheet. Here's what the first page of a PDF looks like:
 
-![Checking imported questions](img/tutorial/staging.jpg)
+![The first page of a PDF](img/tutorial/pdf.png)
 
-Nothing is added yet: every question appears in a review list, editable with the normal card, so you can fix anything first. Red and amber pills point out duplicates and questions the site couldn't read cleanly. The purple ✨ button sends those to the AI to sort out. Choose the target packet at the top right and press **Import**.
+Before downloading, the window lists anything that looks off. In the sample packet you'd see <i class="fa-solid fa-file"></i> `2`, meaning two empty slots (they're left out of the PDF), and <span class="badge"></span> `8`, meaning eight questions that haven't been AI-checked, or changed since. Neither stops the download; they're there so you can decide. A heading reading "Invalid packet order" lists questions in the wrong order, like two toss-ups in a row.
 
-## Exporting
-
-![The export dialog](img/tutorial/export.jpg)
-
-The download button (⬇) exports a packet as a **PDF**, as **TeX** (a ZIP that compiles anywhere), or as a **CSV** spreadsheet. Select several cards on the shelf to export them together. Before downloading, the dialog lists problems such as questions out of order or unchecked questions. They never stop you from downloading.
-
-The ⚙ button changes the PDF's look just for this download. Your usual choices are in **Settings**.
+<i class="fa-solid fa-gear"></i> changes the PDF's look for one download, and <i class="fa-solid fa-thumbtack"></i> makes those choices your usual ones.
 
 ## Search
 
-![Searching](img/tutorial/search.jpg)
-
-**Search** looks through every question you can see: your packets and published ones. Type words, and narrow the results with keys:
+Search covers every question you can see. Type some words, and narrow things down with keys:
 
 | Key | Example |
 |---|---|
-| `author:` | `author:timothy` |
-| `contributor:` | `contributor:yanru` |
+| `author:` | `author:ctimothy` |
+| `contributor:` | `contributor:yrc` |
 | `sub:` (subject) | `sub:chem` |
 | `cat:` (subcategory) | `cat:"organic chemistry"` |
-| `type:` | `type:tu` or `type:b` |
-| `kind:` | `kind:mc`, `kind:identify`, … |
+| `type:` | `type:tu`, `type:b` |
+| `kind:` | `kind:mc`, `kind:identify` |
 | `packet:`, `school:`, `tag:` | `school:wayzata` |
 | `season:`, `level:` | `season:2026-27` |
 | `check:` | `check:verified`, `check:major`, `check:none` |
 | `published:` | `published:yes` |
 
-Put a `-` in front of a key to exclude it (`-kind:mc`), and use quotes for phrases. After typing a key, suggestions appear underneath; click one to fill it in. The ⓘ shows this list.
+A `-` in front leaves things out (`-kind:mc`), and quotes keep words together. After you type a key, suggestions show up underneath. <i class="fa-solid fa-circle-info"></i> shows this list.
+
+<div data-demo="search" data-query="sub:bio"></div>
 
 ## Leaderboard
 
-![The leaderboard](img/tutorial/board.jpg)
+How many questions each person wrote, by subject, for this week, month or season.
 
-The leaderboard counts the questions each person wrote, by subject, this week, this month or this season. Switch between everyone and your own school.
+<div data-demo="board"></div>
 
 ## Settings
 
-![Settings](img/tutorial/settings.jpg)
+Your usual PDF choices: a logo, a line of text under the title, the font (each button shows it), the size, the paper, the toss-up and bonus colors, and whether to show the captains' Discord names, color, question IDs and the date. <i class="fa-solid fa-arrow-rotate-left"></i> puts everything back the way it started. **Lint** turns the amber pills in the editor on and off.
 
-**Settings** holds your usual PDF choices: a logo, a line of text printed under the title, the font (each button shows the font itself), the size, the paper color, and whether to show the captains' Discord names, colors, question IDs and the date. **Lint** turns the house-style pills in the editor on or off.
+<div data-demo="settings"></div>
 
 <!-- captains -->
 
 ## For captains
 
-Captains see a few more controls. Everything here applies to packets your school owns.
+These are the extra tools you get as a captain, for packets your school owns.
 
-### Creating packets
+### New packets
 
-![Creating a packet](img/tutorial/create.jpg)
+The <i class="fa-solid fa-plus"></i> card on your school's shelf makes a packet. Give it a name, maybe a difficulty (<i class="fa-solid fa-eye"></i> decides whether the PDF shows it), and how many toss-up/bonus pairs to set up. You get that many empty slots with their subjects already filled in. <i class="fa-solid fa-arrow-right-long"></i> goes through the subjects in the order you drag them into; <i class="fa-solid fa-shuffle"></i> picks a subject at random for each pair. The <i class="fa-solid fa-file-import"></i> card next to it imports a file with several rounds as one packet per round.
 
-The **+** card on your school's shelf creates a packet. Give it a name, optionally a difficulty (and whether to show it on the PDF), and the number of toss-up/bonus **pairs** to prepare. The site then creates that many empty question slots with their subjects already set. **Sequence** cycles through the subjects in the order you arrange them (drag the chips). **Random** picks each pair's subject at random from the ones you select.
+### Sharing
 
-The import card next to it imports a CSV or TeX file with several rounds, making one packet per round.
+<i class="fa-solid fa-user-group"></i> chooses who can **edit** a packet. A new packet starts with your whole school. Take your school off and add people one at a time to keep a packet private, like a practice your own team shouldn't see yet. You can add other schools and people too: ctimothy could invite yrc to help with a University packet. The list always needs at least one of your captains. Open it in the sample packet below to see the real list of schools and people.
 
-### Sharing a packet
-
-![Sharing a packet](img/tutorial/share.jpg)
-
-**Share** (👥) decides who can **edit** a packet. A new packet starts with your whole school. Remove your school and add individual people to keep a packet private, for example a practice packet your own students shouldn't see yet. You can also add another school or person, so Timothy could invite Yan-Ru to help write a University packet. At least one captain of your school must stay on the list.
+<div data-demo="editor" data-q="4"></div>
 
 ### Publishing
 
-![Publishing a packet](img/tutorial/publish.jpg)
-
-**Publish** (📣) makes a finished packet readable by **everyone**, or by the **chosen** schools and people. Publishing locks the packet so nobody can edit it, and the site prepares its PDF right away. To fix something later, **unpublish** it (🔓), edit, and publish again. Your Discord name appears next to published packets, so readers know whom to message about mistakes.
+<i class="fa-solid fa-bullhorn"></i> publishes a finished packet to **everyone**, or to the schools and people you pick. A published packet is locked; the PDF is made straight away, and the download window opens. To fix something later, unpublish it (<i class="fa-solid fa-lock-open"></i>), make the change, and publish again. Your Discord name shows next to your published packets so readers can tell you about mistakes.
 
 ### Packet review
 
-The ☑ button in the top bar asks a stronger AI to read the whole packet at once. It finds duplicates (also against other packets), questions that give away each other's answers, difficulty outliers and serious errors. Results appear in a panel above the editor and as purple pills on the questions involved. Each captain gets one review a day.
+<i class="fa-solid fa-list-check"></i> has a stronger AI read the whole packet at once. It looks for duplicates (including against other packets), questions that give away each other's answers, questions much harder or easier than the rest, and serious mistakes. The results show up above the editor and as purple pills on the questions involved. Each captain gets one review a day.
 
-### More packet tools
+### Other tools
 
-* **#** adds tags, which everyone can filter by.
-* The copy button duplicates a packet **as a template**: the same number and kinds of empty questions with the same subjects, ready for next week.
-* The difficulty pills and the eye toggle set the packet's difficulty and whether the PDF shows it.
-* 🗑 deletes a packet, after offering to export it first. Published packets must be unpublished first.
-
-### Bulk actions
-
-![Bulk actions on the shelf](img/tutorial/bulk.jpg)
-
-Select cards on the shelf to export, publish, unpublish, tag or delete several packets at once.
+* <i class="fa-solid fa-hashtag"></i> adds tags, which everyone can filter by.
+* <i class="fa-solid fa-clone"></i> copies a packet's layout (the same slots and subjects, but empty), handy for a weekly practice.
+* <i class="fa-solid fa-trash"></i> deletes a packet after offering a download first. Unpublish it before deleting.
+* Select cards on the shelf to download, publish, unpublish, tag or delete several packets at once.
 
 ### Your team
 
-![The People page](img/tutorial/people.jpg)
+**People** lists your school. To add students, type their usernames (3–10 lowercase letters, one per line), pick a grade, and press <i class="fa-solid fa-plus"></i>. Each new code is shown only once, so copy it or download the CSV before closing. Each student's <i class="fa-solid fa-ellipsis"></i> menu renames them, gives them a new code, makes them a captain, removes them from your school, or deletes them. Deleted students can be brought back from the bottom of the page with a new code. Grades go up by one every July 1, and **unc** removes everyone who has graduated.
 
-**People** lists your school. To add students, type their usernames (3–10 lowercase letters, one per line), choose a grade, and press **+**. Each new student's **code is shown once**, so copy it or download the CSV and hand the codes out. From a student's ⋯ menu you can rename them, make them a new code, make them a captain, remove them from your school, or delete them. Deleted students can be brought back from the list at the bottom, with a new code.
-
-Grades move up by one every July 1. The **unc** button removes everyone who has graduated in one go.
+<div data-demo="people"></div>
 
 <!-- /captains -->
 
-## Questions or problems?
+## Questions?
 
 Ask your captain. Captains can reach each other on Discord; their names are on every published packet.

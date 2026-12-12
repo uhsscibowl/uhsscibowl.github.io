@@ -21,7 +21,7 @@ BACKEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXTRA = ["author", "difficulty", "neg_bait", "check"]
 FONTS = [f"{fam}{n}" for fam in ("serif", "sans") for n in range(1, 6)]
 DEFAULT_SETTINGS = dict(logo=None, discord=True, toptext="", font="serif1", size=11, paper="white",
-                        greyscale=False, ids=False, date=False)
+                        greyscale=False, ids=False, date=False, color1="674EA7", color2="0B5394")
 hooks = {"compile": None}   # app.py: run LaTeX in the TeX image (tex_compile.remote)
 
 
@@ -34,7 +34,16 @@ def clean_settings(s):
     for k in ("discord", "greyscale", "ids", "date"):
         s[k] = bool(s[k])
     s["logo"] = s["logo"] if isinstance(s["logo"], int) else None
+    for k in ("color1", "color2"):
+        c = str(s[k] or "").lstrip("#").upper()
+        s[k] = c if len(c) == 6 and all(ch in "0123456789ABCDEF" for ch in c) else DEFAULT_SETTINGS[k]
     return s
+
+
+def tint(hexcolor, k=0.16):
+    """The pale version of a color used behind answers and rules (16% color on white)."""
+    r, g, b = (int(hexcolor[i:i + 2], 16) for i in (0, 2, 4))
+    return "".join(f"{round(255 - (255 - c) * k):02X}" for c in (r, g, b))
 
 
 # ------------------------------------------------------------ loading
@@ -160,6 +169,10 @@ def main_tex(s, rounds=None):
     fam, num = s["font"][:-1], s["font"][-1]
     L = [f"\\documentclass[{', '.join(opts)}]{{ScienceBowl}}",
          f"\\FontFamily{{{fam}}}\\FontNumber{{{num}}}\\LoadFonts"]
+    if not s["greyscale"] and (s["color1"], s["color2"]) != (DEFAULT_SETTINGS["color1"], DEFAULT_SETTINGS["color2"]):
+        # toss-ups and titles use the first color, bonuses the second
+        L.append(f"\\definecolor{{sbpurple}}{{HTML}}{{{s['color1']}}}\\definecolor{{sbpurpletint}}{{HTML}}{{{tint(s['color1'])}}}")
+        L.append(f"\\definecolor{{sbblue}}{{HTML}}{{{s['color2']}}}\\definecolor{{sbbluetint}}{{HTML}}{{{tint(s['color2'])}}}")
     if s["logo"]:
         L.append("\\iconfile{logo.png}")
     if s["toptext"].strip():

@@ -40,7 +40,7 @@ export async function packetsScreen(panel) {
       mine ? btn("btn icon", "hashtag", null, "Tag", async () => { const t = await ask(null, "#"); if (t) return bulk("tag", { tag: t }); }) : null,
       mine && ps.every((p) => !p.published_at) ? btn("btn icon", "trash", null, "Delete", async () => {
         if (await confirm(null, h("div.col", h("div.row", ps.map((p) => h("span.pill.sm", p.name))), h("p", "Export first?"),
-          h("div.row", btn("btn", "file-csv", "CSV", "CSV", () => exportNow(ps, "csv")), btn("btn", "file-code", "TeX", "TeX", () => exportNow(ps, "tex")))), "purple"))
+          h("div.row", btn("btn", "file-csv", "CSV", "CSV", () => exportNow(ps, "csv")), btn("btn", "file-zipper", "ZIP", "ZIP", () => exportNow(ps, "zip")))), "purple"))
           return bulk("delete");
       }) : null,
       btn("btn icon flat", "xmark", null, "Clear", () => { picked.clear(); draw(); drawBulk(); }),

@@ -1,7 +1,7 @@
 // The packet editor (spec §5): top bar, question rail, question card, saving and the AI check.
 import { api, fetchFile, imageBlob, imageURL, stream } from "./api.js";
 import { directory, setLeaveGuard, state } from "./app.js";
-import { ask, btn, clear, closePop, confirm, debounce, dialog, download, errText, fail, h, icon, picker, popover, seg, toast, toggle } from "./dom.js";
+import { ask, btn, clear, closePop, confirm, debounce, dialog, download, errText, fail, h, icon, picker, popover, seg, shake, toast, toggle } from "./dom.js";
 import { uploadImage } from "./images.js";
 import {
   CHECK_FIELDS, LETTERS, SHORT, SUBJECTS, canon, composeAnswer, convertText, emptyPart, emptyQuestion, get, hasContent, label, lint,
@@ -97,7 +97,7 @@ export class Editor {
     const tags = h("span.row", p.tags.map((t) => h("span.pill.sm.tint", "#" + t)));
     const review = this.reviewButton();
     const items = [
-      btn("btn icon flat", "arrow-left", null, "Packets", () => (location.hash = "#/packets")),
+      btn("btn icon flat", "arrow-left", null, "Packets", (e) => { if (this.demo) shake(e.currentTarget); else location.hash = "#/packets"; }),
       name, diff, printT, tags,
       m ? btn("btn icon", "hashtag", null, "Tags", (e) => this.tagsPop(e.currentTarget)) : null,
       h("span.sep"),
@@ -142,7 +142,7 @@ export class Editor {
     const foot = this.editable ? h("div.foot",
       btn("btn sm", null, "+TU", "Add toss-up", () => this.add(["TOSS-UP"])),
       btn("btn sm", null, "+B", "Add bonus", () => this.add(["BONUS"])),
-      btn("btn sm", null, "+TU|B", "Add pair", () => this.add(["TOSS-UP", "BONUS"])),
+      btn("btn sm", null, "+TU/B", "Add pair", () => this.add(["TOSS-UP", "BONUS"])),
       h("span.grow"),
       btn("btn sm icon", "right-left", null, "Move", (e) => this.movePop(e.currentTarget)),
       btn("btn sm icon", "trash", null, "Delete", () => this.deleteSelected())) : null;
@@ -217,7 +217,7 @@ export class Editor {
     } else {
       this.sel.clear();
       this.cur = id;
-      history.replaceState(null, "", `#/p/${this.p.id}/q/${id}`);
+      if (!this.demo) history.replaceState(null, "", `#/p/${this.p.id}/q/${id}`);
       this.drawCard();
     }
     this.drawRail();
@@ -265,7 +265,7 @@ export class Editor {
     const filled = saved.filter((q) => hasContent(q));
     const extra = filled.length ? h("div.col", h("p", "Export first?"), h("div.row",
       btn("btn", "file-csv", "CSV", "CSV", () => this.exportQuestions(saved.map((q) => q.id), "csv")),
-      btn("btn", "file-code", "TeX", "TeX", () => this.exportQuestions(saved.map((q) => q.id), "tex")))) : null;
+      btn("btn", "file-zipper", "ZIP", "ZIP", () => this.exportQuestions(saved.map((q) => q.id), "zip")))) : null;
     const nums = numbers(this.qs);
     const labels = h("div.row", qs.map((q) => h("span.pill.sm", label(q, nums[this.qs.indexOf(q)]))));
     if (!(await confirm(null, h("div.col", labels, extra), "purple"))) return;
@@ -307,8 +307,7 @@ export class Editor {
     const kinds = seg([...KIND_OPTS, { value: "VISUAL", icon: "image", label: "Visual", title: "Visual bonus", disabled: q.type !== "BONUS" }], q.kind, (v) => this.switchKind(q, v));
 
     [
-      this.corner(q),
-      wrap(h("div.row", typeSeg, subjects, subcat)),
+      h("div.row", wrap(h("div.row", typeSeg, subjects, subcat)), this.corner(q)),
       wrap(kinds),
       this.conflictBox(q),
       q.kind === "VISUAL" ? wrap(this.imageBox(q)) : null,
@@ -422,7 +421,7 @@ export class Editor {
     if (chem) sel = sel.replace(/^\\ce\{|\}$/g, "");
     const inMath = ((v.slice(0, a).match(/(?<!\\)\$/g) || []).length % 2) === 1;
     const prev = h("div.preview", { style: { minHeight: "2.6em", minWidth: "260px" } });
-    const inp = h("input.box.mono", { value: sel, style: { flex: "1" }, "aria-label": chem ? "Chemistry" : "Math" });
+    const inp = h("input.box.mono", { value: sel, placeholder: chem ? "H2SO4" : "\\frac{1}{9}", style: { flex: "1" }, "aria-label": chem ? "Chemistry" : "Math" });
     const body = () => (chem ? `\\ce{${inp.value}}` : inp.value);
     const draw = () => { prev.innerHTML = inp.value.trim() ? renderText(`$${body()}$`) : ""; };
     const go = () => {
@@ -1076,7 +1075,7 @@ export class Editor {
   async deletePacket() {
     const hasAny = this.qs.some((q) => q.version != null && hasContent(q));
     const extra = hasAny ? h("div.col", h("p", "Export first?"), h("div.row",
-      btn("btn", "file-csv", "CSV", "CSV", () => this.exportPacket("csv")), btn("btn", "file-code", "TeX", "TeX", () => this.exportPacket("tex")))) : null;
+      btn("btn", "file-csv", "CSV", "CSV", () => this.exportPacket("csv")), btn("btn", "file-zipper", "ZIP", "ZIP", () => this.exportPacket("zip")))) : null;
     if (!(await confirm(this.p.name, extra, "purple"))) return;
     try { await api.del(`/api/packets/${this.p.id}`); this.qs = []; this.loadedOrder = ""; location.hash = "#/packets"; } catch (e) { fail(e); }
   }

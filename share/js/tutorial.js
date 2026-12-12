@@ -1,7 +1,9 @@
 // The tutorial: share/tutorial.md, embedded into index.html when GitHub Pages builds the site
 // (so it costs no extra request), shown in a large popup.  The part between
-// <!-- captains --> and <!-- /captains --> is shown to captains only.
+// <!-- captains --> and <!-- /captains --> is shown to captains only.  `<div data-demo="...">`
+// blocks become live examples (see demo.js): they read real data and refuse to write.
 import { btn, dialog, h } from "./dom.js";
+import { enter, mountAll } from "./demo.js";
 
 let markedLoading = null;
 function loadMarked() {
@@ -22,7 +24,12 @@ export async function showTutorial(me) {
   const text = md.replace(/<!--\s*captains\s*-->([\s\S]*?)<!--\s*\/captains\s*-->/g, (_, inner) => (captain ? inner : ""));
   const body = h("article.tutorial", { html: window.marked.parse(text) });
   body.querySelectorAll("a[href^='http']").forEach((a) => { a.target = "_blank"; a.rel = "noopener"; });
-  const d = dialog({ class: "tutorial-dialog" },
-    h("div.tutorial-close", btn("btn icon solid", "xmark", null, "Close", () => d.close())), body);
-  d.scrollTop = 0;
+  body.querySelectorAll("[data-demo]").forEach((el) => el.classList.add("demo"));
+  const leave = enter();
+  const scroller = h("div.tutorial-scroll", body);
+  const d = dialog({ class: "tutorial-dialog" }, h("div.tutorial-close", btn("btn icon solid", "xmark", null, "Close", () => d.close())), scroller);
+  d.addEventListener("close", leave);
+  await mountAll(body);
+  document.activeElement?.blur?.();
+  scroller.scrollTop = 0;
 }

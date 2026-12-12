@@ -65,7 +65,7 @@ def test_bad_json_retries_once(db, monkeypatch):
 
 
 def test_budget_blocks(db):
-    db.run("INSERT INTO ai_usage (person_id, day, tokens, requests) VALUES (1, ?, 60000, 17)", __import__("roundshare.util", fromlist=["pt_day"]).pt_day())
+    db.run("INSERT INTO ai_usage (person_id, day, tokens, requests) VALUES (1, ?, ?, 17)", __import__("roundshare.util", fromlist=["pt_day"]).pt_day(), __import__("roundshare.util", fromlist=["DEFAULT_SETTINGS"]).DEFAULT_SETTINGS["ai_user_daily_tokens"])
     assert ai.budget_state(db, 1)["reason"] == "budget"
 
 

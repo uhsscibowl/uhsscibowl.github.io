@@ -13,7 +13,17 @@ export class ApiErr extends Error {
   constructor(status, code, detail) { super(code); this.status = status; this.code = code; this.detail = detail; }
 }
 
+// Demo mode (the tutorial): `demo.handle(method, path, body)` answers from fixtures; anything it
+// doesn't answer is a read from the real backend if it is a GET, and refused otherwise.
+export const demo = { on: 0, handle: null, refuse: null };
+const READS = [/^\/api\/(directory|tags|me|budget)$/, /^\/api\/images\/\d+$/];
+
 async function req(method, path, body, opts = {}) {
+  if (demo.on && demo.handle) {
+    const v = await demo.handle(method, path, body);
+    if (v !== undefined) return opts.raw ? new Response(JSON.stringify(v), { headers: { "content-type": "application/json" } }) : v;
+    if (!(method === "GET" && READS.some((re) => re.test(path)))) { demo.refuse?.(); throw new ApiErr(0, "demo"); }
+  }
   const headers = {};
   const c = code.get();
   if (c) headers.Authorization = `Bearer ${c}`;

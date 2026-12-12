@@ -97,10 +97,15 @@ const MESSAGES = {
   exhausted: "AI unavailable", review_mine: "One review per day", review_site: "Reviews resume at midnight",
   running: "Already running", gone: "Question gone", self: "Not yourself", not_empty: "Not empty",
   has_people: "Has members", no_school: "No school", conflict: "Already exists", offline: "Offline", empty: "Empty question",
-  community: "Community packet", bad_question: "Invalid question", db_error: "Server error", nothing: "Nothing selected",
+  community: "Community packet", demo: "", bad_question: "Invalid question", db_error: "Server error", nothing: "Nothing selected",
 };
 export function errText(e) { return MESSAGES[e?.code] || (e?.status >= 500 ? "Server error" : "Failed"); }
-export function fail(e) { console.warn(e); toast(errText(e), "bad", 4000); }
+export function fail(e) { if (e?.code === "demo") return; console.warn(e); toast(errText(e), "bad", 4000); }
+
+// The control last pressed, so a refused action (e.g. in the tutorial) can shake it.
+export let lastPressed = null;
+document.addEventListener("pointerdown", (e) => { lastPressed = e.target.closest("button, a, .toggle, input, select, label") || e.target; }, true);
+document.addEventListener("keydown", (e) => { if (e.key === "Enter") lastPressed = document.activeElement; }, true);
 
 // ---------------------------------------------------------------- dialogs
 export function dialog(...kids) {
@@ -153,14 +158,19 @@ export function popover(anchor, content) {
   closePop();
   const r = anchor.getBoundingClientRect();
   const p = h("div.pop", content);
-  p.style.top = `${r.bottom + window.scrollY + 6}px`;
-  p.style.left = `${Math.max(8, Math.min(r.left + window.scrollX, window.innerWidth - 380))}px`;
-  document.body.append(p);
+  // fixed to the viewport, inside the topmost open dialog if there is one (dialogs sit above the page)
+  p.style.position = "fixed";
+  p.style.top = `${Math.min(r.bottom + 6, window.innerHeight - 60)}px`;
+  p.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - 380))}px`;
+  const dialogs = [...document.querySelectorAll("dialog[open]")];
+  (dialogs[dialogs.length - 1] || document.body).append(p);
   openPop = p;
   setTimeout(() => document.addEventListener("click", outside, true), 0);
   return p;
 }
 function outside(e) { if (openPop && !openPop.contains(e.target)) closePop(); }
+// Escape closes an open popover only, not the dialog underneath it
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && openPop) { e.preventDefault(); e.stopPropagation(); closePop(); } }, true);
 export function closePop() {
   if (openPop) openPop.remove();
   openPop = null;

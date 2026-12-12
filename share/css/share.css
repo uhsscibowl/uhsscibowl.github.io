@@ -147,7 +147,7 @@ input.box::placeholder, textarea.box::placeholder { color: var(--grey); }
 .qcard.tu { border-top: 8px solid var(--purple); }
 .qcard.b { border-top: 8px solid var(--blue); }
 .qcard.locked .editable { pointer-events: none; opacity: .65; }
-.qcard .corner { position: absolute; top: 8px; right: 12px; display: flex; gap: .4rem; align-items: center; }
+.qcard .corner { margin-left: auto; display: flex; gap: .4rem; align-items: center; }
 .qcard .label { font: 700 .72rem var(--mono); letter-spacing: .08em; color: var(--ink-soft); text-transform: uppercase; }
 .subjects .custom { width: 9ch; }
 .stemwrap { border: var(--line); border-radius: var(--r); overflow: hidden; background: var(--white); }
@@ -261,9 +261,11 @@ table.grid tr.me td { background: var(--purple-tint); }
 button.busy { position: relative; background: var(--purple) !important; border-color: var(--purple) !important; color: transparent !important; opacity: 1 !important; cursor: progress; }
 button.busy > * { visibility: hidden; }
 button.busy::after {
-  content: "\f110"; font: var(--fa-font-solid); color: var(--white); position: absolute; inset: 0; display: grid; place-items: center;
+  content: "\f110"; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 1.35em; line-height: 1; color: var(--white);
+  position: absolute; left: 50%; top: 50%; width: 1em; height: 1em; margin: -.5em 0 0 -.5em; text-align: center;
   animation: spin 1s steps(8) infinite;
 }
+button.busy { min-height: 2.1em; min-width: 2.4em; }
 @keyframes spin { to { transform: rotate(360deg); } }
 #blocker { display: none; }
 body.busy-all #blocker { display: block; position: fixed; inset: 0; z-index: 1000; cursor: progress; }
@@ -293,11 +295,21 @@ dialog .col + .col { margin-top: 2px; }
 .ring { display: block; }
 .mathbar button { font-family: inherit; min-width: 2.2em; }
 
-/* tutorial popup */
-dialog.tutorial-dialog { width: min(1100px, 96vw); max-width: 96vw; height: 92vh; max-height: 92vh; padding: 0; overflow: auto; }
-.tutorial-close { position: sticky; top: 0; display: flex; justify-content: flex-end; padding: 10px 12px 0; pointer-events: none; }
-.tutorial-close .btn { pointer-events: auto; }
-.tutorial { padding: 0 clamp(16px, 4vw, 48px) 40px; line-height: 1.6; max-width: 900px; margin: 0 auto; }
+/* tutorial popup: the frame stays rounded; the article scrolls inside it with a themed scrollbar */
+dialog.tutorial-dialog { width: min(1180px, 97vw); max-width: 97vw; height: 94vh; max-height: 94vh; padding: 0; overflow: hidden; display: flex; flex-direction: column; }
+dialog.tutorial-dialog[open] { display: flex; }
+.tutorial-close { position: absolute; top: 10px; right: 14px; z-index: 2; }
+.tutorial-scroll { flex: 1; overflow-y: auto; padding: 28px 0 40px; scrollbar-width: thin; scrollbar-color: var(--purple) var(--purple-tint); }
+.tutorial-scroll::-webkit-scrollbar { width: 12px; }
+.tutorial-scroll::-webkit-scrollbar-track { background: var(--purple-tint); border-radius: 999px; margin: 18px 0; }
+.tutorial-scroll::-webkit-scrollbar-thumb { background: var(--purple); border-radius: 999px; border: 3px solid var(--purple-tint); }
+.tutorial .demo { margin: 1em -2vw; padding: 12px; border: 2px dashed var(--purple); border-radius: var(--r-lg); background: var(--paper); }
+.tutorial .demo .panel, .tutorial .demo-panel { min-height: 0; }
+.tutorial .demo .rail { position: static; max-height: 420px; }
+.tutorial .demo .editor { grid-template-columns: minmax(200px, 260px) 1fr; }
+.tutorial .demo-panel > .cells { justify-content: center; padding: 10px 0; }
+.tutorial :is(p, li, td) > i[class*="fa-"] { color: var(--purple); }
+.tutorial { padding: 0 clamp(16px, 4vw, 48px); line-height: 1.6; max-width: 1120px; margin: 0 auto; }
 .tutorial h1 { font-size: 2.2rem; margin: 0 0 .4em; letter-spacing: -.02em; }
 .tutorial h2 { margin: 1.6em 0 .4em; padding-top: .6em; border-top: 2px dashed var(--grey-tint); }
 .tutorial h3 { margin: 1.2em 0 .3em; }
@@ -309,3 +321,10 @@ dialog.tutorial-dialog { width: min(1100px, 96vw); max-width: 96vw; height: 92vh
 
 .sections > .section.wide { grid-column: span 2; }
 @media (max-width: 760px) { .sections > .section.wide { grid-column: auto; } }
+.colorpick { gap: .3rem; }
+.colorpick input[type="color"] { width: 2.4em; height: 1.8em; border: var(--line); border-radius: 8px; padding: 0; background: var(--white); cursor: pointer; }
+.section > h3 .btn { font-size: .85rem; }
+/* inside dialogs, picker suggestions flow in the dialog instead of being clipped by it */
+dialog .picker .list { position: static; margin-top: 6px; }
+/* live examples in the tutorial get the full width of the popup */
+.tutorial .demo { margin-left: calc(-1 * clamp(0px, 3vw, 40px)); margin-right: calc(-1 * clamp(0px, 3vw, 40px)); }

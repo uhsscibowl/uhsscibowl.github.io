@@ -48,8 +48,15 @@ export function settingsControls(s, onChange) {
           toggle("Show Discord", "comment", s.discord !== false, (v) => set("discord", v)),
           toggle("Show color", "palette", !s.greyscale, (v) => set("greyscale", !v)),
           toggle("Show IDs", "hashtag", !!s.ids, (v) => set("ids", v)),
-          toggle("Show date", "calendar", !!s.date, (v) => set("date", v))))));
+          toggle("Show date", "calendar", !!s.date, (v) => set("date", v))),
+        h("div.row",
+          h("label.row.colorpick", { title: "Toss-up color" }, h("input", { type: "color", value: "#" + (s.color1 || DEFAULTS.color1), onchange: (e) => set("color1", e.target.value.slice(1).toUpperCase()) }), h("span.pill.sm.tu", "TU")),
+          h("label.row.colorpick", { title: "Bonus color" }, h("input", { type: "color", value: "#" + (s.color2 || DEFAULTS.color2), onchange: (e) => set("color2", e.target.value.slice(1).toUpperCase()) }), h("span.pill.sm.b", "B"))))));
 }
+
+/** The factory settings (what "Reset to default" restores). */
+export const DEFAULTS = { logo: null, discord: true, toptext: "", font: "serif1", size: 11, paper: "white", greyscale: false, ids: false, date: false,
+  color1: "674EA7", color2: "0B5394" };
 
 export async function settingsScreen(panel) {
   const me = state.me;
@@ -58,8 +65,13 @@ export async function settingsScreen(panel) {
     try { const r = await api.put("/api/me/prefs", { prefs }); me.prefs = r.prefs; toast("Saved", "ok", 1200); } catch (e) { fail(e); }
   };
   const cap = me.person.role === "captain" && me.person.school_id;
+  const reset = btn("btn icon flat", "arrow-rotate-left", null, "Reset to default", async () => {
+    Object.assign(prefs, DEFAULTS);
+    await save();
+    return settingsScreen(panel);
+  });
   clear(panel, h("div.sections",
-    h("section.section.wide", h("h3", icon("file-pdf"), "Customizations"), settingsControls(prefs, () => save())),
+    h("section.section.wide", h("h3", icon("file-pdf"), "Customizations", h("span.grow"), reset), settingsControls(prefs, () => save())),
     h("section.section", h("h3", icon("pen"), "Editor"), h("div.row", toggle("Lint", "spell-check", prefs.lint !== false, (v) => { prefs.lint = v; save(); }))),
     cap ? h("section.section", h("h3", icon("comment"), "Discord"),
       h("input.box.mono", { value: me.person.discord || "", placeholder: "Discord", onchange: async (e) => {

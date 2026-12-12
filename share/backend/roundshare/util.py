@@ -118,7 +118,7 @@ def check_discord(d):
 # ---------------------------------------------------------------- settings
 GROQ = dict(provider="groq", rpm=10, tpm=8000, rpd=100, tpd=200000)
 DEFAULT_SETTINGS = {
-    "ai_user_daily_tokens": 60000,
+    "ai_user_daily_tokens": 150000,   # raised for the beta (Groq is primary now)
     "ai_global_daily_tokens": 2000000,
     "review_daily_site": 20,
     # Every model the site can call, with its free-tier limits (edit in the admin dashboard).

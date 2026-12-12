@@ -1024,7 +1024,7 @@ def export(request: Request, data: dict = Body(default={})):
         for p in pkts:
             files[f"{names[p['id']]}.csv"] = exporter.csv_bytes([r for r in rows if r["round"] == names[p["id"]]])
         return download(exporter.bundle(files), f"packets-{day}.zip", "application/zip")
-    if fmt == "tex":
+    if fmt in ("zip", "tex"):   # the TeX project as a ZIP (compiles on Overleaf or with pdflatex)
         nm = f"{names[pkts[0]['id']]}.zip" if len(pkts) == 1 else f"packets-{day}.zip"
         return download(exporter.tex_zip(db, pkts, s), nm, "application/zip")
     if fmt == "pdf":
@@ -1052,7 +1052,7 @@ def export_questions(request: Request, data: dict = Body(default={})):
     pkts = exporter.load_packets(db, [dict(perms.packet(pid)) for pid in by_packet])
     for p in pkts:
         p["questions"] = [q for q in p["questions"] if q["id"] in by_packet[p["id"]]]
-    if data.get("format") == "tex":
+    if data.get("format") in ("zip", "tex"):
         return download(exporter.tex_zip(db, pkts, exporter.clean_settings(jload(me.p.get("prefs"), {}))),
                         f"questions-{pt_day()}.zip", "application/zip")
     rows, _, _ = exporter.build_rows(pkts)
