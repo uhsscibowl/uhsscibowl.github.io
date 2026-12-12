@@ -1,0 +1,302 @@
+"""The question object (spec §3.2): validation, character conversion (§4.6), hashes,
+numbering and pairing (§6.3), CSV rows (§10.2) and the search index."""
+import re
+
+from .db import jdump, jload
+from .util import SUBJECT_SHORT, ApiError, canon, sha256
+
+KINDS = ("SA", "MC", "IDENTIFY", "ORDER", "VISUAL")
+PART_KINDS = ("SA", "MC", "IDENTIFY", "ORDER")
+LETTERS = "WXYZ"
+
+# ------------------------------------------------------------ §4.6 characters
+PLAIN = {"“": '"', "”": '"', "„": '"', "‘": "'", "’": "'", "‚": "'",
+         "–": "-", "—": "--", "…": "...", " ": " ", " ": " ", " ": " ",
+         "−": "-", "\r": ""}
+MATHC = {"×": r"\times", "±": r"\pm", "≤": r"\le", "≥": r"\ge", "≠": r"\ne",
+         "→": r"\rightarrow", "°": r"^\circ", "²": "^2", "³": "^3", "√": r"\sqrt{}",
+         "µ": r"\mu", "·": r"\cdot", "≈": r"\approx", "∞": r"\infty"}
+GREEK = dict(zip("αβγδεζηθικλμνξοπρστυφχψωςϕϑϵ",
+                 r"\alpha \beta \gamma \delta \epsilon \zeta \eta \theta \iota \kappa \lambda \mu \nu \xi o \pi "
+                 r"\rho \sigma \tau \upsilon \phi \chi \psi \omega \varsigma \phi \vartheta \epsilon".split()))
+GREEK.update(zip("ΓΔΘΛΞΠΣΥΦΨΩ", r"\Gamma \Delta \Theta \Lambda \Xi \Pi \Sigma \Upsilon \Phi \Psi \Omega".split()))
+GREEK_LATIN = dict(zip("ΑΒΕΖΗΙΚΜΝΟΡΤΧ", "ABEZHIKMNOPTX"))
+MATHC.update(GREEK)
+
+
+def allowed(ch):
+    o = ord(ch)
+    return ch in "\n\t" or 0x20 <= o <= 0x7E or 0xC0 <= o <= 0x17F
+
+
+def convert_text(s):
+    """Apply the §4.6 conversions.  Returns (text, number of characters removed)."""
+    if not s:
+        return s or "", 0
+    out, removed, in_math, i = [], 0, False, 0
+    while i < len(s):
+        ch = s[i]
+        if ch == "\\" and i + 1 < len(s):
+            out.append(s[i:i + 2])
+            i += 2
+            continue
+        if ch == "$":
+            in_math = not in_math
+            out.append(ch)
+        elif ch in PLAIN:
+            out.append(PLAIN[ch])
+        elif ch in GREEK_LATIN:
+            out.append(GREEK_LATIN[ch])
+        elif ch in MATHC:
+            cmd = MATHC[ch]
+            nxt = s[i + 1] if i + 1 < len(s) else ""
+            if cmd[-1].isalpha() and (nxt.isalnum() and in_math):
+                cmd += " "
+            out.append(cmd if in_math else "$" + cmd + "$")
+        elif allowed(ch):
+            out.append(ch)
+        else:
+            removed += 1
+        i += 1
+    return "".join(out), removed
+
+
+# ------------------------------------------------------------ the object
+EMPTY = dict(type="TOSS-UP", subject="Biology", subcategory="", kind="SA", stem="", options=[], answer="",
+             answer_text="", accept=[], reject=[], notes="", image=None, parts=[])
+
+
+def _str(v, field):
+    if v is None:
+        return ""
+    if not isinstance(v, str):
+        raise ApiError(400, "bad_question", field)
+    return v
+
+
+def _strs(v, field):
+    if v is None:
+        return []
+    if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+        raise ApiError(400, "bad_question", field)
+    return v
+
+
+class Removed:
+    def __init__(self):
+        self.n = 0
+
+    def t(self, s):
+        s, k = convert_text(s)
+        self.n += k
+        return s
+
+    def l(self, xs):
+        return [self.t(x) for x in xs]
+
+
+def clean_part(p, i, rm):
+    kind = p.get("kind") if p.get("kind") in PART_KINDS else "SA"
+    return dict(label=chr(ord("A") + i) if i < 26 else f"P{i + 1}", kind=kind, stem=rm.t(_str(p.get("stem"), "parts")),
+                options=rm.l(_strs(p.get("options"), "parts")), answer=rm.t(_str(p.get("answer"), "parts")).strip(),
+                answer_text=rm.t(_str(p.get("answer_text"), "parts")), accept=rm.l(_strs(p.get("accept"), "parts")),
+                reject=rm.l(_strs(p.get("reject"), "parts")))
+
+
+def clean(q, rm=None):
+    """Validate a question object from the browser or an import; returns (clean dict, removed count)."""
+    rm = rm or Removed()
+    typ = q.get("type")
+    if typ not in ("TOSS-UP", "BONUS"):
+        raise ApiError(400, "bad_question", "type")
+    kind = q.get("kind")
+    if kind not in KINDS:
+        raise ApiError(400, "bad_question", "kind")
+    subject = rm.t(_str(q.get("subject"), "subject")).strip() or "Biology"
+    out = dict(type=typ, subject=subject, subcategory=rm.t(_str(q.get("subcategory"), "subcategory")).strip(),
+               kind=kind, stem=rm.t(_str(q.get("stem"), "stem")), options=rm.l(_strs(q.get("options"), "options")),
+               answer=rm.t(_str(q.get("answer"), "answer")).strip(), answer_text=rm.t(_str(q.get("answer_text"), "answer_text")),
+               accept=rm.l(_strs(q.get("accept"), "accept")), reject=rm.l(_strs(q.get("reject"), "reject")),
+               notes=rm.t(_str(q.get("notes"), "notes")), image=q.get("image"), parts=[])
+    if kind == "VISUAL":
+        out["type"] = "BONUS"
+        parts = q.get("parts") or []
+        if not isinstance(parts, list):
+            raise ApiError(400, "bad_question", "parts")
+        out["parts"] = [clean_part(p if isinstance(p, dict) else {}, i, rm) for i, p in enumerate(parts)]
+        out["options"], out["answer"], out["answer_text"] = [], "", ""
+    else:
+        out["image"] = None
+    if out["image"] is not None and not isinstance(out["image"], int):
+        raise ApiError(400, "bad_question", "image")
+    if kind == "MC":
+        out["options"] = (out["options"] + [""] * 4)[:4]
+    if kind == "SA":
+        out["options"] = []
+    if kind != "MC":
+        out["answer_text"] = ""
+    return out, rm.n
+
+
+def has_content(q):
+    if q["stem"].strip() or q["answer"].strip() or any(o.strip() for o in q["options"]) or q.get("image"):
+        return True
+    return any(p["stem"].strip() or p["answer"].strip() or any(o.strip() for o in p["options"]) for p in q["parts"])
+
+
+CHECK_FIELDS = ("type", "kind", "stem", "options", "answer", "answer_text", "accept", "reject", "parts", "image")
+ALL_FIELDS = ("type", "subject", "subcategory", "kind", "stem", "options", "answer", "answer_text", "accept",
+              "reject", "notes", "image", "parts")
+
+
+def check_hash(q):
+    return sha256(canon({k: q.get(k) for k in CHECK_FIELDS}))[:16]
+
+
+def content_key(q):
+    return canon({k: q.get(k) for k in ALL_FIELDS})
+
+
+def from_row(r):
+    """DB row -> question object (plus metadata)."""
+    q = dict(id=r["id"], type=r["type"], subject=r["subject"], subcategory=r["subcategory"], kind=r["kind"],
+             stem=r["stem"], options=jload(r["options"], []), answer=r["answer"], answer_text=r["answer_text"],
+             accept=jload(r["accept"], []), reject=jload(r["reject"], []), notes=r["notes"], image=r["image_id"],
+             parts=jload(r["parts"], []))
+    return q
+
+
+def to_cols(q):
+    return dict(type=q["type"], subject=q["subject"], subcategory=q["subcategory"], kind=q["kind"], stem=q["stem"],
+                options=jdump(q["options"]), answer=q["answer"], answer_text=q["answer_text"],
+                accept=jdump(q["accept"]), reject=jdump(q["reject"]), notes=q["notes"], image_id=q["image"],
+                parts=jdump(q["parts"]))
+
+
+def check_info(r):
+    """The stored AI check of a row, with `stale` if the content changed since."""
+    if not r.get("checked_at"):
+        return None
+    q = from_row(r)
+    return dict(verdict=r["check_verdict"], feedback=r["check_feedback"] or "", type=r["check_type"],
+                subject=r["check_subject"], subcategory=r["check_subcategory"],
+                also_accept=jload(r["check_also_accept"], []), neg_bait=r["check_neg_bait"],
+                difficulty=r["check_difficulty"], at=r["checked_at"], stale=r["check_hash"] != check_hash(q))
+
+
+# ------------------------------------------------------------ numbering and pairing
+def numbers(qs):
+    n, out = 0, []
+    for q in qs:
+        if q["type"] == "TOSS-UP":
+            n += 1
+        out.append(max(n, 1))
+    return out
+
+
+def short_subject(s):
+    return SUBJECT_SHORT.get(s, (s or "").upper())
+
+
+def label(q, num):
+    return f"{q['type']} {num} {short_subject(q['subject'])}"
+
+
+def pairing_warnings(qs):
+    """§6.3 warnings, as [{"code", "labels": [...]}].  Empty questions are skipped first."""
+    out = []
+    empty = [q for q in qs if not q["stem"].strip()]
+    live = [q for q in qs if q["stem"].strip()]
+    nums = numbers(live)
+    for i, q in enumerate(live):
+        lab = label(q, nums[i])
+        nxt = live[i + 1] if i + 1 < len(live) else None
+        if q["type"] == "TOSS-UP" and (nxt is None or nxt["type"] == "TOSS-UP"):
+            out.append({"code": "tu_tu", "labels": [lab] + ([label(nxt, nums[i + 1])] if nxt else [])})
+        if q["type"] == "BONUS" and (i == 0 or live[i - 1]["type"] == "BONUS"):
+            out.append({"code": "b_b", "labels": ([label(live[i - 1], nums[i - 1])] if i else []) + [lab]})
+        if q["type"] == "TOSS-UP" and nxt and nxt["type"] == "BONUS" and nxt["subject"] != q["subject"]:
+            out.append({"code": "subject", "labels": [lab, label(nxt, nums[i + 1])]})
+    if empty:
+        out.append({"code": "empty", "count": len(empty)})
+    major = sum(1 for q in live if (q.get("check") or {}).get("verdict") == "Major Issues" and not q["check"]["stale"])
+    unchecked = sum(1 for q in live if not q.get("check") or q["check"]["stale"])
+    if major:
+        out.append({"code": "major", "count": major})
+    if unchecked:
+        out.append({"code": "unchecked", "count": unchecked})
+    return out
+
+
+# ------------------------------------------------------------ CSV composition (§10.2)
+MATH = re.compile(r"((?<!\\)\$.*?(?<!\\)\$)", re.S)
+
+
+def upper_keep_math(s):
+    return "".join(p if p and MATH.fullmatch(p) else p.upper() for p in MATH.split(s))
+
+
+def mc_answer(q):
+    if q.get("answer_text", "").strip():
+        return q["answer_text"].strip()
+    if q["answer"] in LETTERS and q["options"]:
+        i = LETTERS.index(q["answer"])
+        opt = q["options"][i] if i < len(q["options"]) else ""
+        return f"{q['answer']}) {upper_keep_math(opt)}"
+    return q["answer"]
+
+
+def compose_answer(q):
+    return mc_answer(q) if q["kind"] == "MC" else q["answer"]
+
+
+def compose(q):
+    """Question object -> (question, w, x, y, z, answer, accept, reject) CSV texts."""
+    w = x = y = z = ""
+    if q["kind"] == "VISUAL":
+        lines = [q["stem"]]
+        answers, acc, rej = [], [], []
+        for p in q["parts"]:
+            fmt = "Multiple Choice" if p["kind"] == "MC" else "Short Answer"
+            lines.append(f"{p['label']}) {fmt}: {p['stem']}")
+            if p["kind"] == "MC":
+                lines += [f"\t{L}) {o}" for L, o in zip(LETTERS, p["options"])]
+            elif p["kind"] in ("IDENTIFY", "ORDER"):
+                lines += [f"\t{k}) {o}" for k, o in enumerate(p["options"], 1)]
+            answers.append(f"{p['label']}) {compose_answer(p)}")
+            acc += [f"{p['label']}) {a}" for a in p["accept"]]
+            rej += [f"{p['label']}) {a}" for a in p["reject"]]
+        return "\n".join(lines), "", "", "", "", "; ".join(answers), "; ".join(acc), "; ".join(rej)
+    question = q["stem"]
+    if q["kind"] in ("IDENTIFY", "ORDER"):
+        question = "\n".join([q["stem"]] + [f"{k}) {o}" for k, o in enumerate(q["options"], 1)])
+    if q["kind"] == "MC":
+        w, x, y, z = (q["options"] + [""] * 4)[:4]
+    return question, w, x, y, z, compose_answer(q), "; ".join(q["accept"]), "; ".join(q["reject"])
+
+
+def search_body(q):
+    bits = [q["stem"], *q["options"], q["answer"], q.get("answer_text", ""), *q["accept"], *q["reject"]]
+    for p in q["parts"]:
+        bits += [p["stem"], *p["options"], p["answer"], *p["accept"], *p["reject"]]
+    return "\n".join(b for b in bits if b)
+
+
+def fts_enabled(db):
+    r = db.one("SELECT value FROM settings WHERE key = 'fts'")
+    return bool(r and r["value"] == "true")
+
+
+def reindex(db, qid, q=None, fts=None):
+    if fts is None:
+        fts = fts_enabled(db)
+    if not fts:
+        return
+    db.run("DELETE FROM question_fts WHERE id = ?", qid)
+    if q is not None:
+        db.run("INSERT INTO question_fts (id, body) VALUES (?, ?)", qid, search_body(q))
+
+
+def reindex_all(db):
+    for r in db.all("SELECT * FROM questions"):
+        reindex(db, r["id"], from_row(r), True)

@@ -1,0 +1,129 @@
+"""The AI pipeline with fake providers: check (streaming, fallback, budget), classification mapping,
+paste parsing and packet review."""
+import json
+
+import pytest
+
+from roundshare import ai, shared
+from roundshare.db import Local, set_db
+from roundshare.migrations import migrate
+from roundshare.util import iso
+
+
+@pytest.fixture()
+def db(tmp_path, monkeypatch):
+    d = Local(str(tmp_path / "ai.sqlite"))
+    set_db(d)
+    migrate(d)
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
+    monkeypatch.setenv("GROQ_API_KEY", "fake")
+    shared._local.clear()
+    t = iso()
+    d.run("INSERT INTO schools (name, slug, created_at) VALUES ('S', 's', ?)", t)
+    d.run("INSERT INTO people (school_id, username, role, created_at) VALUES (1, 'cap', 'captain', ?)", t)
+    d.run("INSERT INTO packets (school_id, name, level, created_at, updated_at) VALUES (1, 'P', 'HS', ?, ?)", t, t)
+    d.run("INSERT INTO questions (id, packet_id, position, type, subject, kind, stem, answer, created_at, updated_at) "
+          "VALUES ('q1aaaaaa', 1, 1024, 'TOSS-UP', 'Physics', 'SA', 'How long does a rock take to fall 20 meters?', '2', ?, ?)", t, t)
+    return d
+
+
+REPLY = json.dumps({"verdict": "Major Issues", "feedback": "The fall time is $\\sqrt{40/9.8}$ seconds.", "also_accept": ["2.02"]})
+
+
+def test_check_streams_and_saves(db, monkeypatch):
+    calls = []
+
+    def fake_call(model, m, system, user, image=None, temperature=0.2, max_tokens=1500, on_text=None):
+        calls.append(model)
+        if model == "gemma-4-31b-it":
+            raise ai.ModelFailed("429")
+        for i in range(0, len(REPLY), 7):
+            if on_text:
+                on_text(REPLY[:i + 7])
+        return REPLY, 3400, None
+
+    monkeypatch.setattr(ai, "call", fake_call)
+    monkeypatch.setattr(ai, "classify", lambda db_, q, user: {"type": "BONUS", "subject": None, "subcategory": "Mechanics",
+                                                              "difficulty": "Mid DE", "neg_bait": 0.15})
+    st = ai.run_check("q1aaaaaa", 1, "job")
+    assert st["done"] and not st["error"]
+    assert calls[:2] == ["gemma-4-31b-it", "openai/gpt-oss-120b"]
+    row = db.one("SELECT * FROM questions WHERE id = 'q1aaaaaa'")
+    assert row["check_verdict"] == "Major Issues" and json.loads(row["check_also_accept"]) == ["2.02"]
+    assert row["check_type"] == "BONUS" and row["check_subcategory"] == "Mechanics" and row["check_neg_bait"] == 0.15
+    assert ai.person_usage(db, 1)["tokens"] == 3400
+    assert shared.get(ai.check_state_key("q1aaaaaa"))["done"]
+
+
+def test_bad_json_retries_once(db, monkeypatch):
+    replies = iter(["not json at all", REPLY])
+    monkeypatch.setattr(ai, "call", lambda *a, **k: (next(replies), 1000, None))
+    monkeypatch.setattr(ai, "classify", lambda *a: None)
+    st = ai.run_check("q1aaaaaa", 1, "job")
+    assert st["verdict"] == "Major Issues"
+    assert ai.person_usage(db, 1)["tokens"] == 2000
+
+
+def test_budget_blocks(db):
+    db.run("INSERT INTO ai_usage (person_id, day, tokens, requests) VALUES (1, ?, 60000, 17)", __import__("roundshare.util", fromlist=["pt_day"]).pt_day())
+    assert ai.budget_state(db, 1)["reason"] == "budget"
+
+
+def test_minute_rule(db):
+    ai.mark_check_started(db, 1)
+    st = ai.budget_state(db, 1)
+    assert st["reason"] == "minute" and 0 < st["wait"] <= 61
+
+
+def test_classification_mapping(db, monkeypatch):
+    class R:
+        status_code = 200
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"answers": {
+                "type": {"probabilities": {"TOSS-UP": 0.2, "BONUS": 0.8}},
+                "subcategory": {"probabilities": {"Chemistry: Kinetics": 0.6, "Physics: Mechanics": 0.4}},
+                "difficulty": {"probabilities": {"RR": 0.1, "Early DE": 0.6, "Mid DE": 0.2, "Late DE": 0.1}},
+                "neg_bait": {"probabilities": {
+                    "0.0: No meaningful incentive to interrupt incorrectly.": 0.5,
+                    "0.1-0.2: Minor temptation; experienced players generally wait.": 0.5}}},
+                "usage": {"total_tokens": 1500}}
+
+    sent = {}
+
+    def fake_post(url, json=None, headers=None, timeout=None):
+        sent.update(json)
+        return R()
+
+    monkeypatch.setattr(ai.httpx, "post", fake_post)
+    q = {"type": "TOSS-UP", "kind": "SA", "subject": "Physics", "subcategory": "Mechanics"}
+    out = ai.classify(db, q, "{}")
+    assert sent["input"] == "{}" and "criteria" in sent["questions"]["subcategory"]
+    assert "Energy: Computing" in sent["questions"]["subcategory"]["criteria"]
+    assert out == {"type": "BONUS", "subject": "Chemistry", "subcategory": "Kinetics", "difficulty": "Early DE", "neg_bait": 0.1}
+
+
+def test_paste_parse_and_review(db, monkeypatch):
+    arr = [{"type": "TOSS-UP", "num": 1, "subject": "Physics", "kind": "SA", "stem": "What?", "options": [], "answer": "X",
+            "accept": [], "reject": [], "notes": "", "parts": [], "flags": ["inserted list count"]}]
+    monkeypatch.setattr(ai, "call", lambda *a, **k: ("```json\n" + json.dumps(arr) + "\n```", 500, None))
+    out = ai.parse_text(db, 1, "TOSS-UP 1) PHYS What? ANSWER: X")
+    assert out[0]["flags"] == ["inserted list count"]
+    review = {"duplicates": [], "giveaways": [], "difficulty": {"packet": "RR", "outliers": []},
+              "questions": [{"ref": "TU1", "note": "Wrong key."}], "summary": ""}
+    monkeypatch.setattr(ai, "call", lambda *a, **k: (json.dumps(review), 9000, None))
+    rid = db.run("INSERT INTO packet_reviews (packet_id, requested_by, day, status, content_hash, created_at) "
+                 "VALUES (1, 1, 'd', 'running', 'h', ?)", iso()).rowid
+    ai.run_review(rid, 1, [1])
+    r = db.one("SELECT * FROM packet_reviews WHERE id = ?", rid)
+    res = json.loads(r["result"])
+    assert r["status"] == "done" and res["_refs"]["TU1"] == {"q": "q1aaaaaa", "p": 1}
+
+
+def test_chunking():
+    text = "\n".join(f"TOSS-UP\n{i}) Physics - Short Answer {'x' * 900}\nANSWER: 1" for i in range(40))
+    chunks = ai.chunk_text(text, 4000)
+    assert all(len(c) <= 4000 * 3.5 for c in chunks) and "".join(chunks) == text

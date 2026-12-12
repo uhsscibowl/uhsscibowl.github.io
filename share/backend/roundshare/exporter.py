@@ -1,0 +1,347 @@
+"""Export: CSV (§10.2), TeX ZIP (§10.3-10.4) and PDF (§10.5)."""
+import csv
+import io
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import ScienceBowl as SB  # noqa: E402
+
+from . import storage  # noqa: E402
+from .db import jload  # noqa: E402
+from .questions import check_info, compose, from_row, numbers, pairing_warnings  # noqa: E402
+from .util import ApiError, canon, iso, now, parse_iso, season_end_year, sha256, slugify  # noqa: E402
+
+BACKEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+EXTRA = ["author", "difficulty", "neg_bait", "check"]
+FONTS = [f"{fam}{n}" for fam in ("serif", "sans") for n in range(1, 6)]
+DEFAULT_SETTINGS = dict(logo=None, discord=True, toptext="", font="serif1", size=11, paper="white",
+                        greyscale=False, ids=False, highlight=False)
+
+
+def clean_settings(s):
+    s = {**DEFAULT_SETTINGS, **{k: v for k, v in (s or {}).items() if k in DEFAULT_SETTINGS}}
+    s["font"] = s["font"] if s["font"] in FONTS else "serif1"
+    s["size"] = 12 if str(s["size"]) == "12" else 11
+    s["paper"] = "cream" if s["paper"] == "cream" else "white"
+    s["toptext"] = str(s["toptext"] or "").replace("\n", " ")[:300]
+    for k in ("discord", "greyscale", "ids", "highlight"):
+        s[k] = bool(s[k])
+    s["logo"] = s["logo"] if isinstance(s["logo"], int) else None
+    return s
+
+
+# ------------------------------------------------------------ loading
+def load_packets(db, pkts):
+    """Attach questions (objects with check info and author name) and captains to packet dicts."""
+    if not pkts:
+        return pkts
+    ids = [p["id"] for p in pkts]
+    marks = ",".join("?" * len(ids))
+    rows = db.all(f"SELECT q.*, a.username AS author_name FROM questions q LEFT JOIN people a ON a.id = q.author_id "
+                  f"WHERE q.packet_id IN ({marks}) ORDER BY q.packet_id, q.position", *ids)
+    by = {p["id"]: p for p in pkts}
+    for p in pkts:
+        p["questions"] = []
+    for r in rows:
+        q = from_row(r)
+        q["check"] = check_info(r)
+        q["author_name"] = r["author_name"] or ""
+        by[r["packet_id"]]["questions"].append(q)
+    schools = {p["school_id"] for p in pkts}
+    caps = db.all(f"SELECT school_id, discord FROM people WHERE role = 'captain' AND deleted_at IS NULL AND discord IS NOT NULL "
+                  f"AND school_id IN ({','.join('?' * len(schools))}) ORDER BY username", *schools)
+    for p in pkts:
+        p["contacts"] = [c["discord"] for c in caps if c["school_id"] == p["school_id"]]
+    return pkts
+
+
+def packet_content_hash(p):
+    return sha256(canon([{k: q.get(k) for k in ("id", "type", "subject", "subcategory", "kind", "stem", "options",
+                                                 "answer", "answer_text", "accept", "reject", "notes", "image", "parts")}
+                         for q in p["questions"]] + [p["name"], p["level"], p.get("difficulty"), p.get("print_difficulty"),
+                                                     p.get("school_name")]))[:20]
+
+
+# ------------------------------------------------------------ rows
+def build_rows(pkts):
+    """Packets (with questions) -> (CSV rows with extra columns, {zip path: image id}, {round: packet})."""
+    rows, images, rounds, used = [], {}, {}, set()
+    for R, p in enumerate(pkts, 1):
+        base = slugify(f"{p['school_slug']}-{slugify(p['name'])}", 60)
+        rnd, k = base, 2
+        while rnd in used:
+            suffix = f"-{k}"
+            rnd = base[:60 - len(suffix)] + suffix
+            k += 1
+        used.add(rnd)
+        rounds[rnd] = p
+        when = parse_iso(p.get("first_published_at")) or now()
+        year = str(season_end_year(when))
+        live = [q for q in p["questions"] if q["stem"].strip()]
+        for q, num in zip(live, numbers(live)):
+            question, w, x, y, z, answer, accept, reject = compose(q)
+            img = ""
+            if q["kind"] == "VISUAL":
+                img = f"vb/r{R}vb{num}.png"
+                if q.get("image"):
+                    images[img] = q["image"]
+            chk = q.get("check")
+            current = chk and not chk["stale"]
+            rows.append({"id": q.get("id", ""), "set": p["name"], "year": year, "level": p["level"], "round": rnd,
+                         "num": str(num), "type": q["type"], "subject": q["subject"],
+                         "format": "Multiple Choice" if q["kind"] == "MC" else "Short Answer",
+                         "question": question, "w": w, "x": x, "y": y, "z": z, "answer": answer, "accept": accept,
+                         "reject": reject, "notes": q["notes"], "subcategory": q["subcategory"], "image": img,
+                         "author": q.get("author_name", ""),
+                         "difficulty": (chk or {}).get("difficulty") or "" if chk else "",
+                         "neg_bait": ("" if not chk or chk.get("neg_bait") is None or q["type"] != "TOSS-UP"
+                                      else f"{chk['neg_bait']:.2f}"),
+                         "check": chk["verdict"] if current else ""})
+    return rows, images, rounds
+
+
+def warnings_for(pkts):
+    out = []
+    for p in pkts:
+        w = pairing_warnings(p["questions"])
+        many = sum(1 for q in p["questions"] if q["kind"] in ("IDENTIFY", "ORDER") and len(q["options"]) > 9)
+        many += sum(1 for q in p["questions"] for pt in q["parts"]
+                    if pt["kind"] in ("IDENTIFY", "ORDER") and len(pt["options"]) > 9)
+        if many:
+            w.append({"code": "many_items", "count": many})
+        if w:
+            out.append({"packet": p["id"], "name": p["name"], "warnings": w})
+    return out
+
+
+def csv_bytes(rows):
+    buf = io.StringIO()
+    wr = csv.DictWriter(buf, fieldnames=SB.COLUMNS + EXTRA, restval="", lineterminator="\n")
+    wr.writeheader()
+    wr.writerows(rows)
+    return buf.getvalue().encode("utf-8")
+
+
+def question_snippets(q, packet=None):
+    """Copy TeX / Copy CSV row for one question."""
+    question, w, x, y, z, answer, accept, reject = compose(q)
+    row = dict.fromkeys(SB.COLUMNS, "")
+    row.update(id=q.get("id", ""), num="1", type=q["type"], subject=q["subject"],
+               format="Multiple Choice" if q["kind"] == "MC" else "Short Answer", question=question, w=w, x=x, y=y,
+               z=z, answer=answer, accept=accept, reject=reject, notes=q["notes"], subcategory=q["subcategory"],
+               image="vb/image.png" if q["kind"] == "VISUAL" else "")
+    if packet:
+        row.update(set=packet["name"], level=packet["level"])
+    buf = io.StringIO()
+    csv.DictWriter(buf, fieldnames=SB.COLUMNS, lineterminator="\n").writerow(row)
+    return SB.question_tex(row), buf.getvalue().rstrip("\n")
+
+
+# ------------------------------------------------------------ TeX
+def main_tex(s, rounds=None):
+    opts = ["unbolded"]
+    if s["size"] == 12:
+        opts.append("12pt")
+    if s["paper"] == "cream":
+        opts.append("papered")
+    if s["greyscale"]:
+        opts.append("uncolored")
+    if s["ids"]:
+        opts.append("showids")
+    if s["highlight"]:
+        opts.append("highlighted")
+    if not s["discord"]:
+        opts.append("nocontacts")
+    fam, num = s["font"][:-1], s["font"][-1]
+    L = [f"\\documentclass[{', '.join(opts)}]{{ScienceBowl}}",
+         f"\\FontFamily{{{fam}}}\\FontNumber{{{num}}}\\LoadFonts"]
+    if s["logo"]:
+        L.append("\\iconfile{logo.png}")
+    if s["toptext"].strip():
+        L.append(f"\\toptext{{{SB.tex_text(s['toptext'].strip())}}}")
+    L.append(f"\\compile{{{', '.join(rounds) if rounds else ''}}}")
+    return "\n".join(L) + "\n"
+
+
+def write_project(db, folder, pkts, s):
+    """Write Main.tex, the class, Packets/*.tex, vb/*.png and logo.png into `folder`.
+    Returns {round: packet}."""
+    rows, images, rounds = build_rows(pkts)
+    std = [{k: r[k] for k in SB.COLUMNS} for r in rows]
+    titles = {rnd: p["school_name"] for rnd, p in rounds.items()}
+    contacts = {rnd: p["contacts"] for rnd, p in rounds.items() if p["contacts"]}
+    diffs = {rnd: p["difficulty"] for rnd, p in rounds.items() if p.get("difficulty") and p.get("print_difficulty")}
+    old_err, sys.stderr = sys.stderr, io.StringIO()
+    try:
+        SB.csv2tex(std, os.path.join(folder, "Packets"), [], titles=titles, contacts=contacts, difficulties=diffs)
+    finally:
+        sys.stderr = old_err
+    for rnd, p in rounds.items():   # a packet with no questions still gets a (blank) first page
+        f = os.path.join(folder, "Packets", f"{rnd}.tex")
+        if not os.path.exists(f):
+            with open(f, "w", encoding="utf-8") as fh:
+                when = parse_iso(p.get("first_published_at")) or now()
+                fh.write(f"\\Packet[{SB.tex_text(p['school_name'])}]{{{SB.tex_text(p['name'])}}}"
+                         f"{{{season_end_year(when)}}}{{{p['level']}}}{{{rnd}}}\n")
+    with open(os.path.join(folder, "Packets", "PacketList.tex"), "w", encoding="utf-8") as fh:
+        fh.write("% Generated by ScienceBowl.py: the packets \\compile{} builds.\n\\allpackets{" + ", ".join(rounds) + "}\n")
+    os.makedirs(os.path.join(folder, "vb"), exist_ok=True)
+    for rel, image_id in images.items():
+        data = storage.image_png(db, image_id)
+        if data:
+            with open(os.path.join(folder, rel), "wb") as fh:
+                fh.write(data)
+    if s["logo"]:
+        data = storage.image_png(db, s["logo"])
+        if data:
+            with open(os.path.join(folder, "logo.png"), "wb") as fh:
+                fh.write(data)
+        else:
+            s = {**s, "logo": None}
+    shutil.copy(os.path.join(BACKEND, "ScienceBowl.cls"), os.path.join(folder, "ScienceBowl.cls"))
+    with open(os.path.join(folder, "Main.tex"), "w", encoding="utf-8") as fh:
+        fh.write(main_tex(s))
+    return rounds
+
+
+def tex_zip(db, pkts, s):
+    with tempfile.TemporaryDirectory() as d:
+        write_project(db, d, pkts, s)
+        return zip_folder(d)
+
+
+def zip_folder(d, prefix=""):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for base, _, files in os.walk(d):
+            for f in sorted(files):
+                full = os.path.join(base, f)
+                rel = os.path.relpath(full, d).replace(os.sep, "/")
+                if rel.endswith((".aux", ".log", ".fls", ".fdb_latexmk", ".out", ".pdf")):
+                    continue
+                z.write(full, prefix + rel)
+    return buf.getvalue()
+
+
+# ------------------------------------------------------------ PDF
+def _latex(folder, main="Main.tex"):
+    cmd = ["latexmk", "-pdf", "-interaction=nonstopmode", "-halt-on-error", "-silent", main]
+    if not shutil.which("latexmk"):
+        cmd = None
+    if cmd:
+        r = subprocess.run(cmd, cwd=folder, capture_output=True, text=True, timeout=240)
+    else:
+        for _ in range(2):
+            r = subprocess.run(["pdflatex", "-interaction=nonstopmode", "-halt-on-error", main], cwd=folder,
+                               capture_output=True, text=True, timeout=240)
+    pdf = os.path.join(folder, main[:-4] + ".pdf")
+    if r.returncode != 0 or not os.path.exists(pdf):
+        log = ""
+        try:
+            with open(os.path.join(folder, main[:-4] + ".log"), encoding="utf-8", errors="replace") as fh:
+                log = fh.read()
+        except OSError:
+            log = r.stdout
+        i = log.find("\n!")
+        raise ApiError(500, "latex_failed", (log[i:i + 1200] if i >= 0 else log[-1200:]).strip())
+    out = pdf + ".q.pdf"
+    if shutil.which("qpdf"):
+        q = subprocess.run(["qpdf", "--object-streams=generate", "--compress-streams=y", pdf, out], capture_output=True)
+        if q.returncode in (0, 3) and os.path.exists(out):
+            pdf = out
+    with open(pdf, "rb") as fh:
+        return fh.read()
+
+
+def compile_pdfs(db, pkts, s):
+    """One PDF per packet: {packet id: bytes}.  Compiles all packets in one project, one run each."""
+    out = {}
+    with tempfile.TemporaryDirectory() as d:
+        rounds = write_project(db, d, pkts, s)
+        for rnd, p in rounds.items():
+            main = f"Main-{p['id']}.tex"
+            with open(os.path.join(d, main), "w", encoding="utf-8") as fh:
+                fh.write(main_tex(s, [rnd]))
+            out[p["id"]] = _latex(d, main)
+    return out
+
+
+def settings_hash(db, s, p):
+    logo = storage.image_row(db, s["logo"]) if s["logo"] else None
+    return sha256(canon({**s, "logo": logo["sha256"] if logo else None, "contacts": p["contacts"] if s["discord"] else [],
+                         "cls": _cls_hash()}))[:20]
+
+
+_CLS = {}
+
+
+def _cls_hash():
+    if "h" not in _CLS:
+        with open(os.path.join(BACKEND, "ScienceBowl.cls"), "rb") as fh:
+            _CLS["h"] = sha256(fh.read())[:12]
+    return _CLS["h"]
+
+
+def pdfs(db, pkts, s, person_id=None, store=True):
+    """PDFs for packets, using and filling the cache for published packets.  Returns {id: bytes}."""
+    from .guards import storage_full
+    t0 = time.time()
+    out, todo, keys = {}, [], {}
+    for p in pkts:
+        if p.get("published_at"):
+            sh, ch = settings_hash(db, s, p), packet_content_hash(p)
+            keys[p["id"]] = (sh, ch)
+            row = db.one("SELECT * FROM pdf_cache WHERE packet_id = ? AND settings_hash = ?", p["id"], sh)
+            if row and row["content_hash"] == ch:
+                data = storage.read(row["path"])
+                if data:
+                    out[p["id"]] = data
+                    continue
+        todo.append(p)
+    cached = len(out)
+    if todo:
+        made = compile_pdfs(db, todo, s)
+        full = storage_full(db)
+        for p in todo:
+            out[p["id"]] = made[p["id"]]
+            if p["id"] in keys and store and not full:
+                sh, ch = keys[p["id"]]
+                rel = f"pdf/{p['id']}/{sh}.pdf"
+                storage.write(rel, made[p["id"]])
+                db.run("INSERT INTO pdf_cache (packet_id, settings_hash, content_hash, path, size, created_at) "
+                       "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(packet_id, settings_hash) DO UPDATE SET "
+                       "content_hash = excluded.content_hash, path = excluded.path, size = excluded.size, "
+                       "created_at = excluded.created_at", p["id"], sh, ch, rel, len(made[p["id"]]), iso())
+    db.run("INSERT INTO compile_log (person_id, at, packets, seconds, cached) VALUES (?, ?, ?, ?, ?)",
+           person_id, iso(), len(pkts), round(time.time() - t0, 2), 1 if not todo and cached else 0)
+    return out
+
+
+def drop_cache(db, packet_id):
+    db.run("DELETE FROM pdf_cache WHERE packet_id = ?", packet_id)
+    storage.remove_tree(f"pdf/{packet_id}")
+    storage.hooks["commit"]()
+
+
+def file_names(pkts):
+    _, _, rounds = build_rows([{**p, "questions": []} for p in pkts])
+    return {p["id"]: rnd for rnd, p in rounds.items()}
+
+
+def bundle(files):
+    """{name: bytes} -> ZIP bytes."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in files.items():
+            z.writestr(name, data)
+    return buf.getvalue()
+
+
+def prefs_settings(prefs):
+    return clean_settings(jload(prefs, {}) if isinstance(prefs, str) else (prefs or {}))

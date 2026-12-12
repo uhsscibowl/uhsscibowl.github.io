@@ -1,0 +1,6 @@
+backend/dev.sqlite
+backend/dev-data/
+backend/roundshare-data/
+backend/**/__pycache__/
+backend/.pytest_cache/
+roundshare-dev.sqlite

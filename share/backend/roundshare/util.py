@@ -1,0 +1,181 @@
+"""Small shared helpers: time (America/Los_Angeles days and seasons), ids, settings."""
+import hashlib
+import json
+import re
+import secrets
+import string
+import unicodedata
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+PT = ZoneInfo("America/Los_Angeles")
+ALNUM = string.ascii_letters + string.digits
+SUBJECTS = ["Biology", "Chemistry", "Earth and Space", "Physics", "Mathematics", "Energy"]
+SUBJECT_SHORT = {"Biology": "BIO", "Chemistry": "CHEM", "Earth and Space": "ESS", "Physics": "PHYS",
+                 "Mathematics": "MATH", "Energy": "ENERGY"}
+
+
+class ApiError(Exception):
+    """An error shown to the person.  `code` is a short machine word the browser maps to an icon/pill."""
+
+    def __init__(self, status, code, detail=None):
+        super().__init__(code)
+        self.status, self.code, self.detail = status, code, detail
+
+
+def now():
+    return datetime.now(timezone.utc)
+
+
+def iso(dt=None):
+    return (dt or now()).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def parse_iso(s):
+    if not s:
+        return None
+    return datetime.fromisoformat(s.replace("Z", "+00:00"))
+
+
+def pt_day(dt=None):
+    return (dt or now()).astimezone(PT).strftime("%Y-%m-%d")
+
+
+def season_of(dt):
+    """'2026-27' for any moment from July 1 2026 to June 30 2027 (Pacific)."""
+    d = dt.astimezone(PT)
+    y = d.year if d.month >= 7 else d.year - 1
+    return f"{y}-{str(y + 1)[-2:]}"
+
+
+def season_end_year(dt):
+    d = dt.astimezone(PT)
+    return d.year + 1 if d.month >= 7 else d.year
+
+
+def season_bounds(season):
+    y = int(season[:4])
+    start = datetime(y, 7, 1, tzinfo=PT)
+    end = datetime(y + 1, 7, 1, tzinfo=PT)
+    return start.astimezone(timezone.utc), end.astimezone(timezone.utc)
+
+
+def window_bounds(window, at=None):
+    """Leaderboard windows in Pacific time: week (Mon-Sun), month, year (season)."""
+    d = (at or now()).astimezone(PT)
+    if window == "week":
+        start = datetime(d.year, d.month, d.day, tzinfo=PT) - timedelta(days=d.weekday())
+        end = start + timedelta(days=7)
+    elif window == "month":
+        start = datetime(d.year, d.month, 1, tzinfo=PT)
+        end = datetime(d.year + (d.month == 12), d.month % 12 + 1, 1, tzinfo=PT)
+    else:
+        return season_bounds(season_of(d))
+    return start.astimezone(timezone.utc), end.astimezone(timezone.utc)
+
+
+def new_code():
+    return "".join(secrets.choice(ALNUM) for _ in range(10))
+
+
+def new_qid():
+    return "".join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(8))
+
+
+def sha256(b):
+    if isinstance(b, str):
+        b = b.encode()
+    return hashlib.sha256(b).hexdigest()
+
+
+def canon(v):
+    return json.dumps(v, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def slugify(s, n=60):
+    s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower()
+    s = re.sub(r"[^a-z0-9]+", "-", s).strip("-")
+    return s[:n].strip("-") or "x"
+
+
+USERNAME = re.compile(r"^[a-z]{3,10}$")
+DISCORD = re.compile(r"^[a-z0-9_.]{2,32}$")
+
+
+def check_username(u):
+    if not USERNAME.match(u or ""):
+        raise ApiError(400, "bad_username")
+    return u
+
+
+def check_discord(d):
+    d = (d or "").strip().lower()
+    if not DISCORD.match(d) or ".." in d:
+        raise ApiError(400, "bad_discord")
+    return d
+
+
+# ---------------------------------------------------------------- settings
+GROQ = dict(provider="groq", rpm=10, tpm=8000, rpd=100, tpd=200000)
+DEFAULT_SETTINGS = {
+    "ai_user_daily_tokens": 60000,
+    "ai_global_daily_tokens": 2000000,
+    "review_daily_site": 20,
+    # Every model the site can call, with its free-tier limits (edit in the admin dashboard).
+    "ai_models": {
+        "gemma-4-31b-it": dict(provider="google", rpm=30, tpm=16000, rpd=14400, tpd=0, vision=True,
+                               reasoning="low"),
+        "openai/gpt-oss-120b": dict(GROQ, vision=False, reasoning="low"),
+        "openai/gpt-oss-20b": dict(GROQ, vision=False, reasoning="low"),
+        "qwen/qwen3.8-27b": dict(GROQ, vision=True, reasoning="none"),
+        "gemini-decision-1": dict(provider="google", rpm=200, tpm=50000, rpd=10000, tpd=0, vision=False,
+                                  reasoning=""),
+        "gemini-4-hydrogen": dict(provider="google", rpm=5, tpm=250000, rpd=20, tpd=0, vision=True,
+                                  reasoning="high"),
+    },
+    "ai_order_check": ["gemma-4-31b-it", "openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"],
+    "ai_order_visual": ["gemma-4-31b-it", "qwen/qwen3.8-27b"],
+    "ai_model_classify": "gemini-decision-1",
+    "ai_model_review": "gemini-4-hydrogen",
+    # Allowances (free tiers, checked December 2026) and the fraction at which each guard trips.
+    "allowances": {
+        "turso_storage_bytes": 5_000_000_000,
+        "turso_rows_read": 500_000_000,
+        "turso_rows_written": 10_000_000,
+        "modal_credit_usd": 30.0,
+        "volume_gib": 1000,
+    },
+    "guards": {
+        "turso_storage_bytes": 0.95,
+        "turso_rows_read": 0.95,
+        "turso_rows_written": 0.95,
+        "modal_credit_usd": 0.95,
+        "ai": 0.95,
+        "volume_banner": 0.80,
+    },
+}
+
+
+def get_setting(db, key):
+    row = db.one("SELECT value FROM settings WHERE key = ?", key)
+    if row is None:
+        return DEFAULT_SETTINGS.get(key)
+    try:
+        return json.loads(row["value"])
+    except ValueError:
+        return row["value"]
+
+
+def set_setting(db, key, value):
+    db.run("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+           key, json.dumps(value))
+
+
+def all_settings(db):
+    out = dict(DEFAULT_SETTINGS)
+    for r in db.all("SELECT key, value FROM settings"):
+        try:
+            out[r["key"]] = json.loads(r["value"])
+        except ValueError:
+            out[r["key"]] = r["value"]
+    return out

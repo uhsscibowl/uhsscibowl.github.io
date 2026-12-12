@@ -1,0 +1,97 @@
+// Calls to the backend.  Every request carries the person's code (spec §2.1).
+const params = new URLSearchParams(location.search);
+if (params.get("api")) localStorage.setItem("share.api", params.get("api"));
+export const BASE = (localStorage.getItem("share.api") || window.SHARE_API || "").replace(/\/$/, "");
+
+export const code = {
+  get: () => localStorage.getItem("share.code"),
+  set: (c) => localStorage.setItem("share.code", c),
+  clear: () => localStorage.removeItem("share.code"),
+};
+
+export class ApiErr extends Error {
+  constructor(status, code, detail) { super(code); this.status = status; this.code = code; this.detail = detail; }
+}
+
+async function req(method, path, body, opts = {}) {
+  const headers = {};
+  const c = code.get();
+  if (c) headers.Authorization = `Bearer ${c}`;
+  let payload;
+  if (body instanceof FormData) payload = body;
+  else if (body !== undefined) { headers["Content-Type"] = "application/json"; payload = JSON.stringify(body); }
+  let r;
+  try {
+    r = await fetch(BASE + path, { method, headers, body: payload, signal: opts.signal });
+  } catch (e) {
+    if (e.name === "AbortError") throw e;
+    throw new ApiErr(0, "offline");
+  }
+  if (opts.raw) {
+    if (!r.ok) throw await asErr(r);
+    return r;
+  }
+  if (!r.ok) {
+    const e = await asErr(r);
+    if (e.status === 401 && path !== "/api/signin") window.dispatchEvent(new Event("share:signedout"));
+    throw e;
+  }
+  return r.headers.get("content-type")?.includes("json") ? r.json() : r;
+}
+
+async function asErr(r) {
+  let d = {};
+  try { d = await r.json(); } catch { /* not JSON */ }
+  return new ApiErr(r.status, d.error || "failed", d.detail);
+}
+
+export const api = {
+  get: (p, o) => req("GET", p, undefined, o),
+  post: (p, b, o) => req("POST", p, b ?? {}, o),
+  put: (p, b) => req("PUT", p, b ?? {}),
+  patch: (p, b) => req("PATCH", p, b ?? {}),
+  del: (p) => req("DELETE", p),
+  raw: (method, p, b, o = {}) => req(method, p, b, { ...o, raw: true }),
+};
+
+/** POST that downloads a file; returns {blob, name}. */
+export async function fetchFile(path, body) {
+  const r = await api.raw("POST", path, body);
+  const cd = r.headers.get("content-disposition") || "";
+  const name = (cd.match(/filename="([^"]+)"/) || [])[1] || "download";
+  return { blob: await r.blob(), name };
+}
+
+/** Server-sent events from a POST/GET; calls onEvent(obj) for each data line. */
+export async function stream(method, path, onEvent, signal) {
+  const r = await api.raw(method, path, method === "POST" ? {} : undefined, { signal });
+  if (!r.headers.get("content-type")?.includes("event-stream")) { onEvent(await r.json()); return; }
+  const reader = r.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf("\n\n")) >= 0) {
+      const chunk = buf.slice(0, i);
+      buf = buf.slice(i + 2);
+      for (const line of chunk.split("\n")) if (line.startsWith("data:")) {
+        try { onEvent(JSON.parse(line.slice(5))); } catch { /* partial */ }
+      }
+    }
+  }
+}
+
+// Images are served only through the authenticated endpoint, shown via object URLs.
+const imgCache = new Map();
+export async function imageURL(id) {
+  if (!id) return null;
+  if (!imgCache.has(id)) imgCache.set(id, api.raw("GET", `/api/images/${id}`).then((r) => r.blob()).then((b) => URL.createObjectURL(b)));
+  try { return await imgCache.get(id); } catch (e) { imgCache.delete(id); throw e; }
+}
+export async function imageBlob(id) {
+  const r = await api.raw("GET", `/api/images/${id}`);
+  return r.blob();
+}

@@ -1,0 +1,48 @@
+# Deploys the roundshare backend (share/backend) to Modal.  Runs only when that project changes.
+name: share-backend
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'share/backend/**'
+      - 'share/docs/AIPrompts.md'
+      - 'share/docs/Subcategories.json'
+      - 'share/docs/WebsiteSpecification.md'
+  workflow_dispatch:
+
+concurrency:
+  group: share-backend
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: share/backend/requirements-dev.txt
+
+      - name: Install
+        run: pip install -r share/backend/requirements-dev.txt
+
+      - name: Unit tests (prompts, CSV <-> TeX round trip, API)
+        run: python -m pytest -q share/backend/tests
+
+      - name: Tests in the deploy image (PDF compiles)
+        run: modal run share/backend/ci.py::selftest
+
+      - name: Deploy (the running app is replaced only if this succeeds)
+        run: modal deploy share/backend/app.py
+
+      - name: Migrate
+        run: modal run share/backend/manage.py::migrate

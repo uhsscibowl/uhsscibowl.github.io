@@ -1,0 +1,288 @@
+"""Backend tests.  `pytest share/backend/tests` locally; CI also runs them inside the Modal image
+(`modal run share/backend/app.py::selftest`), where the PDF tests run too."""
+import csv
+import io
+import os
+import tempfile
+import zipfile
+
+import pytest
+
+import ScienceBowl as SB
+from roundshare import exporter, importer, prompts
+from roundshare.db import Local, set_db
+from roundshare.migrations import migrate
+from roundshare.questions import clean, compose, convert_text, pairing_warnings
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TEX = os.environ.get("ROUNDSHARE_TEX") == "1"
+
+
+# ------------------------------------------------------------ ScienceBowl.py round trip
+def appendix_rows():
+    return SB.read_csv(os.path.join(HERE, "appendix.csv"))
+
+
+def test_csv_to_tex_matches_spec():
+    rows = appendix_rows()
+    with tempfile.TemporaryDirectory() as d:
+        SB.csv2tex(rows, d, [], titles={"RR1": "Round Robin 1"})
+        got = open(os.path.join(d, "RR1.tex"), encoding="utf-8").read().strip()
+    want = open(os.path.join(HERE, "appendix.tex"), encoding="utf-8").read().strip()
+    assert got == want
+
+
+def test_tex_round_trip_lossless():
+    rows = appendix_rows()
+    tex = SB.packet_tex("RR1", rows)
+    back = SB.tex_to_rows(tex)
+    assert len(back) == len(rows)
+    for a, b in zip(rows, back):
+        for c in SB.COLUMNS:
+            assert a[c] == b[c], (c, a[c], b[c])
+
+
+# ------------------------------------------------------------ prompts
+def test_prompts_assemble_and_fit():
+    p = prompts.get()
+    assert "=== HOUSE STYLE ===" in p.check and "=== VERDICT ===" in p.check
+    assert "=== HOUSE STYLE ===" in p.parse and p.parse.rstrip().endswith("(\\\\frac, \\\\ce).")
+    assert "Energy: Computing" in p.classify["questions"]["subcategory"]["choices"]
+    ok, total = p.check_fits()
+    assert ok, total
+
+
+# ------------------------------------------------------------ question objects
+SAMPLES = [
+    dict(type="TOSS-UP", subject="Chemistry", kind="MC", stem="Which of the following species will have the largest radius?",
+         options=["$\\ce{Mg^2+}$", "$\\ce{Na+}$", "$\\ce{F-}$", "$\\ce{O^2-}$"], answer="Z"),
+    dict(type="BONUS", subject="Biology", kind="ORDER", stem="Order the following three phases of mitosis from earliest to latest.",
+         options=["Telophase", "Prophase", "Anaphase"], answer="231"),
+    dict(type="BONUS", subject="Chemistry", kind="IDENTIFY", stem="Identify all of the following three changes.",
+         options=["Condensing the gas", "Increasing the temperature", "Decreasing the volume"], answer="2"),
+    dict(type="TOSS-UP", subject="Mathematics", kind="SA", stem="What is $2 + 2$?", answer="4", accept=["FOUR"],
+         notes="Read slowly and carefully."),
+    dict(type="BONUS", subject="Energy", kind="VISUAL", stem="Answer the following two questions about the figure.", image=1,
+         parts=[dict(kind="MC", stem="About how many times higher?", options=["$10^{5}$", "$10^{10}$", "$10^{20}$", "$10^{40}$"],
+                     answer="X"),
+                dict(kind="SA", stem="What is the name of the third panel?", answer="QUARK-GLUON PLASMA", reject=["PLASMA"]),
+                dict(kind="ORDER", stem="Order the following three.", options=["A one", "B two", "C three"], answer="312")]),
+]
+
+
+@pytest.mark.parametrize("raw", SAMPLES)
+def test_compose_import_round_trip(raw):
+    q, _ = clean(raw)
+    question, w, x, y, z, answer, accept, reject = compose(q)
+    row = dict.fromkeys(SB.COLUMNS, "")
+    row.update(type=q["type"], subject=q["subject"], format="Multiple Choice" if q["kind"] == "MC" else "Short Answer",
+               question=question, w=w, x=x, y=y, z=z, answer=answer, accept=accept, reject=reject, notes=q["notes"],
+               image="vb/r1vb1.png" if q["kind"] == "VISUAL" else "")
+    back, flags = importer.row_to_question(row)
+    back["image"] = q["image"]
+    assert back == q, (back, q)
+    # and through TeX too
+    rows = SB.tex_to_rows(SB.question_tex({**row, "num": "1"}))
+    back2, _ = importer.row_to_question(rows[0])
+    back2["image"] = q["image"]
+    assert back2 == q
+
+
+def test_mc_answer_text():
+    q, _ = clean(dict(type="TOSS-UP", subject="Biology", kind="MC", stem="Which?", options=["rRNA", "b", "c", "d"], answer="W"))
+    assert compose(q)[5] == "W) RRNA"
+    q["answer_text"] = "W) rRNA"
+    assert compose(q)[5] == "W) rRNA"
+
+
+def test_character_conversion():
+    assert convert_text("“Hi” – 5×10 ≤ x°")[0] == '"Hi" - 5$\\times$10 $\\le$ x$^\\circ$'
+    assert convert_text("$5×x$")[0] == "$5\\times x$"
+    assert convert_text("a​b\U0001F600")[1] == 2
+    assert convert_text("α decay")[0] == "$\\alpha$ decay"
+
+
+def test_pairing_warnings():
+    def q(t, s="Biology"):
+        return dict(type=t, subject=s, stem="x", check=None)
+    w = pairing_warnings([q("TOSS-UP"), q("TOSS-UP"), q("BONUS", "Physics")])
+    codes = [x["code"] for x in w]
+    assert codes.count("tu_tu") == 1 and "subject" in codes and "unchecked" in codes
+    assert any(x["code"] == "b_b" for x in pairing_warnings([q("BONUS")]))
+
+
+def test_local_paste_parser():
+    text = ("TOSS-UP\n1) Physics – Multiple Choice  Which is a vector? W) Mass X) Speed Y) Velocity Z) Time\nANSWER: Y) VELOCITY\n\n"
+            "BONUS\n1) Physics – Short Answer  How many sides does a hexagon have?\nANSWER: 6 (ACCEPT: SIX)\n\n"
+            "editor note: ignore me\n\nTOSS-UP\n2) Chem – Short Answer  Order the following three by mass. 1) Proton 2) Electron 3) Neutron\n"
+            "ANSWER: 2, 1, 3\n\nBONUS this is not parseable at all")
+    rows = importer.parse_paste(text)
+    assert len(rows) == 4
+    a, b, c, d = (r["q"] for r in rows)
+    assert a["kind"] == "MC" and a["answer"] == "Y" and a["options"][2] == "Velocity" and a["subject"] == "Physics"
+    assert b["answer"] == "6" and b["accept"] == ["SIX"] and b["type"] == "BONUS"
+    assert c["kind"] == "ORDER" and c["answer"] == "213" and c["subject"] == "Chemistry"
+    assert rows[3]["needs_ai"] and "couldnt_parse" in rows[3]["flags"]
+
+
+def test_units_money_chem():
+    assert importer.fix_text("a car at 5 m/s costs $2 to rent") == "a car at 5 meters per second costs \\$2 to rent"
+    assert "$\\ce{H2SO4}$" in importer.fix_text("Dilute H2SO4 slowly")
+    assert importer.fix_text("Vitamin B12 and SN2") == "Vitamin B12 and SN2"
+
+
+# ------------------------------------------------------------ API
+@pytest.fixture()
+def client(tmp_path):
+    from fastapi.testclient import TestClient
+    from roundshare import api, auth
+    db = Local(str(tmp_path / "t.sqlite"))
+    set_db(db)
+    migrate(db)
+    admin = auth.ensure_admin_code(db)
+    api.jobs["precompile"] = lambda pid: None
+    c = TestClient(api.app)
+    c.admin = admin
+    return c
+
+
+def H(code):
+    return {"Authorization": f"Bearer {code}"}
+
+
+def test_api_flow(client):
+    c = client
+    assert c.post("/api/signin", json={"code": "wrongwrong"}).status_code == 401
+    me = c.post("/api/signin", json={"code": c.admin}).json()
+    assert me["admin"]
+    sid = c.post("/api/admin/schools", json={"name": "Hunter High"}, headers=H(c.admin)).json()["id"]
+    sid2 = c.post("/api/admin/schools", json={"name": "Other"}, headers=H(c.admin)).json()["id"]
+    cap = c.post("/api/admin/captains", json={"school_id": sid, "username": "kieran", "discord": "kieran.x"},
+                 headers=H(c.admin)).json()["code"]
+    cap2 = c.post("/api/admin/captains", json={"school_id": sid, "username": "anna", "discord": "anna_1"},
+                  headers=H(c.admin)).json()["code"]
+    other = c.post("/api/admin/captains", json={"school_id": sid2, "username": "zed", "discord": "zed"},
+                   headers=H(c.admin)).json()["code"]
+    me = c.get("/api/me", headers=H(cap)).json()
+    assert me["person"]["role"] == "captain"
+    studs = c.post("/api/school/people", json={"usernames": ["maxx", "camille"], "grade": "12"}, headers=H(cap)).json()["people"]
+    stud = studs[0]["code"]
+    assert c.post("/api/school/people", json={"usernames": ["maxx"]}, headers=H(cap)).status_code == 409
+    roster = c.get("/api/school", headers=H(stud)).json()
+    assert {p["username"] for p in roster["people"]} == {"kieran", "anna", "maxx", "camille"}
+    # packet with preload
+    pid = c.post("/api/packets", json={"name": "Dec 3", "level": "HS", "preload": {"n": 3, "mode": "sequence",
+                                                                                  "subjects": ["Biology", "Physics"]}},
+                 headers=H(cap)).json()["id"]
+    p = c.get(f"/api/packets/{pid}", headers=H(stud)).json()
+    assert len(p["questions"]) == 6 and p["questions"][2]["subject"] == "Physics"
+    assert c.post("/api/packets", json={"name": "Dec 3"}, headers=H(cap)).status_code == 409
+    q = p["questions"][0]
+    q.update(stem="What polymer strengthens fungal cell walls?", answer="CHITIN")
+    r = c.post(f"/api/packets/{pid}/save", json={"questions": [q]}, headers=H(stud)).json()
+    assert r["results"][q["id"]]["status"] == "ok"
+    # stale save -> conflict naming the other person
+    q2 = dict(q, stem="Changed by kieran")
+    r = c.post(f"/api/packets/{pid}/save", json={"questions": [q2]}, headers=H(cap)).json()
+    assert r["results"][q["id"]]["status"] == "conflict" and r["results"][q["id"]]["by"] == "maxx"
+    q2["version"] = 2
+    r = c.post(f"/api/packets/{pid}/save", json={"questions": [q2]}, headers=H(cap)).json()
+    assert r["results"][q["id"]]["status"] == "ok"
+    p = c.get(f"/api/packets/{pid}", headers=H(stud)).json()
+    assert p["questions"][0]["author"]["name"] == "maxx" and p["questions"][0]["contributors"][0]["name"] == "kieran"
+    # no-op save
+    r = c.post(f"/api/packets/{pid}/save", json={"questions": [p["questions"][0]]}, headers=H(cap)).json()
+    assert r["results"][q["id"]]["status"] == "noop"
+    # restrict access: only anna; kieran (captain) and maxx lose it
+    me_anna = c.get("/api/me", headers=H(cap2)).json()["person"]["id"]
+    assert c.put(f"/api/packets/{pid}/access", json={"entries": [{"person_id": studs[1]["id"]}]},
+                 headers=H(cap)).status_code == 409
+    assert c.put(f"/api/packets/{pid}/access", json={"entries": [{"person_id": me_anna}]}, headers=H(cap)).status_code == 200
+    assert c.get(f"/api/packets/{pid}", headers=H(stud)).status_code in (403, 404)
+    assert c.get(f"/api/packets/{pid}", headers=H(cap)).status_code in (403, 404)
+    assert c.get(f"/api/packets/{pid}", headers=H(cap2)).json()["can_manage"]
+    c.put(f"/api/packets/{pid}/access", json={"entries": [{"school_id": sid}, {"school_id": sid2}]}, headers=H(cap2))
+    assert c.get(f"/api/packets/{pid}", headers=H(other)).json()["can_edit"]
+    assert not c.get(f"/api/packets/{pid}", headers=H(other)).json()["can_manage"]
+    # tags, publish, search, export
+    c.put(f"/api/packets/{pid}/tags", json={"tags": ["practice", "#fall"]}, headers=H(cap))
+    assert c.get("/api/tags", headers=H(stud)).json()["tags"] == ["fall", "practice"]
+    assert c.put(f"/api/packets/{pid}/publish", json={"audience": "everyone"}, headers=H(cap)).status_code == 200
+    r = c.post(f"/api/packets/{pid}/save", json={"questions": [q2]}, headers=H(cap))
+    assert r.status_code == 403
+    res = c.post("/api/search", json={"q": 'kieran tag:practice -kind:mc'}, headers=H(other)).json()["results"]
+    assert [x["id"] for x in res] == [q["id"]]
+    assert c.post("/api/search", json={"q": "author:maxx check:none"}, headers=H(other)).json()["results"]
+    csv_r = c.post("/api/export", json={"packet_ids": [pid], "format": "csv"}, headers=H(other))
+    assert csv_r.status_code == 200
+    rows = list(csv.DictReader(io.StringIO(csv_r.text)))
+    assert rows[0]["round"] == "hunter-high-dec-3" and rows[0]["author"] == "maxx" and len(rows) == 1
+    tz = c.post("/api/export", json={"packet_ids": [pid], "format": "tex"}, headers=H(other))
+    names = zipfile.ZipFile(io.BytesIO(tz.content)).namelist()
+    assert "Main.tex" in names and "Packets/hunter-high-dec-3.tex" in names and "ScienceBowl.cls" in names
+    assert c.delete(f"/api/packets/{pid}", headers=H(cap)).status_code == 409   # published
+    lb = c.get("/api/leaderboard?window=year", headers=H(stud)).json()
+    assert lb["rows"][0]["username"] == "maxx"
+    # people lifecycle
+    c.delete(f"/api/people/{studs[0]['id']}", headers=H(cap))
+    assert c.get("/api/me", headers=H(stud)).status_code == 401
+    newcode = c.post(f"/api/people/{studs[0]['id']}/undelete", headers=H(cap)).json()["code"]
+    assert c.get("/api/me", headers=H(newcode)).status_code == 200
+    assert c.delete(f"/api/people/{me_anna}", headers=H(cap)).status_code == 403   # captains: admin only
+
+
+def test_import_and_move(client):
+    c = client
+    sid = c.post("/api/admin/schools", json={"name": "S"}, headers=H(c.admin)).json()["id"]
+    cap = c.post("/api/admin/captains", json={"school_id": sid, "username": "cap", "discord": "cap"},
+                 headers=H(c.admin)).json()["code"]
+    a = c.post("/api/packets", json={"name": "A"}, headers=H(cap)).json()["id"]
+    b = c.post("/api/packets", json={"name": "B"}, headers=H(cap)).json()["id"]
+    csv_text = open(os.path.join(HERE, "appendix.csv"), encoding="utf-8").read()
+    staged = c.post("/api/import/parse", data={"kind": "csv", "text": csv_text}, headers=H(cap)).json()["rows"]
+    assert len(staged) == 14 and staged[2]["q"]["kind"] == "MC" and staged[13]["q"]["kind"] == "VISUAL"
+    assert staged[1]["q"]["kind"] == "ORDER" and staged[11]["q"]["kind"] == "ORDER"
+    assert c.post("/api/import/commit", json={"packet_id": a, "rows": staged}, headers=H(cap)).json()["created"] == 14
+    p = c.get(f"/api/packets/{a}", headers=H(cap)).json()
+    ids = [q["id"] for q in p["questions"][:2]]
+    c.post("/api/questions/move", json={"ids": ids, "packet_id": b}, headers=H(cap))
+    assert len(c.get(f"/api/packets/{b}", headers=H(cap)).json()["questions"]) == 2
+    c.post("/api/questions/delete", json={"ids": [ids[0]]}, headers=H(cap))
+    stale = dict(p["questions"][0])
+    r = c.post(f"/api/packets/{b}/save", json={"questions": [stale]}, headers=H(cap)).json()
+    assert r["results"][ids[0]]["status"] == "deleted" and r["results"][ids[0]]["by"] == "cap"
+    t = c.post(f"/api/packets/{a}/template", json={"name": "A copy"}, headers=H(cap)).json()["id"]
+    tq = c.get(f"/api/packets/{t}", headers=H(cap)).json()["questions"]
+    assert len(tq) == 12 and all(not q["stem"] for q in tq)
+    w = c.post("/api/export/check", json={"packet_ids": [a]}, headers=H(cap)).json()["warnings"]
+    assert w and w[0]["warnings"]
+
+
+# ------------------------------------------------------------ PDF (inside the Modal image)
+@pytest.mark.skipif(not TEX, reason="needs TeX Live (runs in the Modal image)")
+def test_pdf_compile_one_packet(tmp_path):
+    db = Local(str(tmp_path / "p.sqlite"))
+    set_db(db)
+    migrate(db)
+    rows = appendix_rows()
+    pkt = {"id": 1, "name": "Example Tournament 2027", "level": "HS", "school_name": "Example High", "school_slug": "example",
+           "first_published_at": None, "published_at": None, "difficulty": "Mid DE", "print_difficulty": 1,
+           "contacts": ["kieran.x", "anna_1"], "questions": [importer.row_to_question(r)[0] for r in rows]}
+    out = exporter.compile_pdfs(db, [pkt], exporter.clean_settings({}))
+    assert out[1][:4] == b"%PDF"
+
+
+@pytest.mark.skipif(not TEX, reason="needs TeX Live (runs in the Modal image)")
+@pytest.mark.parametrize("font", exporter.FONTS)
+def test_every_font_compiles(tmp_path, font):
+    db = Local(str(tmp_path / "f.sqlite"))
+    set_db(db)
+    migrate(db)
+    rows = appendix_rows()[:6]
+    pkt = {"id": 1, "name": "Fonts", "level": "HS", "school_name": "Example High", "school_slug": "example",
+           "first_published_at": None, "published_at": None, "difficulty": None, "print_difficulty": 0,
+           "contacts": [], "questions": [importer.row_to_question(r)[0] for r in rows]}
+    s = exporter.clean_settings({"font": font, "size": 12, "paper": "cream", "greyscale": True, "ids": True,
+                                 "highlight": True, "toptext": "For practice only & fun"})
+    out = exporter.compile_pdfs(db, [pkt], s)
+    assert out[1][:4] == b"%PDF"

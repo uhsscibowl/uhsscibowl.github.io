@@ -53,7 +53,7 @@ Contents:
 | Service | Free allowance (Dec 2026) | Expected use |
 |---|---|---|
 | Turso | 5 GB storage, 500 M rows read/month, 10 M rows written/month | Text only; tiny. |
-| Modal | $30 of compute credit per month. Volumes are billed at about $0.09 per GiB per month, from the same credit. | A PDF compile takes a few CPU-seconds, so thousands per month fit. A few GB of images and PDFs costs pennies. |
+| Modal | $30 of compute credit per month once a card is on file ($5 without). Set the workspace budget to $30. Volumes are billed at about $0.09 per GiB per month, from the same credit. | A PDF compile takes a few CPU-seconds, so thousands per month fit. A few GB of images and PDFs costs pennies. |
 | Google AI Studio (Gemini API) | Per project: `gemma-4-31b-it` 30 requests/minute, 16,000 input tokens/minute, 14,400/day; `gemini-decision-1` 200 requests/minute, 50,000 tokens/minute, 10,000/day; `gemini-4-hydrogen` 5 requests/minute, 250,000 tokens/minute, 20/day. Daily limits reset at midnight Pacific. | See §9.4. |
 | Groq (fallback) | Per model: 30 requests/minute, 1,000/day, 8,000 tokens/minute, 200,000 tokens/day. Groq has announced that from **14 December 2026** free models drop to **10 requests/minute and 100 requests/day each**. | Only when Gemma is saturated. |
 
@@ -90,7 +90,7 @@ on:
 
 ### 1.2 Staying free, and safe to redeploy
 
-* **Never paid.** No billing account or payment method is attached to any service. On top of that, the backend tracks each allowance (Turso rows read and written this month, Turso storage, Modal credit used this month including Volume storage, each AI model's limits) and **refuses operations that would exceed it** instead of going over: AI checks, PDF compiles, image uploads or writes are disabled with an icon and tooltip until the allowance resets. Each guard trips at 95% of the allowance, so a burst cannot overshoot. The thresholds are admin settings.
+* **Never paid.** Turso, Google AI Studio and Groq need no card, and none is added; their free tiers stop at the limit instead of billing. Modal needs a card on file to unlock the $30 monthly credit (without one it gives $5), so its **workspace budget is set to $30** in Modal's usage settings, which stops workloads rather than billing past it. On top of that, the backend tracks each allowance (Turso rows read and written this month, Turso storage, Modal credit used this month including Volume storage, each AI model's limits) and **refuses operations that would exceed it** instead of going over: AI checks, PDF compiles, image uploads or writes are disabled with an icon and tooltip until the allowance resets. Each guard trips at 95% of the allowance, so a burst cannot overshoot. The thresholds are admin settings.
 * **Storage banner.** The admin sets how much Volume storage the Modal credit should cover (default 20 GiB, about $1.80 a month at December 2026 prices, leaving the rest of the $30 for compute). At 80% a banner `Storage almost full` appears at the top of every captain's page; at 100% uploads and new PDF caching stop (cached PDFs are still served, and uncached ones compile without being stored).
 * **Failed deploys.** `modal deploy` only replaces the running app when the new version builds and starts, so a failed deploy leaves the previous version serving. The CI workflow runs the backend's tests (including a CSV ⇄ TeX round trip and a one-packet PDF compile) before deploying, and stops on failure.
 * **Idempotent setup.** The setup script can be run any number of times. It detects existing resources and leaves them alone: it never recreates or wipes the Turso database, never overwrites an existing secret or setting, and never regenerates the admin code or pepper. Schema changes run as numbered migrations recorded in a `migrations` table, each inside a transaction. Destructive actions (resetting the database, rotating the pepper, which voids every code) are separate commands that require typing the database name to confirm.
@@ -1084,7 +1084,7 @@ CREATE VIRTUAL TABLE question_fts USING fts5(id UNINDEXED, body);
 
 ## 14. Approved UI text
 
-These strings were approved by the site owner, except those marked *(proposed)*, which still need approval. Use them exactly. Any other visible text longer than two words needs approval. `{…}` marks values filled in at run time.
+These strings were approved by the site owner. Use them exactly. Any other visible text longer than two words needs approval. `{…}` marks values filled in at run time.
 
 | # | Where | Text |
 |---|---|---|
@@ -1100,8 +1100,8 @@ These strings were approved by the site owner, except those marked *(proposed)*,
 | T25 | Packet review button tooltip (two words) | `Packet review` |
 | T26 | Packet review tooltip, captain's review used today | `One review per day` |
 | T27 | Packet review tooltip, site-wide limit reached | `Reviews resume at midnight` |
-| T28 | Pill on a question deleted by someone else *(proposed)* | `{username} deleted this question` |
-| T29 | Banner on captains' pages *(proposed)* | `Storage almost full` |
+| T28 | Pill on a question deleted by someone else | `{username} deleted this question` |
+| T29 | Banner on captains' pages | `Storage almost full` |
 | T30 | ✨ tooltip on an unsaved card (two words) | `Save first` |
 | T10 | Delete dialog, above the export buttons | `Export first?` |
 | T11 | Unpublish confirmation | `Unpublish to allow editing?` |

@@ -1,0 +1,33 @@
+id,set,year,level,round,num,type,subject,format,question,w,x,y,z,answer,accept,reject,notes,subcategory,image
+,Example Tournament 2027,2027,HS,RR1,1,TOSS-UP,Biology,Short Answer,What polymer is most responsible for strengthening the cell walls of fungi and the exoskeletons of arthropods?,,,,,CHITIN (read: KAI-TIN),,,,,
+,Example Tournament 2027,2027,HS,RR1,1,BONUS,Biology,Short Answer,"Order the following three phases of mitosis from earliest to latest.
+1) Telophase
+2) Prophase
+3) Anaphase",,,,,231,,,,,
+,Example Tournament 2027,2027,HS,RR1,2,TOSS-UP,Earth and Space,Multiple Choice,Which of the following moons of Jupiter is most volcanically active?,Io (read: eye-oh),Europa,Ganymede (read: gan-ih-meed),Callisto,W) IO,,,,,
+,Example Tournament 2027,2027,HS,RR1,2,BONUS,Earth and Space,Short Answer,"Tropical rainforests, despite having high biological productivity, have very nutrient-poor soil because heavy rainfall causes what process, in which minerals are washed into deeper horizons?",,,,,LEACHING,ELUVIATION,,,,
+,Example Tournament 2027,2027,HS,RR1,3,TOSS-UP,Physics,Short Answer,"Two charged particles of charge $q$ are a distance $r$ apart. If the distance is increased to $3r$, by what factor is the force between the particles multiplied?",,,,,$\frac{1}{9}$,,,,,
+,Example Tournament 2027,2027,HS,RR1,3,BONUS,Physics,Short Answer,"Kieran and Max are running with velocities of $3\hat{\imath} + 5\hat{\jmath}$ (read: 3 i hat plus 5 j hat) and $2\hat{\imath} - 6\hat{\jmath}$ (read: 2 i hat minus 6 j hat), respectively. In Kieran's frame of reference, what is Max's velocity?",,,,,$-\hat{\imath} - 11\hat{\jmath}$,$-1\hat{\imath} - 11\hat{\jmath}$,,,,
+,Example Tournament 2027,2027,HS,RR1,4,TOSS-UP,Chemistry,Multiple Choice,Which of the following species will have the largest radius?,$\ce{Mg^2+}$,$\ce{Na+}$,$\ce{F-}$,$\ce{O^2-}$,Z) $\ce{O^2-}$,,,,,
+,Example Tournament 2027,2027,HS,RR1,4,BONUS,Chemistry,Short Answer,"Identify all of the following three changes that would likely increase the entropy of a closed gaseous system.
+1) Condensing the gas
+2) Increasing the temperature of the system
+3) Decreasing the volume",,,,,2,,,,,
+,Example Tournament 2027,2027,HS,RR1,5,TOSS-UP,Mathematics,Multiple Choice,"Consider a continuous function, $f(x)$ (read: f of x). Given that $f(1) = 2$ (read: f of 1 equals 2), $f(17) = 8$ (read: f of 17 equals 8), which of the following values is guaranteed to be taken on by $f(x)$ for some value of $x$ in $(1, 17)$ (read: the open interval from 1 to 17)?",-2,-8,3,29,Y) 3,,,,,
+,Example Tournament 2027,2027,HS,RR1,5,BONUS,Mathematics,Short Answer,"Camille and Ana are setting up rock decorations. If it takes Camille 30 minutes to set up 25 rock decorations and takes Ana 45 minutes to set up 30 rock decorations, how many hours will it take for both of them to put out 135 rock decorations?",,,,,$1\frac{1}{2}$,1.5; $\frac{3}{2}$,,,,
+,Example Tournament 2027,2027,HS,RR1,6,TOSS-UP,Energy,Short Answer,"Which of the following three statements are true for a wooden block on an inclined concrete surface?
+1) The coefficient of kinetic friction is larger than the coefficient of static friction
+2) In equilibrium, the normal force on the block must equal the force of friction on the block
+3) When the block is moving, the net force on the block must be nonzero",,,,,NONE,,,,,
+,Example Tournament 2027,2027,HS,RR1,6,BONUS,Energy,Short Answer,"Order the following three integers by increasing amount of positive integer factors.
+1) 12
+2) 48
+3) 49",,,,,312,"49, 12, 48",,Read slowly and carefully.,,
+,Example Tournament 2027,2027,HS,RR1,7,TOSS-UP,Mathematics,Short Answer,"A certain game costs \$2 to play. If the sum of a pair of dice is 7, the player earns a certain amount of money; otherwise the player earns \$0. What payout for rolling a sum of 7 would make the game fair?",,,,,\$12,,,,,
+,Example Tournament 2027,2027,HS,RR1,7,BONUS,Energy,Short Answer,"Baby Ferris was very hot. The early universe was also very hot. Answer the following two questions about the two figures.
+A) About how many times higher is the minimum temperature in kelvin of the contents of Figure B compared to the temperature of the contents of Figure A?
+	W) $10^{5}$
+	X) $10^{10}$
+	Y) $10^{20}$
+	Z) $10^{40}$
+B) What is the name of the third panel in Figure B, which is blotted out?",,,,,A) X) $10^{10}$; B) QUARK-GLUON PLASMA,,B) PLASMA,,,vb/r1vb7.png
