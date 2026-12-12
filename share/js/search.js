@@ -4,7 +4,7 @@ import { directory, state } from "./app.js";
 import { btn, clear, debounce, download, fail, h, icon, popover } from "./dom.js";
 import { SUBJECTS, previewHTML } from "./text.js";
 
-const KEYS = [["author:", "author:kieran"], ["contributor:", "contributor:ana"], ["subject:", "subject:chem"], ["sub:", 'sub:"organic chemistry"'],
+const KEYS = [["author:", "author:timothy"], ["contributor:", "contributor:yanru"], ["sub:", "sub:chem"], ["cat:", 'cat:"organic chemistry"'],
   ["type:", "type:tu"], ["kind:", "kind:mc"], ["packet:", 'packet:"Dec 3"'], ["school:", "school:hunter"], ["tag:", "tag:practice"],
   ["season:", "season:2026-27"], ["level:", "level:ms"], ["check:", "check:verified"], ["published:", "published:yes"]];
 
@@ -23,7 +23,8 @@ export async function searchScreen(panel) {
     const dir = await directory();
     const tags = key === "tag" ? (await api.get("/api/tags")).tags : [];
     return {
-      subject: SUBJECTS.map((s) => s.split(" ")[0].toLowerCase()), type: ["tu", "b"], kind: ["sa", "mc", "identify", "order", "visual"],
+      sub: SUBJECTS.map((s) => s.split(" ")[0].toLowerCase()),
+      cat: [...new Set(Object.values(state.me.subcategories || {}).flat())].map((c) => (c.includes(" ") ? `"${c.toLowerCase()}"` : c.toLowerCase())), type: ["tu", "b"], kind: ["sa", "mc", "identify", "order", "visual"],
       check: ["verified", "minor", "major", "none"], level: ["hs", "ms"], published: ["yes", "no"],
       school: dir.schools.map((s) => (s.name.includes(" ") ? `"${s.name}"` : s.name)),
       author: dir.people.map((p) => p.username), contributor: dir.people.map((p) => p.username),

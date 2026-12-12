@@ -16,6 +16,11 @@ const routes = {
 
 const root = document.getElementById("app");
 
+async function openTutorial() {
+  localStorage.setItem("share.tutorialSeen", "1");
+  (await import("./tutorial.js")).showTutorial(state.me);
+}
+
 export async function directory(force) {
   if (!state.directory || force) state.directory = await api.get("/api/directory");
   return state.directory;
@@ -27,28 +32,57 @@ export async function refreshMe() {
 }
 
 function signinScreen(err) {
-  const inp = h("input.code", { maxlength: 10, autocomplete: "off", spellcheck: "false", autofocus: true, "aria-label": "Code" });
+  const cells = [...Array(10)].map((_, i) => h("input.cell", { maxlength: 1, autocomplete: "off", spellcheck: "false",
+    inputmode: "text", "aria-label": `Code ${i + 1}` }));
   const msg = h("div.pill.bad", { hidden: !err }, err || "");
-  const form = h("form", {
-    onsubmit: async (e) => {
-      e.preventDefault();
-      const c = inp.value.trim();
-      if (c.length !== 10) { inp.classList.add("bad"); return; }
-      try {
-        code.set(c);
-        state.me = await api.post("/api/signin", { code: c });
-        route();
-      } catch (e2) {
-        code.clear();
-        inp.classList.add("bad");
-        msg.hidden = false;
-        msg.textContent = e2.code === "throttled" ? "Too many" : "Code not recognized";
-      }
-    },
-  }, h("h1", "Round", h("span", "share")), inp, msg);
-  inp.addEventListener("input", () => { inp.classList.remove("bad"); msg.hidden = true; });
-  clear(root, h("div.signin", form));
-  setTimeout(() => inp.focus(), 0);
+  const wait = h("div.pill", { hidden: true }, icon("spinner"));
+  const value = () => cells.map((c) => c.value).join("");
+  const bad = () => cells.forEach((c) => c.classList.add("bad"));
+  const submit = async () => {
+    const c = value();
+    if (c.length !== 10 || !/^[A-Za-z0-9]{10}$/.test(c)) { bad(); return; }
+    cells.forEach((x) => (x.disabled = true));
+    wait.hidden = false; msg.hidden = true;
+    try {
+      code.set(c);
+      state.me = await api.post("/api/signin", { code: c });
+      state.justSignedIn = true;
+      route();
+    } catch (e2) {
+      code.clear();
+      cells.forEach((x) => { x.disabled = false; x.classList.add("bad"); });
+      wait.hidden = true;
+      msg.hidden = false;
+      msg.textContent = e2.code === "throttled" ? "Too many" : e2.code === "offline" ? "Offline" : "Code not recognized";
+      cells[0].focus(); cells[0].select();
+    }
+  };
+  const fill = (start, text) => {
+    const chars = text.replace(/[^A-Za-z0-9]/g, "").split("");
+    chars.slice(0, 10 - start).forEach((ch, k) => (cells[start + k].value = ch));
+    const next = Math.min(start + chars.length, 9);
+    cells[next].focus();
+    if (value().length === 10) submit();
+  };
+  cells.forEach((c, i) => {
+    c.addEventListener("input", () => {
+      cells.forEach((x) => x.classList.remove("bad")); msg.hidden = true;
+      if (c.value.length > 1) { const v = c.value; c.value = ""; fill(i, v); return; }
+      if (c.value && i < 9) cells[i + 1].focus();
+      if (value().length === 10) submit();
+    });
+    c.addEventListener("paste", (e) => { e.preventDefault(); fill(i, e.clipboardData.getData("text")); });
+    c.addEventListener("keydown", (e) => {
+      if (e.key === "Backspace" && !c.value && i > 0) { cells[i - 1].focus(); cells[i - 1].value = ""; e.preventDefault(); }
+      else if (e.key === "ArrowLeft" && i > 0) cells[i - 1].focus();
+      else if (e.key === "ArrowRight" && i < 9) cells[i + 1].focus();
+      else if (e.key === "Enter") submit();
+    });
+    c.addEventListener("focus", () => c.select());
+  });
+  clear(root, h("div.signin", h("form", { onsubmit: (e) => { e.preventDefault(); submit(); } },
+    h("h1", "Round", h("span", "share")), h("div.cells", cells), msg, wait)));
+  setTimeout(() => cells[0].focus(), 0);
 }
 
 function shell(active) {
@@ -66,7 +100,8 @@ function shell(active) {
   clear(root, h("div.shell",
     me.banner ? h("div.banner", icon("hard-drive"), "Storage almost full") : null,
     h("nav.tabs", h("span.brand", "Round", h("span", "share")), tabs,
-      h("div.me", Object.keys(me.flags || {}).map((k) => h("span.pill.sm.warn", { title: "Limit reached" },
+      h("div.me",
+      me.admin ? null : btn("btn icon", "circle-question", null, "Tutorial", () => openTutorial()), Object.keys(me.flags || {}).map((k) => h("span.pill.sm.warn", { title: "Limit reached" },
         icon({ writes: "pen-to-square", reads: "magnifying-glass", compute: "file-pdf", uploads: "image" }[k] || "ban"),
         { writes: "Saving paused", reads: "Search paused", compute: "PDFs paused", uploads: "Uploads paused" }[k] || "Paused")),
       who, btn("btn icon", "right-from-bracket", null, "Sign out", () => { code.clear(); state.me = null; location.hash = ""; route(); }))),
@@ -82,6 +117,7 @@ let lastHash = location.hash;
 export async function route() {
   if (!code.get()) return signinScreen();
   if (!state.me) {
+    clear(root, h("div.signin", h("div.pill", icon("spinner"))));
     try { await refreshMe(); } catch (e) { if (e.code === "bad_code") { code.clear(); return signinScreen("Code not recognized"); } return failScreen(e); }
   }
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
@@ -90,6 +126,10 @@ export async function route() {
   else if (key === "admin" || !routes[key]) key = "packets";
   const screen = await routes[key]();
   const panel = shell(key === "p" ? "packets" : key);
+  if (!state.me.admin && (state.justSignedIn || !localStorage.getItem("share.tutorialSeen"))) {
+    state.justSignedIn = false;
+    if (!localStorage.getItem("share.tutorialSeen")) openTutorial();
+  }
   try { await screen(panel, parts.slice(1)); } catch (e) { fail(e); }
 }
 

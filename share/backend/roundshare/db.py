@@ -5,6 +5,7 @@ development and tests.  Both expose the same small interface:
     db.run(sql, *args) -> Result      with db.tx() as t: t.all(...) / t.run(...)
 """
 import base64
+import contextvars
 import json
 import os
 import sqlite3
@@ -12,6 +13,9 @@ import threading
 from contextlib import contextmanager
 
 import httpx
+
+
+TRIPS = contextvars.ContextVar("db_trips", default=None)   # per-request round-trip counter (Server-Timing)
 
 
 class DBError(Exception):
@@ -71,6 +75,9 @@ class Turso:
         self.client = httpx.Client(timeout=30, headers={"Authorization": f"Bearer {token}"})
 
     def _pipeline(self, reqs, baton=None):
+        c = TRIPS.get()
+        if c is not None:
+            c[0] += 1
         r = self.client.post(f"{self.url}/v2/pipeline", json={"baton": baton, "requests": reqs})
         if r.status_code != 200:
             raise DBError(f"Turso HTTP {r.status_code}: {r.text[:300]}")
@@ -107,6 +114,13 @@ class Turso:
         rows = self.all(sql, *args)
         return rows[0] if rows else None
 
+    def many(self, stmts):
+        """Several independent statements in one HTTP round trip: [(sql, args), ...] -> [rows, ...]."""
+        if not stmts:
+            return []
+        _, out = self._pipeline([self._stmt(sql, args) for sql, args in stmts] + [{"type": "close"}])
+        return [self._result(o).rows for o in out[:len(stmts)]]
+
     def script(self, sql):
         """Run several ;-separated statements (migrations, restores) in one transaction."""
         stmts = [s.strip() for s in split_sql(sql) if s.strip()]
@@ -114,7 +128,7 @@ class Turso:
         t = _TursoTx(self)
         try:
             for i in range(0, len(stmts), 200):
-                t.baton, _ = self._pipeline([self._stmt(x, ()) for x in stmts[i:i + 200]], t.baton)
+                t._send([self._stmt(x, ()) for x in stmts[i:i + 200]])
             t.finish("COMMIT")
         except BaseException:
             t.finish("ROLLBACK", quiet=True)
@@ -134,11 +148,18 @@ class Turso:
 class _TursoTx:
     def __init__(self, db):
         self.db = db
-        self.baton, _ = db._pipeline([db._stmt("BEGIN IMMEDIATE", ())])
+        self.baton = None
+        self.pending = [db._stmt("BEGIN IMMEDIATE", ())]   # sent with the first statement
+
+    def _send(self, reqs):
+        reqs = self.pending + reqs
+        n = len(self.pending)
+        self.pending = []
+        self.baton, out = self.db._pipeline(reqs, self.baton)
+        return out[n:]
 
     def run(self, sql, *args):
-        self.baton, out = self.db._pipeline([self.db._stmt(sql, args)], self.baton)
-        return self.db._result(out[0])
+        return self.db._result(self._send([self.db._stmt(sql, args)])[0])
 
     def all(self, sql, *args):
         return self.run(sql, *args).rows
@@ -147,8 +168,15 @@ class _TursoTx:
         rows = self.all(sql, *args)
         return rows[0] if rows else None
 
+    def many(self, stmts):
+        """Several statements in one round trip inside the transaction -> [rows, ...]."""
+        if not stmts:
+            return []
+        return [self.db._result(o).rows for o in self._send([self.db._stmt(sql, args) for sql, args in stmts])]
+
     def finish(self, word, quiet=False):
         if self.baton is None:
+            self.pending = []
             return
         try:
             self.db._pipeline([self.db._stmt(word, ()), {"type": "close"}], self.baton)
@@ -183,6 +211,10 @@ class Local:
     def one(self, sql, *args):
         rows = self.all(sql, *args)
         return rows[0] if rows else None
+
+    def many(self, stmts):
+        with self.lock:
+            return [self.run(sql, *args).rows for sql, args in stmts]
 
     def script(self, sql):
         with self.lock:

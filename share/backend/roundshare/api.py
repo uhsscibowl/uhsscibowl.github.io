@@ -2,11 +2,12 @@
 import io
 import json
 import os
+import random
 import re
 import secrets
 import threading
 import time
-import random
+from datetime import timedelta
 
 from fastapi import Body, FastAPI, File, Form, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -23,8 +24,23 @@ from .util import (SUBJECTS, ApiError, all_settings, check_discord, check_userna
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 ORIGINS = [o.strip() for o in os.environ.get("ROUNDSHARE_ORIGINS", "https://bowl.uhsscienceclub.org").split(",") if o.strip()]
 app.add_middleware(CORSMiddleware, allow_origins=ORIGINS, allow_origin_regex=r"^http://(localhost|127\.0\.0\.1)(:\d+)?$",
-                   allow_methods=["*"], allow_headers=["*"], expose_headers=["Content-Disposition", "X-Warnings"],
+                   allow_methods=["*"], allow_headers=["*"], expose_headers=["Content-Disposition", "Server-Timing"],
                    max_age=86400)
+
+@app.middleware("http")
+async def timing(request, call_next):
+    """Server-Timing: total time and database round trips, for performance checks."""
+    from .db import TRIPS
+    t0 = time.time()
+    tok = TRIPS.set([0])
+    trips = TRIPS.get()
+    try:
+        response = await call_next(request)
+    finally:
+        TRIPS.reset(tok)
+    response.headers["Server-Timing"] = f"app;dur={1000 * (time.time() - t0):.0f}, db;desc=\"{trips[0]} trips\""
+    return response
+
 
 # Background work: app.py replaces these with Modal spawns; locally they run in threads.
 jobs = {
@@ -86,12 +102,12 @@ def me_payload(me):
     if me.admin:
         return out
     p = me.p
+    st = ai.status(db, p["id"], me.captain)
     out.update(person={"id": p["id"], "username": p["username"], "role": p["role"], "grade": p["grade"],
                        "discord": p["discord"], "school_id": p["school_id"], "school_name": p.get("school_name"),
-                       "school_active": p.get("school_active")},
-               prefs=jload(p["prefs"], {}), budget=ai.budget_state(db, p["id"]),
+                       "school_active": p.get("school_active"), "school_level": p.get("school_level")},
+               prefs=jload(p["prefs"], {}), budget=st["budget"], review=st["review"],
                subcategories=prompts.get().subcategories, subjects=SUBJECTS,
-               review=ai.review_state(db, p["id"]) if me.captain else None,
                banner=me.captain and guards.banner(db), season=season_of(now()))
     return out
 
@@ -141,16 +157,19 @@ def packet_summary(db, pkts, me):
         return []
     ids = [p["id"] for p in pkts]
     marks = ",".join("?" * len(ids))
-    counts = {r["packet_id"]: r for r in db.all(
-        f"SELECT packet_id, COUNT(*) AS n, SUM(CASE WHEN stem != '' THEN 1 ELSE 0 END) AS filled "
-        f"FROM questions WHERE packet_id IN ({marks}) GROUP BY packet_id", *ids)}
-    tg = {}
-    for r in db.all(f"SELECT pt.packet_id, t.name FROM packet_tags pt JOIN tags t ON t.id = pt.tag_id "
-                    f"WHERE pt.packet_id IN ({marks}) ORDER BY t.name", *ids):
+    crows, trows, krows = db.many([
+        (f"SELECT packet_id, COUNT(*) AS n, SUM(CASE WHEN stem != '' THEN 1 ELSE 0 END) AS filled "
+         f"FROM questions WHERE packet_id IN ({marks}) GROUP BY packet_id", ids),
+        (f"SELECT pt.packet_id, t.name FROM packet_tags pt JOIN tags t ON t.id = pt.tag_id "
+         f"WHERE pt.packet_id IN ({marks}) ORDER BY t.name", ids),
+        ("SELECT school_id, discord FROM people WHERE role = 'captain' AND deleted_at IS NULL AND discord IS NOT NULL "
+         "ORDER BY username", ()),
+    ])
+    counts = {r["packet_id"]: r for r in crows}
+    tg, caps = {}, {}
+    for r in trows:
         tg.setdefault(r["packet_id"], []).append(r["name"])
-    caps = {}
-    for r in db.all("SELECT school_id, discord FROM people WHERE role = 'captain' AND deleted_at IS NULL AND discord IS NOT NULL "
-                    "ORDER BY username"):
+    for r in krows:
         caps.setdefault(r["school_id"], []).append(r["discord"])
     out = []
     for p in pkts:
@@ -158,6 +177,7 @@ def packet_summary(db, pkts, me):
         out.append({"id": p["id"], "name": p["name"], "level": p["level"], "difficulty": p["difficulty"],
                     "print_difficulty": bool(p["print_difficulty"]), "school_id": p["school_id"],
                     "school_name": p["school_name"], "published_at": p["published_at"],
+                    "first_published_at": p["first_published_at"],
                     "season": season_of(parse_iso(p["first_published_at"])) if p["first_published_at"] else None,
                     "audience": p["audience"], "tags": tg.get(p["id"], []), "count": c["n"], "filled": c["filled"] or 0,
                     "can_edit": p["can_edit"], "can_manage": p["can_manage"], "is_editor": p["is_editor"],
@@ -191,7 +211,7 @@ def create_packet(request: Request, data: dict = Body(default={})):
     db = get_db()
     guards.require_writes(db)
     name = unique_name(db, me.school_id, data.get("name"))
-    level = "MS" if data.get("level") == "MS" else "HS"
+    level = me.p.get("school_level") or "HS"
     diff = data.get("difficulty") if data.get("difficulty") in ("RR", "Early DE", "Mid DE", "Late DE") else None
     pre = data.get("preload") or {}
     n = max(0, int(pre.get("n") or 0))
@@ -204,52 +224,66 @@ def create_packet(request: Request, data: dict = Body(default={})):
                    "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", me.school_id, name, level, diff,
                    1 if data.get("print_difficulty") else 0, me.id, t, t)
         pid = r.rowid
-        tx.run("INSERT INTO packet_editors (packet_id, school_id) VALUES (?, ?)", pid, me.school_id)
+        stmts = [("INSERT INTO packet_editors (packet_id, school_id) VALUES (?, ?)", (pid, me.school_id))]
         if n and subjects:
             pos = 1024.0
             for i in range(n):
                 subj = subjects[i % len(subjects)] if pre.get("mode") != "random" else random.choice(subjects)
                 for typ in ("TOSS-UP", "BONUS"):
-                    tx.run("INSERT INTO questions (id, packet_id, position, type, subject, kind, created_at, updated_at) "
-                           "VALUES (?, ?, ?, ?, ?, 'SA', ?, ?)", new_qid(), pid, pos, typ, subj, t, t)
+                    stmts.append(("INSERT INTO questions (id, packet_id, position, type, subject, kind, created_at, updated_at) "
+                                  "VALUES (?, ?, ?, ?, ?, 'SA', ?, ?)", (new_qid(), pid, pos, typ, subj, t, t)))
                     pos += 1024
+        tx.many(stmts)
     return {"id": pid}
 
 
 def packet_detail(db, perms, p):
+    """Everything the editor needs for one packet, in two round trips (plus the access check)."""
     me = perms.me
-    rows = db.all("SELECT q.*, a.username AS author_name, u.username AS updated_name FROM questions q "
-                  "LEFT JOIN people a ON a.id = q.author_id LEFT JOIN people u ON u.id = q.updated_by "
-                  "WHERE q.packet_id = ? ORDER BY q.position", p["id"])
+    lists = perms.lists(p["id"])
+    sids = sorted({e["school_id"] for e in lists["ed"] + lists["aud"] if e["school_id"]})
+    pids = sorted({e["person_id"] for e in lists["ed"] + lists["aud"] if e["person_id"]})
+    asids = sorted({p["school_id"]} | {e["school_id"] for e in lists["ed"] if e["school_id"]})
+    apids = sorted({e["person_id"] for e in lists["ed"] if e["person_id"]})
+    mk = lambda xs: ",".join("?" * len(xs)) or "NULL"
+    rows, crows, rv, snames, pnames, authors = db.many([
+        ("SELECT q.*, a.username AS author_name, u.username AS updated_name FROM questions q "
+         "LEFT JOIN people a ON a.id = q.author_id LEFT JOIN people u ON u.id = q.updated_by "
+         "WHERE q.packet_id = ? ORDER BY q.position", (p["id"],)),
+        ("SELECT c.question_id, a.username, a.id FROM contributors c JOIN people a ON a.id = c.person_id "
+         "WHERE c.question_id IN (SELECT id FROM questions WHERE packet_id = ?) ORDER BY c.first_at", (p["id"],)),
+        ("SELECT * FROM packet_reviews WHERE packet_id = ? ORDER BY id DESC LIMIT 1", (p["id"],)),
+        (f"SELECT id, name FROM schools WHERE id IN ({mk(sids)})", sids),
+        (f"SELECT id, username FROM people WHERE id IN ({mk(pids)})", pids),
+        (f"SELECT id, username FROM people WHERE deleted_at IS NULL AND (school_id IN ({mk(asids)}) OR id IN ({mk(apids)})) "
+         "ORDER BY username", asids + apids),
+    ])
     contrib = {}
-    if rows:
-        for r in db.all("SELECT c.question_id, a.username, a.id FROM contributors c JOIN people a ON a.id = c.person_id "
-                        "WHERE c.question_id IN (SELECT id FROM questions WHERE packet_id = ?) ORDER BY c.first_at", p["id"]):
-            contrib.setdefault(r["question_id"], []).append({"id": r["id"], "name": r["username"]})
+    for r in crows:
+        contrib.setdefault(r["question_id"], []).append({"id": r["id"], "name": r["username"]})
+    recent = iso(now() - timedelta(minutes=10))
     qs = []
     for r in rows:
         q = from_row(r)
-        st = shared.get(ai.check_state_key(r["id"]))
         q.update(position=r["position"], version=r["version"], author={"id": r["author_id"], "name": r["author_name"]}
                  if r["author_id"] else None, contributors=contrib.get(r["id"], []), check=check_info(r),
-                 checking=bool(st and not st.get("done")))
+                 checking=bool(r.get("check_started_at") and r["check_started_at"] > recent))
         qs.append(q)
     out = packet_summary(db, [p], me)[0]
-    lists = perms.lists(p["id"])
-    names = name_lookup(db, lists["ed"] + lists["aud"])
+    names = {("s", r["id"]): r["name"] for r in snames}
+    names.update({("p", r["id"]): r["username"] for r in pnames})
     if p["can_manage"] or p["is_editor"]:
         out["editors"] = [entry(e, names) for e in lists["ed"]]
     if p["can_manage"]:
         out["viewers"] = [entry(e, names) for e in lists["aud"]]
         out["managers"] = perms.managers(p) if not p["community"] else []
     out["questions"] = qs
-    rv = db.one("SELECT * FROM packet_reviews WHERE packet_id = ? ORDER BY id DESC LIMIT 1", p["id"])
     if rv and (p["can_manage"] or (me.captain and p["is_editor"])):
-        pk = exporter.load_packets(db, [dict(p)])[0]
+        rv = rv[0]
         out["review"] = {"status": rv["status"], "result": jload(rv["result"]), "at": rv["created_at"],
-                         "stale": rv["content_hash"] != exporter.packet_content_hash(pk)}
+                         "stale": rv["content_hash"] != exporter.packet_content_hash({**p, "questions": qs})}
     if me.captain and (p["can_manage"] or p["is_editor"]):
-        out["authors"] = author_candidates(db, p, lists)
+        out["authors"] = authors
     return out
 
 
@@ -322,20 +356,30 @@ def delete_packet(pid: int, request: Request):
     p = Perms(db, me).packet(pid, "manage")
     if p["published_at"]:
         raise ApiError(409, "published")
-    with db.tx() as tx:
-        ids = [r["id"] for r in tx.all("SELECT id FROM questions WHERE packet_id = ?", pid)]
-        for qid in ids:
-            tx.run("INSERT OR REPLACE INTO deleted_questions (id, packet_id, deleted_by, deleted_at) VALUES (?, ?, ?, ?)",
-                   qid, pid, me.id, iso())
-            reindex(tx, qid)
-        tx.run("DELETE FROM contributors WHERE question_id IN (SELECT id FROM questions WHERE packet_id = ?)", pid)
-        tx.run("DELETE FROM questions WHERE packet_id = ?", pid)
-        for t in ("packet_editors", "packet_audience", "packet_tags", "packet_reviews", "pdf_cache"):
-            tx.run(f"DELETE FROM {t} WHERE packet_id = ?", pid)
-        tx.run("DELETE FROM packets WHERE id = ?", pid)
-        tx.run("DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM packet_tags)")
-    exporter.drop_cache(db, pid)
+    delete_packets(db, me, [pid])
     return {"ok": True}
+
+
+def delete_packets(db, me, pids):
+    """Delete packets with their questions (tombstoned, so open editors can say who deleted them)."""
+    from .questions import fts_enabled
+    stmts = []
+    for pid in pids:
+        sub = "SELECT id FROM questions WHERE packet_id = ?"
+        stmts += [("INSERT OR REPLACE INTO deleted_questions (id, packet_id, deleted_by, deleted_at) "
+                   "SELECT id, packet_id, ?, ? FROM questions WHERE packet_id = ?", (me.id, iso(), pid))]
+        if fts_enabled(db):
+            stmts.append((f"DELETE FROM question_fts WHERE id IN ({sub})", (pid,)))
+        stmts += [(f"DELETE FROM contributors WHERE question_id IN ({sub})", (pid,)),
+                  ("DELETE FROM questions WHERE packet_id = ?", (pid,))]
+        stmts += [(f"DELETE FROM {t} WHERE packet_id = ?", (pid,))
+                  for t in ("packet_editors", "packet_audience", "packet_tags", "packet_reviews", "pdf_cache")]
+        stmts.append(("DELETE FROM packets WHERE id = ?", (pid,)))
+    stmts.append(("DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM packet_tags)", ()))
+    with db.tx() as tx:
+        tx.many(stmts)
+    for pid in pids:
+        exporter.drop_cache(db, pid)
 
 
 @app.post("/api/packets/{pid}/template")
@@ -355,9 +399,9 @@ def template(pid: int, request: Request, data: dict = Body(default={})):
         tx.run("INSERT INTO packet_editors (packet_id, school_id, person_id) SELECT ?, school_id, person_id "
                "FROM packet_editors WHERE packet_id = ?", new, pid)
         tx.run("INSERT INTO packet_tags (packet_id, tag_id) SELECT ?, tag_id FROM packet_tags WHERE packet_id = ?", new, pid)
-        for r in tx.all("SELECT type, subject, position FROM questions WHERE packet_id = ? ORDER BY position", pid):
-            tx.run("INSERT INTO questions (id, packet_id, position, type, subject, kind, created_at, updated_at) "
-                   "VALUES (?, ?, ?, ?, ?, 'SA', ?, ?)", new_qid(), new, r["position"], r["type"], r["subject"], t, t)
+        tx.many([("INSERT INTO questions (id, packet_id, position, type, subject, kind, created_at, updated_at) "
+                  "VALUES (?, ?, ?, ?, ?, 'SA', ?, ?)", (new_qid(), new, r["position"], r["type"], r["subject"], t, t))
+                 for r in tx.all("SELECT type, subject, position FROM questions WHERE packet_id = ? ORDER BY position", pid)])
     return {"id": new}
 
 
@@ -386,10 +430,9 @@ def put_access(pid: int, request: Request, data: dict = Body(default={})):
     if caps and not any(s == p["school_id"] or pid_ in caps for s, pid_ in entries):
         raise ApiError(409, "need_captain")
     with db.tx() as tx:
-        tx.run("DELETE FROM packet_editors WHERE packet_id = ?", pid)
-        for s, person in entries:
-            tx.run("INSERT INTO packet_editors (packet_id, school_id, person_id) VALUES (?, ?, ?)", pid, s, person)
-        tx.run("UPDATE packets SET updated_at = ? WHERE id = ?", iso(), pid)
+        tx.many([("DELETE FROM packet_editors WHERE packet_id = ?", (pid,))] +
+                [("INSERT INTO packet_editors (packet_id, school_id, person_id) VALUES (?, ?, ?)", (pid, sc, person))
+                 for sc, person in entries] + [("UPDATE packets SET updated_at = ? WHERE id = ?", (iso(), pid))])
     return {"ok": True}
 
 
@@ -402,12 +445,11 @@ def publish(pid: int, request: Request, data: dict = Body(default={})):
     viewers = clean_entries(db, data.get("viewers")) if audience == "chosen" else []
     t = iso()
     with db.tx() as tx:
-        tx.run("UPDATE packets SET audience = ?, published_at = COALESCE(published_at, ?), "
-               "first_published_at = COALESCE(first_published_at, ?), updated_at = ? WHERE id = ?",
-               audience, t, t, t, pid)
-        tx.run("DELETE FROM packet_audience WHERE packet_id = ?", pid)
-        for s, person in viewers:
-            tx.run("INSERT INTO packet_audience (packet_id, school_id, person_id) VALUES (?, ?, ?)", pid, s, person)
+        tx.many([("UPDATE packets SET audience = ?, published_at = COALESCE(published_at, ?), "
+                  "first_published_at = COALESCE(first_published_at, ?), updated_at = ? WHERE id = ?", (audience, t, t, t, pid)),
+                 ("DELETE FROM packet_audience WHERE packet_id = ?", (pid,))] +
+                [("INSERT INTO packet_audience (packet_id, school_id, person_id) VALUES (?, ?, ?)", (pid, sc, person))
+                 for sc, person in viewers])
     if not p["published_at"]:
         try:
             jobs["precompile"](pid)
@@ -450,27 +492,61 @@ def put_tags(pid: int, request: Request, data: dict = Body(default={})):
         if t and t.lower() not in [n.lower() for n in names]:
             names.append(t)
     with db.tx() as tx:
-        tx.run("DELETE FROM packet_tags WHERE packet_id = ?", pid)
+        stmts = [("DELETE FROM packet_tags WHERE packet_id = ?", (pid,))]
         for n in names:
-            row = tx.one("SELECT id FROM tags WHERE lower(name) = lower(?)", n)
-            tid = row["id"] if row else tx.run("INSERT INTO tags (name, created_by, created_at) VALUES (?, ?, ?)",
-                                               n, me.id, iso()).rowid
-            tx.run("INSERT OR IGNORE INTO packet_tags (packet_id, tag_id) VALUES (?, ?)", pid, tid)
-        tx.run("DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM packet_tags)")
+            stmts += [("INSERT INTO tags (name, created_by, created_at) SELECT ?, ?, ? WHERE NOT EXISTS "
+                       "(SELECT 1 FROM tags WHERE lower(name) = lower(?))", (n, me.id, iso(), n)),
+                      ("INSERT OR IGNORE INTO packet_tags (packet_id, tag_id) SELECT ?, id FROM tags WHERE lower(name) = lower(?)",
+                       (pid, n))]
+        tx.many(stmts + [("DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM packet_tags)", ())])
+    return {"ok": True}
+
+
+@app.post("/api/packets/bulk")
+def bulk(request: Request, data: dict = Body(default={})):
+    """One action on several packets the person manages: delete, publish (to everyone), unpublish, tag."""
+    me = me_of(request)
+    db = get_db()
+    pkts = Perms(db, me).packets(data.get("ids") or [])
+    if not pkts or any(not p["can_manage"] for p in pkts):
+        raise ApiError(403, "no_access")
+    action, t = data.get("action"), iso()
+    ids = [p["id"] for p in pkts]
+    if action == "delete":
+        if any(p["published_at"] for p in pkts):
+            raise ApiError(409, "published")
+        delete_packets(db, me, ids)
+    elif action == "publish":
+        fresh = [p["id"] for p in pkts if not p["published_at"]]
+        db.many([("UPDATE packets SET audience = 'everyone', published_at = ?, first_published_at = COALESCE(first_published_at, ?), "
+                  "updated_at = ? WHERE id = ?", (t, t, t, i)) for i in fresh])
+        for i in fresh:
+            try:
+                jobs["precompile"](i)
+            except Exception as e:
+                print("precompile spawn failed", e)
+    elif action == "unpublish":
+        db.many([("UPDATE packets SET published_at = NULL, updated_at = ? WHERE id = ?", (t, i)) for i in ids])
+        for i in ids:
+            exporter.drop_cache(db, i)
+    elif action == "tag":
+        name = re.sub(r"\s+", " ", str(data.get("tag") or "")).strip().lstrip("#")[:40]
+        if not name:
+            raise ApiError(400, "bad_name")
+        db.many([("INSERT INTO tags (name, created_by, created_at) SELECT ?, ?, ? WHERE NOT EXISTS "
+                  "(SELECT 1 FROM tags WHERE lower(name) = lower(?))", (name, me.id, t, name))] +
+                [("INSERT OR IGNORE INTO packet_tags (packet_id, tag_id) SELECT ?, id FROM tags WHERE lower(name) = lower(?)",
+                  (i, name)) for i in ids])
+    else:
+        raise ApiError(400, "bad_action")
     return {"ok": True}
 
 
 # ================================================================ saving questions
-def renumber_if_needed(tx, pid):
-    rows = tx.all("SELECT id, position FROM questions WHERE packet_id = ? ORDER BY position, id", pid)
-    if any(b["position"] - a["position"] < 1e-6 for a, b in zip(rows, rows[1:])):
-        for i, r in enumerate(rows, 1):
-            tx.run("UPDATE questions SET position = ? WHERE id = ?", i * 1024.0, r["id"])
-    return {r["id"]: r["position"] for r in tx.all("SELECT id, position FROM questions WHERE packet_id = ?", pid)}
-
-
 @app.post("/api/packets/{pid}/save")
 def save(pid: int, request: Request, data: dict = Body(default={})):
+    """Write changed questions.  Each carries the version it was loaded at; a question changed by
+    someone else since is not written (conflict).  Three round trips whatever the size."""
     me = me_of(request)
     require_person(me)
     db = get_db()
@@ -481,48 +557,69 @@ def save(pid: int, request: Request, data: dict = Body(default={})):
         raise ApiError(403, "no_access")
     guards.require_writes(db)
     force = set(data.get("force") or [])
-    results, removed = {}, 0
+    incoming = []
+    removed = 0
+    for raw in data.get("questions") or []:
+        qid = str(raw.get("id") or "")
+        if not re.fullmatch(r"[a-z0-9]{8}", qid):
+            raise ApiError(400, "bad_id")
+        q, rm = clean(raw)
+        removed += rm
+        incoming.append((qid, raw, q, float(raw.get("position") or 0)))
+    ids = [x[0] for x in incoming] or ["-"]
+    imgs = sorted({x[2]["image"] for x in incoming if x[2]["image"]}) or [-1]
+    mk = lambda xs: ",".join("?" * len(xs))
     t = iso()
-    from .questions import fts_enabled
+    from .questions import fts_enabled, search_body
     fts = fts_enabled(db)
+    results = {}
     with db.tx() as tx:
-        for raw in data.get("questions") or []:
-            qid = str(raw.get("id") or "")
-            if not re.fullmatch(r"[a-z0-9]{8}", qid):
-                raise ApiError(400, "bad_id")
-            q, rm = clean(raw)
-            removed += rm
-            if q["image"] and not tx.one("SELECT 1 FROM images WHERE id = ?", q["image"]):
+        rows, tombs, images, order = tx.many([
+            (f"SELECT q.*, u.username AS updated_name FROM questions q LEFT JOIN people u ON u.id = q.updated_by "
+             f"WHERE q.id IN ({mk(ids)})", ids),
+            (f"SELECT d.id, p.username FROM deleted_questions d LEFT JOIN people p ON p.id = d.deleted_by WHERE d.id IN ({mk(ids)})", ids),
+            (f"SELECT id FROM images WHERE id IN ({mk(imgs)})", imgs),
+            ("SELECT id, position FROM questions WHERE packet_id = ?", (pid,)),
+        ])
+        rows = {r["id"]: r for r in rows}
+        tombs = {r["id"]: r["username"] for r in tombs}
+        images = {r["id"] for r in images}
+        positions = {r["id"]: r["position"] for r in order}
+        writes = []
+
+        def index(qid, q):
+            if fts:
+                writes.append(("DELETE FROM question_fts WHERE id = ?", (qid,)))
+                writes.append(("INSERT INTO question_fts (id, body) VALUES (?, ?)", (qid, search_body(q))))
+
+        for qid, raw, q, pos in incoming:
+            if q["image"] and q["image"] not in images:
                 q["image"] = None
-            pos = float(raw.get("position") or 0)
-            row = tx.one("SELECT q.*, u.username AS updated_name FROM questions q LEFT JOIN people u ON u.id = q.updated_by "
-                         "WHERE q.id = ?", qid)
+            row = rows.get(qid)
+            restore = raw.get("restore")
             if row is None:
-                tomb = tx.one("SELECT d.*, p.username FROM deleted_questions d LEFT JOIN people p ON p.id = d.deleted_by "
-                              "WHERE d.id = ?", qid)
-                restore = raw.get("restore")
-                if tomb and not restore:
-                    results[qid] = {"status": "deleted", "by": tomb["username"]}
+                if qid in tombs and not restore:
+                    results[qid] = {"status": "deleted", "by": tombs[qid]}
                     continue
-                if raw.get("version") and not restore and not tomb:
+                if raw.get("version") and not restore and qid not in tombs:
                     results[qid] = {"status": "deleted", "by": None}
                     continue
-                author = None
-                first = None
+                author = first = None
                 if restore and restore.get("author_id"):
                     author, first = int(restore["author_id"]), restore.get("first_edited_at") or t
                 elif has_content(q):
                     author, first = me.id, t
                 cols = to_cols(q)
-                tx.run("INSERT INTO questions (id, packet_id, position, " + ", ".join(cols) + ", author_id, first_edited_at, "
-                       "created_at, updated_at, updated_by, version) VALUES (?, ?, ?, " + ", ".join("?" * len(cols)) +
-                       ", ?, ?, ?, ?, ?, 1)", qid, pid, pos, *cols.values(), author, first, t, t, me.id)
+                writes.append(("INSERT INTO questions (id, packet_id, position, " + ", ".join(cols) + ", author_id, first_edited_at, "
+                               "created_at, updated_at, updated_by, version) VALUES (?, ?, ?, " + ", ".join("?" * len(cols)) +
+                               ", ?, ?, ?, ?, ?, 1)", (qid, pid, pos, *cols.values(), author, first, t, t, me.id)))
                 if restore:
                     for c in restore.get("contributors") or []:
-                        tx.run("INSERT OR IGNORE INTO contributors (question_id, person_id, first_at) VALUES (?, ?, ?)",
-                               qid, int(c), t)
-                    tx.run("DELETE FROM deleted_questions WHERE id = ?", qid)
-                reindex(tx, qid, q, fts)
+                        writes.append(("INSERT OR IGNORE INTO contributors (question_id, person_id, first_at) VALUES (?, ?, ?)",
+                                       (qid, int(c), t)))
+                    writes.append(("DELETE FROM deleted_questions WHERE id = ?", (qid,)))
+                index(qid, q)
+                positions[qid] = pos
                 results[qid] = {"status": "ok", "version": 1, "author": author}
                 continue
             if row["packet_id"] != pid:
@@ -531,29 +628,40 @@ def save(pid: int, request: Request, data: dict = Body(default={})):
             if raw.get("version") != row["version"] and qid not in force:
                 results[qid] = {"status": "conflict", "by": row["updated_name"], "version": row["version"]}
                 continue
-            old = from_row(row)
-            changed = content_key(old) != content_key(q)
-            if not changed:
+            if content_key(from_row(row)) == content_key(q):
                 if abs(row["position"] - pos) > 1e-12:
-                    tx.run("UPDATE questions SET position = ? WHERE id = ?", pos, qid)
+                    writes.append(("UPDATE questions SET position = ? WHERE id = ?", (pos, qid)))
+                    positions[qid] = pos
                 results[qid] = {"status": "noop", "version": row["version"]}
                 continue
             cols = to_cols(q)
             extra, args = "", []
             if row["author_id"] is None and has_content(q):
-                extra = ", author_id = ?, first_edited_at = ?"
-                args = [me.id, t]
+                extra, args = ", author_id = ?, first_edited_at = ?", [me.id, t]
             elif row["author_id"] is not None and row["author_id"] != me.id:
-                tx.run("INSERT OR IGNORE INTO contributors (question_id, person_id, first_at) VALUES (?, ?, ?)", qid, me.id, t)
-            tx.run("UPDATE questions SET " + ", ".join(f"{k} = ?" for k in cols) + ", position = ?, updated_at = ?, "
-                   "updated_by = ?, version = version + 1" + extra + " WHERE id = ?", *cols.values(), pos, t, me.id,
-                   *args, qid)
-            reindex(tx, qid, q, fts)
-            results[qid] = {"status": "ok", "version": row["version"] + 1,
-                            "author": me.id if args else row["author_id"]}
-        tx.run("UPDATE packets SET updated_at = ? WHERE id = ?", t, pid)
-        positions = renumber_if_needed(tx, pid)
+                writes.append(("INSERT OR IGNORE INTO contributors (question_id, person_id, first_at) VALUES (?, ?, ?)", (qid, me.id, t)))
+            writes.append(("UPDATE questions SET " + ", ".join(f"{k} = ?" for k in cols) + ", position = ?, updated_at = ?, "
+                           "updated_by = ?, version = version + 1" + extra + " WHERE id = ?",
+                           (*cols.values(), pos, t, me.id, *args, qid)))
+            index(qid, q)
+            positions[qid] = pos
+            results[qid] = {"status": "ok", "version": row["version"] + 1, "author": me.id if args else row["author_id"]}
+        # renumber the packet (1024, 2048, ...) if two positions came within 1e-6 of each other
+        ordered = sorted(positions.items(), key=lambda kv: (kv[1], kv[0]))
+        if any(b[1] - a[1] < 1e-6 for a, b in zip(ordered, ordered[1:])):
+            positions = {}
+            for i, (qid, _) in enumerate(ordered, 1):
+                positions[qid] = i * 1024.0
+                writes.append(("UPDATE questions SET position = ? WHERE id = ?", (i * 1024.0, qid)))
+        writes.append(("UPDATE packets SET updated_at = ? WHERE id = ?", (t, pid)))
+        tx.many(writes)
     return {"results": results, "positions": positions, "removed": removed}
+
+
+def question_rows(db, ids):
+    if not ids:
+        return []
+    return db.all(f"SELECT id, packet_id FROM questions WHERE id IN ({','.join('?' * len(ids))})", *ids)
 
 
 @app.post("/api/questions/move")
@@ -561,21 +669,22 @@ def move(request: Request, data: dict = Body(default={})):
     me = me_of(request)
     db = get_db()
     perms = Perms(db, me)
-    target = perms.packet(int(data.get("packet_id") or 0), "edit")
     ids = [str(i) for i in data.get("ids") or []]
-    rows = [db.one("SELECT id, packet_id FROM questions WHERE id = ?", i) for i in ids]
-    if any(r is None for r in rows):
+    rows = {r["id"]: r for r in question_rows(db, ids)}
+    if len(rows) != len(set(ids)):
         raise ApiError(409, "gone")
-    for spid in {r["packet_id"] for r in rows}:
-        perms.packet(spid, "edit")
+    srcs = sorted({r["packet_id"] for r in rows.values()})
+    target = int(data.get("packet_id") or 0)
+    for p in perms.packets(srcs + [target]):
+        if not p["can_edit"]:
+            raise ApiError(403, "no_access")
     guards.require_writes(db)
+    t = iso()
     with db.tx() as tx:
-        top = tx.one("SELECT MAX(position) AS m FROM questions WHERE packet_id = ?", target["id"])["m"] or 0
-        for i, r in enumerate(rows, 1):
-            tx.run("UPDATE questions SET packet_id = ?, position = ?, version = version + 1, updated_at = ?, updated_by = ? "
-                   "WHERE id = ?", target["id"], top + i * 1024, iso(), me.id, r["id"])
-        for spid in {r["packet_id"] for r in rows} | {target["id"]}:
-            tx.run("UPDATE packets SET updated_at = ? WHERE id = ?", iso(), spid)
+        top = tx.one("SELECT MAX(position) AS m FROM questions WHERE packet_id = ?", target)["m"] or 0
+        tx.many([("UPDATE questions SET packet_id = ?, position = ?, version = version + 1, updated_at = ?, updated_by = ? "
+                  "WHERE id = ?", (target, top + i * 1024, t, me.id, qid)) for i, qid in enumerate(ids, 1)] +
+                [("UPDATE packets SET updated_at = ? WHERE id = ?", (t, sp)) for sp in set(srcs) | {target}])
     return {"ok": True}
 
 
@@ -584,17 +693,23 @@ def delete_questions(request: Request, data: dict = Body(default={})):
     me = me_of(request)
     db = get_db()
     perms = Perms(db, me)
-    ids = [str(i) for i in data.get("ids") or []]
-    rows = [r for r in (db.one("SELECT id, packet_id FROM questions WHERE id = ?", i) for i in ids) if r]
-    for spid in {r["packet_id"] for r in rows}:
-        perms.packet(spid, "edit")
+    rows = question_rows(db, [str(i) for i in data.get("ids") or []])
+    for p in perms.packets(sorted({r["packet_id"] for r in rows})):
+        if not p["can_edit"]:
+            raise ApiError(403, "no_access")
+    from .questions import fts_enabled
+    fts = fts_enabled(db)
+    t = iso()
+    stmts = []
+    for r in rows:
+        stmts += [("INSERT OR REPLACE INTO deleted_questions (id, packet_id, deleted_by, deleted_at) VALUES (?, ?, ?, ?)",
+                   (r["id"], r["packet_id"], me.id, t)),
+                  ("DELETE FROM contributors WHERE question_id = ?", (r["id"],)),
+                  ("DELETE FROM questions WHERE id = ?", (r["id"],))]
+        if fts:
+            stmts.append(("DELETE FROM question_fts WHERE id = ?", (r["id"],)))
     with db.tx() as tx:
-        for r in rows:
-            tx.run("INSERT OR REPLACE INTO deleted_questions (id, packet_id, deleted_by, deleted_at) VALUES (?, ?, ?, ?)",
-                   r["id"], r["packet_id"], me.id, iso())
-            tx.run("DELETE FROM contributors WHERE question_id = ?", r["id"])
-            tx.run("DELETE FROM questions WHERE id = ?", r["id"])
-            reindex(tx, r["id"])
+        tx.many(stmts)
     return {"ok": True, "deleted": [r["id"] for r in rows]}
 
 
@@ -670,6 +785,7 @@ def start_check(qid: str, request: Request):
     if not row["stem"].strip() and not has_content(from_row(row)):
         raise ApiError(400, "empty")
     ai.mark_check_started(db, me.id)
+    db.run("UPDATE questions SET check_started_at = ? WHERE id = ?", iso(), qid)
     job = secrets.token_hex(6)
     shared.put(ai.check_state_key(qid), {"job": job, "text": "", "done": False}, 900)
     jobs["check"](qid, me.id, job)
@@ -695,7 +811,7 @@ def budget(request: Request):
     me = me_of(request)
     require_person(me)
     db = get_db()
-    return {"budget": ai.budget_state(db, me.id), "review": ai.review_state(db, me.id) if me.captain else None}
+    return ai.status(db, me.id, me.captain)
 
 
 @app.post("/api/packets/{pid}/review")
@@ -828,31 +944,47 @@ def import_commit(request: Request, data: dict = Body(default={})):
     created = []
     from .questions import fts_enabled
     fts = fts_enabled(db)
+    from .questions import search_body
+    wanted = [str(r.get("id")) for _, rs in groups for r in rs if re.fullmatch(r"[a-z0-9]{8}", str(r.get("id") or ""))]
+    imgs = sorted({r.get("q", {}).get("image") for _, rs in groups for r in rs if isinstance(r.get("q", {}).get("image"), int)})
+    mk = lambda xs: ",".join("?" * len(xs)) or "NULL"
     with db.tx() as tx:
+        taken, known, tops = tx.many([
+            (f"SELECT id FROM questions WHERE id IN ({mk(wanted)}) UNION SELECT id FROM deleted_questions WHERE id IN ({mk(wanted)})",
+             wanted + wanted),
+            (f"SELECT id FROM images WHERE id IN ({mk(imgs)})", imgs),
+            (f"SELECT packet_id, MAX(position) AS m FROM questions WHERE packet_id IN ({mk([g[0] for g in groups])}) "
+             "GROUP BY packet_id", [g[0] for g in groups]),
+        ])
+        taken = {r["id"] for r in taken}
+        known = {r["id"] for r in known}
+        tops = {r["packet_id"]: r["m"] or 0 for r in tops}
+        stmts = []
         for pid, rs in groups:
-            top = tx.one("SELECT MAX(position) AS m FROM questions WHERE packet_id = ?", pid)["m"] or 0
+            top = tops.get(pid, 0)
             for i, r in enumerate(rs, 1):
                 q, _ = clean(r.get("q") or {})
-                if q["image"] and not tx.one("SELECT 1 FROM images WHERE id = ?", q["image"]):
+                if q["image"] and q["image"] not in known:
                     q["image"] = None
-                qid = r.get("id") if re.fullmatch(r"[a-z0-9]{8}", str(r.get("id") or "")) else new_qid()
-                while tx.one("SELECT 1 FROM questions WHERE id = ?", qid) or tx.one(
-                        "SELECT 1 FROM deleted_questions WHERE id = ?", qid):
+                qid = str(r.get("id") or "")
+                if not re.fullmatch(r"[a-z0-9]{8}", qid) or qid in taken:
                     qid = new_qid()
+                taken.add(qid)
                 cols = to_cols(q)
-                tx.run("INSERT INTO questions (id, packet_id, position, " + ", ".join(cols) + ", author_id, first_edited_at, "
-                       "created_at, updated_at, updated_by) VALUES (?, ?, ?, " + ", ".join("?" * len(cols)) +
-                       ", ?, ?, ?, ?, ?)", qid, pid, top + i * 1024, *cols.values(), me.id, t, t, t, me.id)
-                reindex(tx, qid, q, fts)
+                stmts.append(("INSERT INTO questions (id, packet_id, position, " + ", ".join(cols) + ", author_id, first_edited_at, "
+                              "created_at, updated_at, updated_by) VALUES (?, ?, ?, " + ", ".join("?" * len(cols)) +
+                              ", ?, ?, ?, ?, ?)", (qid, pid, top + i * 1024, *cols.values(), me.id, t, t, t, me.id)))
+                if fts:
+                    stmts.append(("INSERT INTO question_fts (id, body) VALUES (?, ?)", (qid, search_body(q))))
                 created.append(qid)
-            tx.run("UPDATE packets SET updated_at = ? WHERE id = ?", t, pid)
+            stmts.append(("UPDATE packets SET updated_at = ? WHERE id = ?", (t, pid)))
+        tx.many(stmts)
     return {"created": len(created), "packets": [g[0] for g in groups]}
 
 
 # ================================================================ export
 def export_packets(db, me, ids):
-    perms = Perms(db, me)
-    pkts = [perms.packet(int(i)) for i in ids]
+    pkts = Perms(db, me).packets(ids)
     return exporter.load_packets(db, [dict(p) for p in pkts])
 
 
@@ -1130,17 +1262,15 @@ def admin_state(request: Request):
                      "(SELECT COUNT(*) FROM packets k WHERE k.school_id = s.id) AS packets FROM schools s ORDER BY s.name")
     people = db.all("SELECT * FROM people ORDER BY username")
     perms = Perms(db, me)
-    community = [p for p in perms.annotate(db.all(
-        "SELECT p.*, s.active AS school_active, s.name AS school_name, s.slug AS school_slug FROM packets p "
-        "JOIN schools s ON s.id = p.school_id WHERE s.active = 0"))]
+    community = perms.annotate(perms._load("WHERE p.school_id IN (SELECT id FROM schools WHERE active = 0)"))
     day = pt_day()
     usage = db.all("SELECT * FROM ai_model_usage WHERE day = ?", day)
-    mins = {m: shared.incr_window(f"tpm:{m}", 0) for m in all_settings(db)["ai_models"]}
+    mins = {m: ai.minute_tally(m) for m in all_settings(db)["ai_models"]}
     month = now().strftime("%Y-%m")
     comp = db.one("SELECT COUNT(*) AS n, COALESCE(SUM(seconds), 0) AS s FROM compile_log WHERE at >= ?", month + "-01")
     return {"schools": schools,
             "captains": [person_out(p, True) for p in people if p["role"] == "captain" and not p["deleted_at"]],
-            "free": [person_out(p, True) for p in people if p["school_id"] is None and not p["deleted_at"]],
+            "students": [person_out(p, True) for p in people if p["role"] == "student" and not p["deleted_at"]],
             "deleted": [person_out(p, True) for p in people if p["deleted_at"]],
             "community": packet_summary(db, community, me),
             "settings": {k: v for k, v in all_settings(db).items() if k in ADMIN_SETTINGS},
@@ -1156,12 +1286,13 @@ def add_school(request: Request, data: dict = Body(default={})):
     require_admin(me_of(request))
     db = get_db()
     name = str(data.get("name") or "").strip()
+    level = "MS" if data.get("level") == "MS" else "HS"
     if not name:
         raise ApiError(400, "bad_name")
     slug, k = slugify(name, 30), 2
     while db.one("SELECT 1 FROM schools WHERE slug = ?", slug):
         slug, k = f"{slugify(name, 27)}-{k}", k + 1
-    sid = db.run("INSERT INTO schools (name, slug, created_at) VALUES (?, ?, ?)", name, slug, iso()).rowid
+    sid = db.run("INSERT INTO schools (name, slug, level, created_at) VALUES (?, ?, ?, ?)", name, slug, level, iso()).rowid
     return {"id": sid}
 
 
@@ -1174,6 +1305,10 @@ def patch_school(sid: int, request: Request, data: dict = Body(default={})):
         if not name:
             raise ApiError(400, "bad_name")
         db.run("UPDATE schools SET name = ? WHERE id = ?", name, sid)
+    if data.get("level") in ("HS", "MS"):
+        # a school's packets take its level (published ones too: level is a property of the school)
+        db.many([("UPDATE schools SET level = ? WHERE id = ?", (data["level"], sid)),
+                 ("UPDATE packets SET level = ? WHERE school_id = ?", (data["level"], sid))])
     if "active" in data:
         if not data["active"] and db.one("SELECT 1 FROM people WHERE school_id = ? AND deleted_at IS NULL", sid):
             raise ApiError(409, "has_people")
@@ -1204,8 +1339,24 @@ def add_captain(request: Request, data: dict = Body(default={})):
         raise ApiError(400, "no_school")
     if db.one("SELECT 1 FROM people WHERE username = ?", u):
         raise ApiError(409, "taken")
-    pid = db.run("INSERT INTO people (school_id, username, role, discord, created_at) VALUES (?, ?, 'captain', ?, ?)",
-                 sid, u, d, iso()).rowid
+    pid = db.run("INSERT INTO people (school_id, username, role, discord, grade, created_at) VALUES (?, ?, 'captain', ?, ?, ?)",
+                 sid, u, d, grade_of(data.get("grade")), iso()).rowid
+    return {"id": pid, "code": auth.issue_code(db, pid)}
+
+
+@app.post("/api/admin/people")
+def admin_add_person(request: Request, data: dict = Body(default={})):
+    """A student, in a school or free-floating."""
+    require_admin(me_of(request))
+    db = get_db()
+    u = check_username(str(data.get("username") or "").strip().lower())
+    sid = int(data.get("school_id") or 0) or None
+    if sid and not db.one("SELECT 1 FROM schools WHERE id = ? AND active = 1", sid):
+        raise ApiError(400, "no_school")
+    if db.one("SELECT 1 FROM people WHERE username = ?", u):
+        raise ApiError(409, "taken")
+    pid = db.run("INSERT INTO people (school_id, username, role, grade, created_at) VALUES (?, ?, 'student', ?, ?)",
+                 sid, u, grade_of(data.get("grade")), iso()).rowid
     return {"id": pid, "code": auth.issue_code(db, pid)}
 
 

@@ -38,16 +38,17 @@ export function settingsControls(s, onChange) {
 
   return h("div.col",
     h("div.row", { style: { alignItems: "flex-start", gap: "1rem" } }, logo,
-      h("div.col",
-        h("input.box", { value: s.toptext || "", placeholder: "Top text", maxlength: 200, style: { width: "100%" }, onchange: (e) => set("toptext", e.target.value) }),
+      h("div.col", { style: { flex: "1", minWidth: "0" } },
+        h("label.col", { style: { gap: ".2rem" } }, h("span.soft", "Top text (on PDF):"),
+          h("input.box", { value: s.toptext || "", maxlength: 200, style: { width: "100%" }, onchange: (e) => set("toptext", e.target.value) })),
         fonts,
         h("div.row",
           seg([{ value: 11, label: "11", title: "11 pt" }, { value: 12, label: "12", title: "12 pt" }], Number(s.size || 11), (v) => set("size", v), "sm"),
           paper,
-          toggle("Discord", "comment", s.discord !== false, (v) => set("discord", v)),
-          toggle("Greyscale", "droplet-slash", !!s.greyscale, (v) => set("greyscale", v)),
-          toggle("IDs", "hashtag", !!s.ids, (v) => set("ids", v)),
-          toggle("Highlight", "highlighter", !!s.highlight, (v) => set("highlight", v))))));
+          toggle("Show Discord", "comment", s.discord !== false, (v) => set("discord", v)),
+          toggle("Show color", "palette", !s.greyscale, (v) => set("greyscale", !v)),
+          toggle("Show IDs", "hashtag", !!s.ids, (v) => set("ids", v)),
+          toggle("Show date", "calendar", !!s.date, (v) => set("date", v))))));
 }
 
 export async function settingsScreen(panel) {
@@ -58,7 +59,7 @@ export async function settingsScreen(panel) {
   };
   const cap = me.person.role === "captain" && me.person.school_id;
   clear(panel, h("div.sections",
-    h("section.section", h("h3", icon("file-pdf"), "PDF"), settingsControls(prefs, () => save())),
+    h("section.section.wide", h("h3", icon("file-pdf"), "Customizations"), settingsControls(prefs, () => save())),
     h("section.section", h("h3", icon("pen"), "Editor"), h("div.row", toggle("Lint", "spell-check", prefs.lint !== false, (v) => { prefs.lint = v; save(); }))),
     cap ? h("section.section", h("h3", icon("comment"), "Discord"),
       h("input.box.mono", { value: me.person.discord || "", placeholder: "Discord", onchange: async (e) => {

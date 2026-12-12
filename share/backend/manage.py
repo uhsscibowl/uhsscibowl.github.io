@@ -16,7 +16,7 @@ from pathlib import Path as _P
 import modal
 
 sys.path.insert(0, str(_P(__file__).resolve().parent))
-from app import image, pepper, secret, volume
+from app import pepper, secret, slim as image, volume
 
 app = modal.App("roundshare-manage", image=image)
 FN = dict(volumes={"/data": volume}, secrets=[secret, pepper], timeout=1800)

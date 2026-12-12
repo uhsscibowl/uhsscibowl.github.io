@@ -7,7 +7,8 @@ export function h(tag, attrs, ...kids) {
   if (attrs && (typeof attrs !== "object" || attrs instanceof Node || Array.isArray(attrs))) { kids.unshift(attrs); attrs = null; }
   for (const [k, v] of Object.entries(attrs || {})) {
     if (v === undefined || v === null || v === false) continue;
-    if (k.startsWith("on")) el.addEventListener(k.slice(2).toLowerCase(), v);
+    if (k === "onclick" && name === "button") el.addEventListener("click", busyWrap(el, v));
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2).toLowerCase(), v);
     else if (k === "class") el.className += (el.className ? " " : "") + v;
     else if (k === "style" && typeof v === "object") Object.assign(el.style, v);
     else if (k === "value") el.value = v;
@@ -24,6 +25,48 @@ function add(el, kids) {
     if (k === null || k === undefined || k === false) continue;
     el.append(k instanceof Node ? k : document.createTextNode(String(k)));
   }
+}
+
+// ---------------------------------------------------------------- busy buttons
+// A click handler that returns a promise turns its button purple with a spinner (same width) and
+// blocks the whole page until the promise settles, so nothing else can be clicked meanwhile.
+let busyCount = 0;
+const busyEls = new Set();
+const blocker = () => document.getElementById("blocker") || document.body.appendChild(Object.assign(document.createElement("div"), { id: "blocker" }));
+export async function busy(el, promise) {
+  busyCount++;
+  if (el) { busyEls.add(el); el.disabled = true; el.classList.add("busy"); }
+  document.body.classList.add("busy-all");
+  blocker();
+  try { return await promise; } finally {
+    if (el) { busyEls.delete(el); el.classList.remove("busy"); el.disabled = false; }
+    if (--busyCount === 0) document.body.classList.remove("busy-all");
+  }
+}
+/** A dialog opened by a busy handler (e.g. a confirmation) must stay usable: pause the busy state. */
+function pause() {
+  if (!busyCount) return () => {};
+  const held = [...busyEls];
+  held.forEach((b) => b.classList.remove("busy"));
+  document.body.classList.remove("busy-all");
+  return () => {
+    held.filter((b) => busyEls.has(b)).forEach((b) => b.classList.add("busy"));
+    if (busyCount) document.body.classList.add("busy-all");
+  };
+}
+function busyWrap(el, fn) {
+  return (e) => {
+    if (document.body.classList.contains("busy-all")) { e.preventDefault(); return; }
+    const r = fn(e);
+    if (r && typeof r.then === "function") busy(el, r);
+  };
+}
+/** Input that JS refused: the button turns red and shakes. */
+export function shake(el) {
+  el.classList.remove("shake");
+  void el.offsetWidth;
+  el.classList.add("shake");
+  setTimeout(() => el.classList.remove("shake"), 700);
 }
 
 export const icon = (name, style = "solid") => h(`i.fa-${style}.fa-${name}`, { "aria-hidden": "true" });
@@ -63,7 +106,8 @@ export function fail(e) { console.warn(e); toast(errText(e), "bad", 4000); }
 export function dialog(...kids) {
   const d = h("dialog", ...kids);
   document.body.append(d);
-  d.addEventListener("close", () => d.remove());
+  const resume = pause();
+  d.addEventListener("close", () => { d.remove(); resume(); });
   d.showModal();
   return d;
 }

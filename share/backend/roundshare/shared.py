@@ -42,11 +42,20 @@ def delete(key):
         pass
 
 
+_memo = {}
+
+
 def cached(key, ttl, fn):
+    """A value computed at most once per `ttl` seconds across containers; kept in this process
+    for up to a minute so hot paths never wait on the shared Dict."""
+    hit = _memo.get(key)
+    if hit and hit[0] > time.time():
+        return hit[1]
     v = get(key)
     if v is None:
         v = fn()
         put(key, v, ttl)
+    _memo[key] = (time.time() + min(60, ttl), v)
     return v
 
 

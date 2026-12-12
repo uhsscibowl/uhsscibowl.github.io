@@ -1,11 +1,11 @@
-"""Search (§7.1): free text (FTS5 or LIKE) plus keys, negation with '-', phrases in quotes."""
+"""Search (§7.1; keys sub: = subject, cat: = subcategory): free text (FTS5 or LIKE) plus keys, negation with '-', phrases in quotes."""
 import re
 
 from .questions import check_info, fts_enabled, from_row
 from .util import season_bounds
 
 TOKEN = re.compile(r'(-?)(?:([a-z]+):)?(?:"([^"]*)"|(\S+))', re.I)
-KEYS = {"author", "contributor", "subject", "sub", "type", "kind", "packet", "school", "tag", "season", "level",
+KEYS = {"author", "contributor", "sub", "cat", "type", "kind", "packet", "school", "tag", "season", "level",
         "check", "published"}
 
 
@@ -52,10 +52,10 @@ def search(db, packet_ids, q, limit=200):
             where.append(f"{n}EXISTS (SELECT 1 FROM contributors c JOIN people a ON a.id = c.person_id "
                          f"WHERE c.question_id = q.id AND a.username LIKE ? ESCAPE '\\')")
             args.append(like(v))
-        elif key == "subject":
+        elif key == "sub":
             where.append(f"{n}(lower(q.subject) LIKE ? ESCAPE '\\')")
             args.append(like(v)[1:])
-        elif key == "sub":
+        elif key == "cat":
             where.append(f"{n}(lower(q.subcategory) LIKE ? ESCAPE '\\')")
             args.append(like(v))
         elif key == "type":

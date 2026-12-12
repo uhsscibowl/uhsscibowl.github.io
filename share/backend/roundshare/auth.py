@@ -32,23 +32,24 @@ class Me:
 
 
 def identify(db, code, ip):
-    """Return Me for a code, or raise.  Failed attempts are throttled per IP."""
+    """Return Me for a code, or raise.  Failed attempts are throttled per IP.  One round trip."""
     iph = sha256("ip:" + (ip or "?"))
     since = iso(now() - FAIL_WINDOW)
-    fails = db.one("SELECT COUNT(*) AS n FROM signin_failures WHERE ip_hash = ? AND at > ?", iph, since)["n"]
-    if fails >= FAIL_LIMIT:
+    ok = bool(code) and len(code) == 10 and code.isalnum() and code.isascii()
+    h = code_hash(code) if ok else "-"
+    fails, admin, person = db.many([
+        ("SELECT COUNT(*) AS n FROM signin_failures WHERE ip_hash = ? AND at > ?", (iph, since)),
+        ("SELECT value FROM settings WHERE key = 'admin_code_hash'", ()),
+        ("SELECT p.*, s.active AS school_active, s.name AS school_name, s.level AS school_level FROM people p "
+         "LEFT JOIN schools s ON s.id = p.school_id WHERE p.code_hash = ? AND p.deleted_at IS NULL", (h,)),
+    ])
+    if fails[0]["n"] >= FAIL_LIMIT:
         raise ApiError(429, "throttled")
-    if not code or len(code) != 10 or not code.isalnum() or not code.isascii():
-        _fail(db, iph)
-    h = code_hash(code)
-    admin = db.one("SELECT value FROM settings WHERE key = 'admin_code_hash'")
-    if admin and admin["value"].strip('"') == h:
+    if admin and admin[0]["value"].strip('"') == h:
         return Me(admin=True)
-    p = db.one("SELECT p.*, s.active AS school_active, s.name AS school_name FROM people p "
-               "LEFT JOIN schools s ON s.id = p.school_id WHERE p.code_hash = ? AND p.deleted_at IS NULL", h)
-    if not p:
+    if not person:
         _fail(db, iph)
-    return Me(p)
+    return Me(person[0])
 
 
 def _fail(db, iph):

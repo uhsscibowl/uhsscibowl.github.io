@@ -93,18 +93,18 @@ export class Editor {
     const diff = m
       ? seg([{ value: null, label: "–", title: "No difficulty" }, ...DIFFS.map((d) => ({ value: d, label: d }))], p.difficulty, (v) => this.patch({ difficulty: v }), "sm")
       : (p.difficulty ? h("span.pill.sm", p.difficulty) : null);
-    const printT = m ? toggle(null, "print", p.print_difficulty, (v) => this.patch({ print_difficulty: v }), "Print difficulty") : null;
+    const printT = m ? toggle(null, "eye", p.print_difficulty, (v) => this.patch({ print_difficulty: v }), "Show difficulty") : null;
     const tags = h("span.row", p.tags.map((t) => h("span.pill.sm.tint", "#" + t)));
     const review = this.reviewButton();
     const items = [
       btn("btn icon flat", "arrow-left", null, "Packets", () => (location.hash = "#/packets")),
-      name, level, diff, printT, tags,
+      name, diff, printT, tags,
       m ? btn("btn icon", "hashtag", null, "Tags", (e) => this.tagsPop(e.currentTarget)) : null,
       h("span.sep"),
       m && !p.community ? btn("btn icon", "user-group", null, "Share", () => this.shareDialog()) : null,
       m ? btn("btn icon" + (p.published_at ? " purple" : ""), "bullhorn", null, p.published_at ? "Audience" : "Publish", () => this.publishDialog()) : null,
       m && p.published_at ? btn("btn icon", "lock-open", null, "Unpublish", () => this.unpublish()) : null,
-      p.published_at && !m ? h("span.pill.sm", { title: "Published" }, icon("lock")) : null,
+      p.published_at ? h("span.pill.sm", { title: "Published" }, icon("lock"), publishedOn(p)) : null,
       p.published_at && p.contacts.length ? h("span.pill.sm", { title: "Discord" }, icon("comment"), p.contacts.join(", ")) : null,
       review,
       m && !p.community ? btn("btn icon", "clone", null, "Duplicate template", () => this.template()) : null,
@@ -140,9 +140,9 @@ export class Editor {
   // ------------------------------------------------------------------ rail
   railBox() {
     const foot = this.editable ? h("div.foot",
-      btn("btn sm", null, "+ TU", "Add toss-up", () => this.add(["TOSS-UP"])),
-      btn("btn sm", null, "+ B", "Add bonus", () => this.add(["BONUS"])),
-      btn("btn sm", "plus", "TU+B", "Add pair", () => this.add(["TOSS-UP", "BONUS"])),
+      btn("btn sm", null, "+TU", "Add toss-up", () => this.add(["TOSS-UP"])),
+      btn("btn sm", null, "+B", "Add bonus", () => this.add(["BONUS"])),
+      btn("btn sm", null, "+TU|B", "Add pair", () => this.add(["TOSS-UP", "BONUS"])),
       h("span.grow"),
       btn("btn sm icon", "right-left", null, "Move", (e) => this.movePop(e.currentTarget)),
       btn("btn sm icon", "trash", null, "Delete", () => this.deleteSelected())) : null;
@@ -152,8 +152,9 @@ export class Editor {
   drawerBox() {
     if (!this.editable) return null;
     this.drawer = h("div.drawer", { hidden: true });
-    this.drawerToggle = btn("btn sm", "box-archive", null, "Move drawer", async () => {
+    this.drawerToggle = btn("btn sm", "box-archive", "Move questions", "Move questions", async () => {
       this.drawer.hidden = !this.drawer.hidden;
+      this.drawerToggle.classList.toggle("solid", !this.drawer.hidden);
       if (!this.drawer.hidden) await this.fillDrawer();
     });
     return h("div", { style: { marginTop: "8px" } }, this.drawerToggle, this.drawer);
@@ -164,7 +165,7 @@ export class Editor {
     const targets = packets.filter((x) => x.can_edit && x.id !== this.p.id);
     clear(this.drawer, targets.map((t) => {
       const zone = h("ul.target", { "data-id": t.id, title: t.school_name }, t.name);
-      window.Sortable.create(zone, { group: { name: "q", pull: false, put: true }, onAdd: (ev) => { ev.item.remove(); this.moveTo(t.id, [ev.item.dataset.id]); } });
+      window.Sortable.create(zone, { group: { name: "q", pull: false, put: true }, onAdd: (ev) => { ev.item.remove(); this.moveTo(t.id, [ev.item.dataset.id], t.name); } });
       return zone;
     }));
   }
@@ -175,7 +176,7 @@ export class Editor {
     if (!this.qs.length) { clear(this.rail, h("li.empty-rail", { style: { display: "block" } }, "No questions yet")); return; }
     clear(this.rail, this.qs.map((q, i) => {
       const badge = this.badge(q);
-      return h("li" + (q.id === this.cur ? ".on" : "") + (this.sel.has(q.id) ? ".sel" : "") + (warn[i] ? ".warn-above" : ""),
+      return h("li" + (q.type === "BONUS" ? ".bonus" : "") + (q.id === this.cur ? ".on" : "") + (this.sel.has(q.id) ? ".sel" : "") + (warn[i] ? ".warn-above" : ""),
         { "data-id": q.id, title: warn[i] || null, onclick: (e) => this.pick(q.id, e) },
         h("span.pill.sm." + (q.type === "TOSS-UP" ? "tu" : "b"), q.type === "TOSS-UP" ? "TU" : "B"),
         h("span.num", nums[i]),
@@ -186,7 +187,8 @@ export class Editor {
     }));
     if (this.editable && window.Sortable && !this.sortable) {
       this.sortable = window.Sortable.create(this.rail, {
-        group: { name: "q", pull: true, put: false }, animation: 0, filter: ".empty-rail",
+        // dragging out of the rail (onto a packet) only while the move drawer is open
+        group: { name: "q", pull: () => !!this.drawer && !this.drawer.hidden, put: false }, animation: 150, filter: ".empty-rail",
         onEnd: (ev) => {
           if (ev.to !== this.rail) return;
           const ids = [...this.rail.children].map((li) => li.dataset.id).filter(Boolean);
@@ -199,6 +201,7 @@ export class Editor {
 
   badge(q) {
     if (this.streams[q.id] || q.checking) return h("span.badge.spin", { title: "Checking" }, icon("spinner"));
+    if (unfinished(q)) return h("span.badge.major", { title: "Unfinished" }, "–");
     if (!q.check || !q.check.verdict || this.stale(q)) return h("span.badge", { title: "Unchecked" });
     const [cls, mark] = VERDICT[q.check.verdict];
     return h("span.badge." + cls, { title: q.check.verdict }, mark);
@@ -238,10 +241,10 @@ export class Editor {
     if (ids.some((id) => this.isDirty(this.qs.find((q) => q.id === id)))) { toast("Save first", "warn"); return; }
     const { packets } = await api.get("/api/packets");
     const targets = packets.filter((x) => x.can_edit && x.id !== this.p.id).map((x) => ({ key: x.id, label: `${x.name} · ${x.school_name}`, icon: "layer-group" }));
-    popover(anchor, picker("Packet", () => targets, (o) => { closePop(); this.moveTo(o.key, ids); }));
+    popover(anchor, picker("Packet", () => targets, (o) => { closePop(); this.moveTo(o.key, ids, o.label); }));
   }
 
-  async moveTo(target, ids) {
+  async moveTo(target, ids, name) {
     if (ids.some((id) => { const q = this.qs.find((x) => x.id === id); return !q || this.isDirty(q); })) { toast("Save first", "warn"); this.drawRail(); return; }
     try {
       await api.post("/api/questions/move", { ids, packet_id: target });
@@ -249,7 +252,7 @@ export class Editor {
       this.loadedOrder = this.qs.filter((q) => q.version != null).map((q) => q.id).join(",");
       this.sel.clear();
       if (ids.includes(this.cur)) this.cur = this.qs[0]?.id || null;
-      toast("Moved", "ok");
+      toast(`Moved to ${name || "packet"}`, "ok");
       this.drawRail(); this.drawCard(); this.status();
     } catch (e) { fail(e); this.drawRail(); }
   }
@@ -311,8 +314,7 @@ export class Editor {
       q.kind === "VISUAL" ? wrap(this.imageBox(q)) : null,
       wrap(this.stemBox(q, ["stem"])),
       wrap(this.kindArea(q, [])),
-      q.kind !== "VISUAL" ? wrap(this.answerRow(q, [])) : null,
-      wrap(this.notesBox(q)),
+      wrap(this.extras(q, [], true)),
       this.lintBox = h("div.lint"),
       this.previewBox = h("div.preview", { hidden: !this.preview }),
       h("div.cardfoot",
@@ -405,15 +407,40 @@ export class Editor {
   }
 
   mathbar(target) {
-    const T = (glyph, tpl, title, math = true) => h("button", { type: "button", title, onmousedown: (e) => e.preventDefault(),
-      onclick: () => this.template(this.lastField && this.cardEl.contains(this.lastField) ? this.lastField : target, tpl, math) }, glyph);
+    const field = () => (this.lastField && this.cardEl.contains(this.lastField) ? this.lastField : target);
+    const B = (ic, title, fn) => h("button", { type: "button", title, onmousedown: (e) => e.preventDefault(), onclick: (e) => { fn(e.currentTarget, field()); } }, icon(ic));
     return h("div.mathbar",
-      T("$", "$§$", "Math", false),
-      h("button", { type: "button", title: "Chemistry", onmousedown: (e) => e.preventDefault(), onclick: (e) => this.chemPop(e.currentTarget, this.lastField && this.cardEl.contains(this.lastField) ? this.lastField : target) }, icon("flask")),
-      T("a⁄b", "\\frac{§}{}", "Fraction"), T("√", "\\sqrt{§}", "Root"), T("xⁿ", "^{§}", "Superscript"), T("xₙ", "_{§}", "Subscript"),
-      T("×10ⁿ", "\\times 10^{§}", "Scientific"), T("î", "\\hat{\\imath}", "i hat"), T("ĵ", "\\hat{\\jmath}", "j hat"), T("k̂", "\\hat{k}", "k hat"),
-      T("°", "^\\circ", "Degrees"), T("π", "\\pi", "Pi"), T("Δ", "\\Delta", "Delta"), T("θ", "\\theta", "Theta"), T("λ", "\\lambda", "Lambda"),
-      h("button", { type: "button", title: "Pronunciation", onmousedown: (e) => e.preventDefault(), onclick: () => this.guide(this.lastField && this.cardEl.contains(this.lastField) ? this.lastField : target) }, icon("volume-high")));
+      B("square-root-variable", "Math", (a, el) => this.texPop(a, el, false)),
+      B("flask", "Chemistry", (a, el) => this.texPop(a, el, true)),
+      B("volume-high", "Pronunciation", (a, el) => this.guide(el)));
+  }
+
+  /** Math or chemistry with a live preview; Enter inserts it as $...$ (or $\ce{...}$). */
+  texPop(anchor, el, chem) {
+    const v = el.value, a = el.selectionStart, b = el.selectionEnd;
+    let sel = v.slice(a, b).replace(/^\$|\$$/g, "");
+    if (chem) sel = sel.replace(/^\\ce\{|\}$/g, "");
+    const inMath = ((v.slice(0, a).match(/(?<!\\)\$/g) || []).length % 2) === 1;
+    const prev = h("div.preview", { style: { minHeight: "2.6em", minWidth: "260px" } });
+    const inp = h("input.box.mono", { value: sel, style: { flex: "1" }, "aria-label": chem ? "Chemistry" : "Math" });
+    const body = () => (chem ? `\\ce{${inp.value}}` : inp.value);
+    const draw = () => { prev.innerHTML = inp.value.trim() ? renderText(`$${body()}$`) : ""; };
+    const go = () => {
+      if (!inp.value.trim()) { closePop(); return; }
+      const text = inMath ? body() : `$${body()}$`;
+      closePop();
+      el.focus();
+      el.setSelectionRange(a, b);
+      this.insert(el, text, text.length);
+    };
+    inp.addEventListener("input", draw);
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } if (e.key === "Escape") closePop(); });
+    popover(anchor, h("div.col",
+      h("div.row", inp, h("a.btn.icon.flat", { href: chem ? "https://mhchem.github.io/MathJax-mhchem/" : "https://katex.org/docs/supported.html",
+        target: "_blank", rel: "noopener", title: chem ? "mhchem" : "KaTeX" }, icon("circle-info")),
+      btn("btn icon solid", "check", null, "Insert", go)), prev));
+    draw();
+    setTimeout(() => inp.focus(), 0);
   }
 
   template(el, tpl, math) {
@@ -429,24 +456,6 @@ export class Editor {
     const b = el.selectionEnd;
     el.setSelectionRange(b, b);
     this.insert(el, " (read: )", 8);
-  }
-
-  chemPop(anchor, el) {
-    const prev = h("div.preview", { style: { minHeight: "2.4em" } });
-    const inp = h("input.box.mono", { placeholder: "H2SO4", style: { width: "100%" } });
-    const go = () => {
-      const v = el.value, a = el.selectionStart;
-      const inMath = ((v.slice(0, a).match(/(?<!\\)\$/g) || []).length % 2) === 1;
-      const body = `\\ce{${inp.value}}`;
-      closePop();
-      this.insert(el, inMath ? body : `$${body}$`, (inMath ? body : `$${body}$`).length);
-    };
-    inp.addEventListener("input", () => { prev.innerHTML = renderText(`$\\ce{${inp.value}}$`); });
-    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } if (e.key === "Escape") closePop(); });
-    const sel = el.value.slice(el.selectionStart, el.selectionEnd);
-    if (sel) { this.template(el, "\\ce{§}", true); return; }
-    popover(anchor, h("div.col", inp, prev));
-    setTimeout(() => inp.focus(), 0);
   }
 
   // kind-specific areas ----------------------------------------------------
@@ -479,11 +488,20 @@ export class Editor {
     const box = h("div.col");
     const draw = () => {
       const n = x.options.length;
+      if (!order && !x.answer) x.answer = "NONE";
       const ticks = x.answer === "ALL" ? new Set([...Array(n).keys()].map((i) => i + 1)) : x.answer === "NONE" ? new Set() : new Set(x.answer.split("").map(Number));
       const setTicks = (t) => { x.answer = t.size === 0 ? "NONE" : t.size === n ? "ALL" : [...t].sort((a, b) => a - b).join(""); };
       const items = h("div.items.sortitems", x.options.map((o, i) => h("div.item", { "data-i": i },
         h("span.handle", { title: "Drag" }, icon("grip-vertical")), h("span.lab", i + 1),
-        this.bindText(h("input.box", { type: "text", value: o }), x, ["options", i], () => strip && drawStrip(), base),
+        this.bindText(h("input.box", { type: "text", value: o, onkeydown: (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            x.options.splice(i + 1, 0, "");
+            x.answer = remap(x.answer, (k) => (k > i + 1 ? k + 1 : k), order, x.options.length);
+            this.changed(true); draw();
+            box.querySelectorAll(".item input[type=text]")[i + 1]?.focus();
+          }
+        } }), x, ["options", i], () => strip && drawStrip(), base),
         order ? btn("btn flat sm icon", "xmark", null, "Remove", () => remove(i))
           : h("span.row", h("input", { type: "checkbox", checked: ticks.has(i + 1), title: "Correct", onchange: (e) => {
             e.target.checked ? ticks.add(i + 1) : ticks.delete(i + 1); setTicks(ticks); this.changed(); pill.textContent = x.answer;
@@ -493,7 +511,7 @@ export class Editor {
         x.answer = remap(x.answer, (k) => (k === i + 1 ? null : k > i + 1 ? k - 1 : k), order, x.options.length);
         this.changed(true); draw();
       };
-      const add = btn("btn sm", "plus", null, "Add item", () => { x.options.push(""); this.changed(); draw(); box.querySelectorAll(".item input[type=text]")[x.options.length - 1]?.focus(); });
+      const add = btn("btn icon", "plus", null, "Add item", () => { x.options.push(""); this.changed(); draw(); box.querySelectorAll(".item input[type=text]")[x.options.length - 1]?.focus(); });
       const pill = h("span.pill.ok", { title: "Answer" }, x.answer || "–");
       let strip = null, digits = null;
       const drawStrip = () => {
@@ -509,12 +527,12 @@ export class Editor {
           x.answer = e.target.value.replace(/[^0-9]/g, ""); pill.textContent = x.answer || "–"; drawStrip(); this.changed();
         } });
         drawStrip();
-        setTimeout(() => window.Sortable && window.Sortable.create(strip, { animation: 0, onEnd: () => {
+        setTimeout(() => window.Sortable && window.Sortable.create(strip, { animation: 150, onEnd: () => {
           x.answer = [...strip.children].map((c) => c.dataset.k).join(""); digits.value = x.answer; pill.textContent = x.answer; drawStrip(); this.changed();
         } }), 0);
       }
       clear(box, items, h("div.row", add), order ? h("div.row", strip, digits) : null, h("div.row", pill));
-      if (window.Sortable) window.Sortable.create(items, { handle: ".handle", animation: 0, onEnd: (ev) => {
+      if (window.Sortable) window.Sortable.create(items, { handle: ".handle", animation: 150, onEnd: (ev) => {
         if (ev.oldIndex === ev.newIndex) return;
         const perm = [...Array(n).keys()];
         const [m] = perm.splice(ev.oldIndex, 1);
@@ -543,9 +561,9 @@ export class Editor {
           })),
         this.partStem(q, i),
         this.kindArea(p, ["parts", i]),
-        this.answerRow(p, ["parts", i]))),
-      btn("btn sm", "plus", null, "Add part", () => { q.parts.push(emptyPart(q.parts.length)); this.changed(true); draw(); }));
-      if (window.Sortable) window.Sortable.create(box, { handle: ".handle", draggable: ".part", animation: 0, onEnd: (ev) => {
+        this.extras(p, ["parts", i], false))),
+      btn("btn icon", "plus", null, "Add part", () => { q.parts.push(emptyPart(q.parts.length)); this.changed(true); draw(); }));
+      if (window.Sortable) window.Sortable.create(box, { handle: ".handle", draggable: ".part", animation: 150, onEnd: (ev) => {
         const [m] = q.parts.splice(ev.oldDraggableIndex, 1); q.parts.splice(ev.newDraggableIndex, 0, m); this.changed(true); draw();
       } });
     };
@@ -558,39 +576,66 @@ export class Editor {
     return h("div.stemwrap", ta, this.mathbar(ta));
   }
 
-  answerRow(x, base) {
-    const chips = (field, cls, sign) => {
-      const box = h("div.chips." + cls, { title: field === "accept" ? "Accept" : "Reject" });
-      const draw = () => {
-        clear(box, h("b", sign), x[field].map((a, i) => h("span.pill.sm", { "data-i": i }, h("span", { html: renderText(a) }),
-          h("button", { type: "button", title: "Remove", onclick: () => { x[field].splice(i, 1); this.changed(); draw(); } }, "×"))),
-        this.bindText(h("input", { placeholder: field === "accept" ? "Accept" : "Reject", onkeydown: (e) => {
-          if (e.key === "Enter" && e.target.value.trim()) { e.preventDefault(); x[field].push(convertText(e.target.value.trim()).text); e.target.value = ""; this.changed(); draw(); box.querySelector("input").focus(); }
-        } }), { v: "" }, ["v"]));
-        if (window.Sortable) window.Sortable.create(box, { draggable: ".pill", animation: 0, onEnd: (ev) => {
-          const [m] = x[field].splice(ev.oldDraggableIndex, 1); x[field].splice(ev.newDraggableIndex, 0, m); this.changed(); draw();
-        } });
-      };
-      draw();
-      return box;
+  /** Answer box (short answer), and notes / accept / reject behind small toggles, shown when filled.
+   *  Multiple choice has no accept or reject. */
+  extras(x, base, withNotes) {
+    const bar = h("div.row.extras");
+    const panels = h("div.col");
+    const toggle = (ic, title, filled, panel, cls = "") => {
+      const b = h("button.btn.icon.flat" + cls, { type: "button", title, onclick: () => { panel.hidden = !panel.hidden; if (!panel.hidden) panel.querySelector("input")?.focus(); } },
+        icon(ic, filled ? "solid" : "regular"));
+      panel.hidden = !filled;
+      return b;
     };
-    const ans = x.kind === "SA"
-      ? this.bindText(h("input.box", { value: x.answer, style: { width: "100%" }, placeholder: "ANSWER", "data-math": "on" }), x, ["answer"], null, base)
-      : null;
-    return h("div.answer-row",
-      ans ? [h("span.label", "Answer"), ans] : null,
-      h("span"), chips("accept", "accept", "+"),
-      h("span"), chips("reject", "reject", "−"));
+    if (x.kind === "SA") {
+      panels.append(h("div.answer-row", h("span.label", "Answer"),
+        this.bindText(h("input.box", { value: x.answer, style: { width: "100%" }, "aria-label": "Answer", "data-math": "on" }), x, ["answer"], null, base)));
+    }
+    if (withNotes) {
+      let nb;
+      const note = h("div", this.bindText(h("input.box", { value: x.notes, placeholder: "Notes", style: { width: "100%" } }), x, ["notes"], (v) => {
+        nb.querySelector("i").className = `fa-${v ? "solid" : "regular"} fa-note-sticky`;
+      }));
+      nb = toggle("note-sticky", "Notes", !!x.notes, note);
+      bar.append(nb);
+      panels.append(note);
+    }
+    if (x.kind !== "MC" && x.kind !== "VISUAL") {
+      for (const [field, ic, title, cls, sign] of [["accept", "circle-check", "Accept", "accept", "+"], ["reject", "circle-xmark", "Reject", "reject", "−"]]) {
+        let tb;
+        const box = this.chips(x, field, cls, sign, (n) => (tb.querySelector("i").className = `fa-${n ? "solid" : "regular"} fa-${ic}`));
+        tb = toggle(ic, title, x[field].length > 0, box, "." + cls);
+        bar.append(tb);
+        panels.append(box);
+      }
+    }
+    return h("div.col", bar.children.length ? bar : null, panels);
   }
 
-  notesBox(q) {
-    const has = !!q.notes;
-    const inp = this.bindText(h("input.box", { value: q.notes, placeholder: "Notes", style: { width: "100%" }, hidden: !has }), q, ["notes"], (v) => {
-      noteBtn.querySelector("i").className = v ? "fa-solid fa-note-sticky" : "fa-regular fa-note-sticky";
-    });
-    const noteBtn = h("button.btn.icon.flat", { type: "button", title: "Notes", onclick: () => { inp.hidden = !inp.hidden; if (!inp.hidden) inp.focus(); } },
-      icon("note-sticky", has ? "solid" : "regular"));
-    return h("div.row", noteBtn, h("div.grow", inp));
+  chips(x, field, cls, sign, onCount) {
+    const box = h("div.chips." + cls, { title: field === "accept" ? "Accept" : "Reject" });
+    const commit = (inp) => {
+      const v = inp.value.trim();
+      if (!v) return false;
+      x[field].push(convertText(v).text);
+      inp.value = "";
+      this.changed();
+      onCount(x[field].length);
+      return true;
+    };
+    const draw = () => {
+      const inp = h("input.pending", { placeholder: field === "accept" ? "Accept" : "Reject", onkeydown: (e) => {
+        if (e.key === "Enter") { e.preventDefault(); if (commit(e.target)) { draw(); box.querySelector("input").focus(); } }
+      }, onblur: (e) => { if (commit(e.target)) draw(); } });
+      inp.commit = () => commit(inp);
+      clear(box, h("b", sign), x[field].map((a, i) => h("span.pill.sm", { "data-i": i }, h("span", { html: renderText(a) }),
+        h("button", { type: "button", title: "Remove", onclick: () => { x[field].splice(i, 1); this.changed(); onCount(x[field].length); draw(); } }, "×"))), inp);
+      if (window.Sortable) window.Sortable.create(box, { draggable: ".pill", animation: 150, onEnd: (ev) => {
+        const [m] = x[field].splice(ev.oldDraggableIndex, 1); x[field].splice(ev.newDraggableIndex, 0, m); this.changed(); draw();
+      } });
+    };
+    draw();
+    return box;
   }
 
   imageBox(q) {
@@ -754,6 +799,7 @@ export class Editor {
   }
 
   async save() {
+    this.cardEl?.querySelectorAll("input.pending").forEach((i) => i.commit && i.commit());
     if (!this.dirty() || this.saving) return;
     this.saving = true;
     const pos = this.positions();
@@ -814,7 +860,7 @@ export class Editor {
 
   // ------------------------------------------------------------------ AI check
   checkButton(q) {
-    this.checkBtn = h("button.btn.purple.check-btn", { type: "button", onclick: () => this.startCheck(q) });
+    this.checkBtn = h("button.btn.purple.check-btn", { type: "button", onclick: () => { this.startCheck(q); } });
     this.updateCheckButton(q);
     return this.checkBtn;
   }
@@ -1005,7 +1051,13 @@ export class Editor {
       h("div.actions", btn("btn icon", "xmark", null, "Cancel", () => d.close()),
         btn("btn solid", "bullhorn", null, "Publish", async () => {
           if (!this.p.published_at && this.dirty() && !(await confirm("Discard changes?"))) return;
-          try { await api.put(`/api/packets/${this.p.id}/publish`, { audience, viewers: entries }); d.close(); this.qs.forEach((q) => (q._orig = canon(q))); await this.load(); }
+          const first = !this.p.published_at;
+          try {
+            await api.put(`/api/packets/${this.p.id}/publish`, { audience, viewers: entries });
+            d.close(); this.qs.forEach((q) => (q._orig = canon(q)));
+            await this.load();
+            if (first) (await import("./exportdlg.js")).exportDialog([this.p], false, { format: "pdf", published: true });
+          }
           catch (e) { fail(e); }
         })));
   }
@@ -1064,4 +1116,24 @@ function ring(left) {
   const svg = `<svg class="ring" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="${r}" fill="none" stroke="rgba(255,255,255,.35)" stroke-width="3"/>` +
     `<circle cx="9" cy="9" r="${r}" fill="none" stroke="#fff" stroke-width="3" stroke-dasharray="${(c * left).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 9 9)"/></svg>`;
   return h("span", { html: svg, title: "Budget" });
+}
+
+
+function publishedOn(p) {
+  const d = new Date(p.first_published_at || p.published_at);
+  return d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "America/Los_Angeles" });
+}
+
+/** Not finished yet: no question text, or no complete answer (shown red in the rail). */
+export function unfinished(q) {
+  const done = (x) => {
+    if (!x.stem.trim()) return false;
+    if (x.kind === "SA") return !!x.answer.trim();
+    if (x.kind === "MC") return LETTERS.includes(x.answer) && x.options.every((o) => o.trim());
+    if (x.kind === "IDENTIFY") return x.options.length >= 2 && x.options.every((o) => o.trim()) && !!x.answer;
+    if (x.kind === "ORDER") return x.options.length >= 2 && x.options.every((o) => o.trim()) && new Set(x.answer.split("")).size === x.options.length;
+    return true;
+  };
+  if (q.kind === "VISUAL") return !q.image || !q.stem.trim() || !q.parts.length || !q.parts.every(done);
+  return !done(q);
 }

@@ -1,7 +1,8 @@
 // The shelf of packet cards (spec §5.1) and the create-packet dialog (§5.9, §6.1).
 import { api } from "./api.js";
 import { state } from "./app.js";
-import { btn, clear, dialog, fail, h, icon, seg, toggle } from "./dom.js";
+import { ask, btn, clear, confirm, dialog, download, fail, h, icon, seg, toggle } from "./dom.js";
+import { fetchFile } from "./api.js";
 import { SHORT, SUBJECTS } from "./text.js";
 
 const DIFFS = ["RR", "Early DE", "Mid DE", "Late DE"];
@@ -20,10 +21,31 @@ export async function packetsScreen(panel) {
   const picked = new Set();
   const filters = { tag: null, level: null };
 
-  const exportBtn = btn("btn", "download", null, "Export", async () => {
-    const { exportDialog } = await import("./exportdlg.js");
-    exportDialog([...picked].map((id) => packets.find((p) => p.id === id)));
-  }, { disabled: true });
+  const bulkBar = h("div.row");
+  const sel = () => [...picked].map((id) => packets.find((p) => p.id === id));
+  const bulk = async (action, extra = {}) => {
+    try { await api.post("/api/packets/bulk", { ids: [...picked], action, ...extra }); picked.clear(); return packetsScreen(panel); }
+    catch (e) { fail(e); }
+  };
+  const drawBulk = () => {
+    const ps = sel();
+    const mine = ps.length && ps.every((p) => p.can_manage);
+    clear(bulkBar, ps.length ? [
+      h("span.pill.sm", icon("check"), String(ps.length)),
+      btn("btn icon", "download", null, "Export", async () => (await import("./exportdlg.js")).exportDialog(ps)),
+      mine && ps.some((p) => !p.published_at) ? btn("btn icon", "bullhorn", null, "Publish", () => bulk("publish")) : null,
+      mine && ps.some((p) => p.published_at) ? btn("btn icon", "lock-open", null, "Unpublish", async () => {
+        if (await confirm("Unpublish to allow editing?")) return bulk("unpublish");
+      }) : null,
+      mine ? btn("btn icon", "hashtag", null, "Tag", async () => { const t = await ask(null, "#"); if (t) return bulk("tag", { tag: t }); }) : null,
+      mine && ps.every((p) => !p.published_at) ? btn("btn icon", "trash", null, "Delete", async () => {
+        if (await confirm(null, h("div.col", h("div.row", ps.map((p) => h("span.pill.sm", p.name))), h("p", "Export first?"),
+          h("div.row", btn("btn", "file-csv", "CSV", "CSV", () => exportNow(ps, "csv")), btn("btn", "file-code", "TeX", "TeX", () => exportNow(ps, "tex")))), "purple"))
+          return bulk("delete");
+      }) : null,
+      btn("btn icon flat", "xmark", null, "Clear", () => { picked.clear(); draw(); drawBulk(); }),
+    ] : null);
+  };
   const shelf = h("div");
   const chips = h("div.row");
 
@@ -32,7 +54,7 @@ export async function packetsScreen(panel) {
     const list = groups[tab].filter((p) => (!filters.tag || p.tags.includes(filters.tag)) && (!filters.level || p.level === filters.level));
     const tags = [...new Set(groups[tab].flatMap((p) => p.tags))].sort();
     clear(chips,
-      ["HS", "MS"].map((l) => h("button.pill.sm" + (filters.level === l ? ".tu" : ""), { type: "button", onclick: () => { filters.level = filters.level === l ? null : l; draw(); } }, l)),
+      tab !== "own" ? ["HS", "MS"].map((l) => h("button.pill.sm" + (filters.level === l ? ".tu" : ""), { type: "button", onclick: () => { filters.level = filters.level === l ? null : l; draw(); } }, l)) : null,
       tags.map((t) => h("button.pill.sm" + (filters.tag === t ? ".b" : ""), { type: "button", onclick: () => { filters.tag = filters.tag === t ? null : t; draw(); } }, "#" + t)));
     const cards = (ps) => ps.map(card);
     let body;
@@ -49,17 +71,16 @@ export async function packetsScreen(panel) {
 
   const card = (p) => {
     const box = h("input.pick", { type: "checkbox", title: "Select", checked: picked.has(p.id), onclick: (e) => e.stopPropagation(),
-      onchange: (e) => { e.target.checked ? picked.add(p.id) : picked.delete(p.id); exportBtn.disabled = !picked.size; } });
-    return h("a.card." + p.level.toLowerCase(), { href: `#/p/${p.id}` },
+      onchange: (e) => { e.target.checked ? picked.add(p.id) : picked.delete(p.id); drawBulk(); } });
+    return h("a.card" + (picked.has(p.id) ? ".picked" : ""), { href: `#/p/${p.id}` },
       box,
-      p.published_at ? h("span.lock", { title: "Published" }, icon("lock")) : null,
       h("div.name", p.name),
       h("div.soft", { style: { fontSize: ".85rem" } }, p.school_name),
       h("div.meta",
-        h("span.pill.sm." + (p.level === "HS" ? "b" : "tu"), p.level),
         p.difficulty ? h("span.pill.sm", p.difficulty) : null,
         p.tags.map((t) => h("span.pill.sm.tint", "#" + t)),
         h("span.grow"),
+        p.published_at ? h("span.lock", { title: "Published" }, icon("lock")) : null,
         h("span.count", { title: "Questions" }, `${p.filled}/${p.count}`)));
   };
   const addCard = () => h("button.card.add", { type: "button", title: "New packet", onclick: () => createDialog() }, icon("plus"));
@@ -74,12 +95,17 @@ export async function packetsScreen(panel) {
     { value: "published", icon: "bullhorn", label: "Published", title: "Published" },
   ].filter(Boolean), tab, (v) => { tab = v; filters.tag = null; draw(); });
 
-  clear(panel, h("div.toolbar", tabs, chips, h("span.grow"), exportBtn), shelf);
+  clear(panel, h("div.toolbar", tabs, chips, h("span.grow"), bulkBar), shelf);
   draw();
 }
 
+async function exportNow(ps, format) {
+  try { const { blob, name } = await fetchFile("/api/export", { packet_ids: ps.map((p) => p.id), format, csv_mode: "separate" }); download(blob, name); }
+  catch (e) { fail(e); }
+}
+
 export function createDialog() {
-  const s = { name: "", level: "HS", difficulty: null, print: false, n: "", mode: "sequence", seq: [...SUBJECTS], pick: new Set(SUBJECTS) };
+  const s = { name: "", difficulty: null, print: false, n: "24", mode: "sequence", seq: [...SUBJECTS], pick: new Set(SUBJECTS) };
   const name = h("input.box", { placeholder: "Name", style: { width: "100%" }, oninput: (e) => (s.name = e.target.value) });
   const seqBox = h("div.row");
   const drawSeq = () => {
@@ -97,11 +123,10 @@ export function createDialog() {
     h("div.col",
       name,
       h("div.row",
-        seg([{ value: "HS", label: "HS" }, { value: "MS", label: "MS" }], "HS", (v) => (s.level = v)),
         seg([{ value: null, label: "–", title: "None" }, ...DIFFS.map((x) => ({ value: x, label: x }))], null, (v) => (s.difficulty = v), "sm"),
-        toggle(null, "print", false, (v) => (s.print = v), "Print difficulty")),
+        toggle(null, "eye", false, (v) => (s.print = v), "Show difficulty")),
       h("div.row", { style: { marginTop: ".5rem" } },
-        h("input.box.mono", { type: "number", min: 0, placeholder: "Pairs", style: { width: "7em" }, oninput: (e) => (s.n = e.target.value) }),
+        h("label.row", h("input.box.mono", { type: "number", min: 0, value: "24", title: "Pairs", style: { width: "6em" }, oninput: (e) => (s.n = e.target.value) }), h("span.soft", "Pairs")),
         seg([{ value: "sequence", icon: "arrow-right-long", title: "Sequence" }, { value: "random", icon: "shuffle", title: "Random" }], "sequence",
           (v) => { s.mode = v; drawSeq(); })),
       seqBox),
@@ -109,7 +134,8 @@ export function createDialog() {
       btn("btn solid", "check", null, "Create", async () => {
         try {
           const subjects = s.mode === "sequence" ? s.seq : [...s.pick];
-          const r = await api.post("/api/packets", { name: s.name, level: s.level, difficulty: s.difficulty, print_difficulty: s.print,
+          if (!s.name.trim()) { err.hidden = false; err.textContent = "Name needed"; return; }
+          const r = await api.post("/api/packets", { name: s.name, difficulty: s.difficulty, print_difficulty: s.print,
             preload: { n: Number(s.n) || 0, mode: s.mode, subjects } });
           d.close();
           location.hash = `#/p/${r.id}`;

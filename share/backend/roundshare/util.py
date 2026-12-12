@@ -123,8 +123,8 @@ DEFAULT_SETTINGS = {
     "review_daily_site": 20,
     # Every model the site can call, with its free-tier limits (edit in the admin dashboard).
     "ai_models": {
-        "gemma-4-31b-it": dict(provider="google", rpm=30, tpm=16000, rpd=14400, tpd=0, vision=True,
-                               reasoning="low"),
+        "gemma-4-31b-it": dict(provider="google", rpm=30, tpm=16000, rpd=14400, tpd=0, vision=True, reasoning=""),
+        "gemma-4-26b-a4b-it": dict(provider="google", rpm=30, tpm=16000, rpd=14400, tpd=0, vision=True, reasoning=""),
         "openai/gpt-oss-120b": dict(GROQ, vision=False, reasoning="low"),
         "openai/gpt-oss-20b": dict(GROQ, vision=False, reasoning="low"),
         "qwen/qwen3.8-27b": dict(GROQ, vision=True, reasoning="none"),
@@ -133,8 +133,10 @@ DEFAULT_SETTINGS = {
         "gemini-4-hydrogen": dict(provider="google", rpm=5, tpm=250000, rpd=20, tpd=0, vision=True,
                                   reasoning="high"),
     },
-    "ai_order_check": ["gemma-4-31b-it", "openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"],
-    "ai_order_visual": ["gemma-4-31b-it", "qwen/qwen3.8-27b"],
+    # Groq first: it answers in about a second and streams; Gemma on the Gemini API thinks
+    # silently for about a minute before its first word (measured December 2026).
+    "ai_order_check": ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b", "gemma-4-31b-it", "gemma-4-26b-a4b-it"],
+    "ai_order_visual": ["qwen/qwen3.8-27b", "gemma-4-31b-it", "gemma-4-26b-a4b-it"],
     "ai_model_classify": "gemini-decision-1",
     "ai_model_review": "gemini-4-hydrogen",
     # Allowances (free tiers, checked December 2026) and the fraction at which each guard trips.
@@ -156,26 +158,28 @@ DEFAULT_SETTINGS = {
 }
 
 
+_SETTINGS = {"at": 0.0, "db": None, "v": None}
+
+
+def all_settings(db):
+    """All settings (defaults overlaid with stored values), cached in this process for 30 s."""
+    import time
+    if _SETTINGS["v"] is None or _SETTINGS["db"] is not db or time.time() - _SETTINGS["at"] > 30:
+        out = dict(DEFAULT_SETTINGS)
+        for r in db.all("SELECT key, value FROM settings"):
+            try:
+                out[r["key"]] = json.loads(r["value"])
+            except ValueError:
+                out[r["key"]] = r["value"]
+        _SETTINGS.update(at=time.time(), db=db, v=out)
+    return _SETTINGS["v"]
+
+
 def get_setting(db, key):
-    row = db.one("SELECT value FROM settings WHERE key = ?", key)
-    if row is None:
-        return DEFAULT_SETTINGS.get(key)
-    try:
-        return json.loads(row["value"])
-    except ValueError:
-        return row["value"]
+    return all_settings(db).get(key)
 
 
 def set_setting(db, key, value):
     db.run("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
            key, json.dumps(value))
-
-
-def all_settings(db):
-    out = dict(DEFAULT_SETTINGS)
-    for r in db.all("SELECT key, value FROM settings"):
-        try:
-            out[r["key"]] = json.loads(r["value"])
-        except ValueError:
-            out[r["key"]] = r["value"]
-    return out
+    _SETTINGS["v"] = None

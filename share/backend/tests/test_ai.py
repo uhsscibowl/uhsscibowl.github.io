@@ -35,7 +35,7 @@ def test_check_streams_and_saves(db, monkeypatch):
 
     def fake_call(model, m, system, user, image=None, temperature=0.2, max_tokens=1500, on_text=None):
         calls.append(model)
-        if model == "gemma-4-31b-it":
+        if model == "openai/gpt-oss-120b":
             raise ai.ModelFailed("429")
         for i in range(0, len(REPLY), 7):
             if on_text:
@@ -47,7 +47,7 @@ def test_check_streams_and_saves(db, monkeypatch):
                                                               "difficulty": "Mid DE", "neg_bait": 0.15})
     st = ai.run_check("q1aaaaaa", 1, "job")
     assert st["done"] and not st["error"]
-    assert calls[:2] == ["gemma-4-31b-it", "openai/gpt-oss-120b"]
+    assert calls[:2] == ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
     row = db.one("SELECT * FROM questions WHERE id = 'q1aaaaaa'")
     assert row["check_verdict"] == "Major Issues" and json.loads(row["check_also_accept"]) == ["2.02"]
     assert row["check_type"] == "BONUS" and row["check_subcategory"] == "Mechanics" and row["check_neg_bait"] == 0.15

@@ -4,14 +4,18 @@ import { state } from "./app.js";
 import { btn, clear, dialog, download, fail, h, icon, seg } from "./dom.js";
 import { settingsControls } from "./settings.js";
 
-const WARN = {
-  tu_tu: (w) => w.labels.join(" → "), b_b: (w) => w.labels.join(" → "), subject: (w) => w.labels.join(" → "),
-  empty: (w) => [icon("file"), ` ${w.count}`], major: (w) => [h("span.badge.major", "!!"), ` ${w.count}`],
-  unchecked: (w) => [h("span.badge"), ` ${w.count}`], many_items: (w) => [icon("list-ol"), " > 9 · ", w.count],
+// Pairing problems are listed under "Invalid packet order"; counts (unchecked, major issues, empty,
+// long lists) are separate pills with tooltips.
+const ORDER = new Set(["tu_tu", "b_b", "subject"]);
+const COUNTS = {
+  unchecked: { title: "Unchecked", body: (w) => [h("span.badge"), ` ${w.count}`] },
+  major: { title: "Major Issues", body: (w) => [h("span.badge.major", "!!"), ` ${w.count}`] },
+  empty: { title: "Empty questions", body: (w) => [icon("file"), ` ${w.count}`] },
+  many_items: { title: "Long lists", body: (w) => [icon("list-ol"), ` ${w.count}`] },
 };
 
-export async function exportDialog(packets, unsaved = false) {
-  let format = localStorage.getItem("share.exportFormat") || "pdf";
+export async function exportDialog(packets, unsaved = false, opts = {}) {
+  let format = opts.format || localStorage.getItem("share.exportFormat") || "pdf";
   let csvMode = "combined";
   const overrides = {};
   const warnBox = h("div.col");
@@ -30,7 +34,7 @@ export async function exportDialog(packets, unsaved = false) {
   const csvSeg = seg([{ value: "combined", icon: "file-csv", title: "One file" }, { value: "separate", icon: "copy", title: "Per packet" }], csvMode, (v) => (csvMode = v), "sm");
   csvSeg.hidden = format !== "csv" || packets.length < 2;
   const d = dialog(
-    h("h2", icon("download"), " ", packets.length === 1 ? packets[0].name : `${packets.length}`),
+    h("h2", icon(opts.published ? "bullhorn" : "download"), " ", packets.length === 1 ? packets[0].name : `${packets.length}`),
     unsaved ? h("div.pill.warn", "Unsaved changes") : null,
     h("div.row",
       seg([{ value: "pdf", icon: "file-pdf", label: "PDF" }, { value: "tex", icon: "file-code", label: "TeX" }, { value: "csv", icon: "file-csv", label: "CSV" }],
@@ -45,11 +49,17 @@ export async function exportDialog(packets, unsaved = false) {
   clear(settingsBox, settingsControls({ ...state.me.prefs }, (k, v) => (overrides[k] = v)));
   try {
     const { warnings } = await api.post("/api/export/check", { packet_ids: packets.map((p) => p.id) });
-    if (warnings.length) {
-      clear(warnBox, h("b", "Invalid packet order"), warnings.map((pw) => h("div.col",
-        packets.length > 1 ? h("span.soft", pw.name) : null,
-        h("div.row", pw.warnings.map((w) => h("span.pill.sm.warn", ...[WARN[w.code]?.(w) ?? w.code].flat()))))));
-      go.title = "Download anyway";
-    }
+    const rows = warnings.map((pw) => {
+      const order = pw.warnings.filter((w) => ORDER.has(w.code));
+      const counts = pw.warnings.filter((w) => COUNTS[w.code]);
+      if (!order.length && !counts.length) return null;
+      return h("div.warnset",
+        packets.length > 1 ? h("b", pw.name) : null,
+        order.length ? h("div.col", h("span.label", "Invalid packet order"),
+          h("div.row", order.map((w) => h("span.pill.sm.warn", w.labels.join(" → "))))) : null,
+        counts.length ? h("div.row", counts.map((w) => h("span.pill.sm", { title: COUNTS[w.code].title }, ...COUNTS[w.code].body(w)))) : null);
+    }).filter(Boolean);
+    clear(warnBox, rows);
+    if (rows.length) go.title = "Download anyway";
   } catch (e) { fail(e); }
 }

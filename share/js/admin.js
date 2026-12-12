@@ -1,6 +1,6 @@
 // Admin dashboard (spec §12): schools, captains, people, community packets, limits, meters, AI settings.
 import { api } from "./api.js";
-import { ask, btn, clear, confirm, fail, h, icon, seg, showCode, toast } from "./dom.js";
+import { ask, btn, clear, confirm, fail, h, icon, seg, shake, showCode, toast } from "./dom.js";
 
 const GIB = 1024 ** 3;
 
@@ -8,47 +8,77 @@ export async function adminScreen(panel) {
   const s = await api.get("/api/admin");
   const reload = () => adminScreen(panel);
   const act = (fn) => async (...a) => { try { await fn(...a); reload(); } catch (e) { fail(e); } };
-  const schoolSel = (cur, onChange) => h("select.box", { onchange: (e) => onChange(Number(e.target.value)) },
-    h("option", { value: "" }, "–"), s.schools.filter((x) => x.active).map((x) => h("option", { value: x.id, selected: x.id === cur }, x.name)));
+  const schoolSel = (cur, onChange, blank = "–") => h("select.box", { title: "School", onchange: (e) => onChange(Number(e.target.value) || null) },
+    h("option", { value: "" }, blank), s.schools.filter((x) => x.active).map((x) => h("option", { value: x.id, selected: x.id === cur }, x.name)));
   const schoolName = (id) => s.schools.find((x) => x.id === id)?.name || "–";
+  const GRADES = ["", "6", "7", "8", "9", "10", "11", "12", "unc"];
+  const gradeSel = (p) => h("select.box", { title: "Grade", onchange: async (e) => {
+    try { await api.patch(`/api/people/${p.id}`, { grade: e.target.value || null }); toast("Saved", "ok", 900); } catch (er) { fail(er); }
+  } }, GRADES.map((g) => h("option", { value: g, selected: (p.grade || "") === g }, g || "–")));
+  const newGrade = () => h("select.box", { title: "Grade" }, GRADES.map((g) => h("option", { value: g }, g || "–")));
+  const ib = (ic, title, fn) => btn("btn flat sm icon fw", ic, null, title, fn);   // fixed-width icon buttons
+  const USER = /^[a-z]{3,10}$/, DISCORD = /^[a-z0-9_.]{2,32}$/;
 
   // schools
   const newSchool = h("input.box", { placeholder: "School" });
+  let newLevel = "HS";
   const schools = h("section.section", h("h3", icon("school"), "Schools"),
     h("table.grid", h("tbody", s.schools.map((x) => h("tr", { style: x.active ? null : { opacity: ".55" } },
-      h("td", h("b", x.name)), h("td.n", { title: "Members" }, icon("users"), " ", x.people), h("td.n", { title: "Packets" }, icon("layer-group"), " ", x.packets),
+      h("td", h("b", x.name)),
+      h("td", seg([{ value: "HS", label: "HS" }, { value: "MS", label: "MS" }], x.level || "HS", act((v) => api.patch(`/api/admin/schools/${x.id}`, { level: v })), "sm")),
+      h("td.n", { title: "Members" }, icon("users"), " ", x.people), h("td.n", { title: "Packets" }, icon("layer-group"), " ", x.packets),
       h("td.n",
-        btn("btn flat sm icon", "pen", null, "Rename", act(async () => { const n = await ask(null, "School", x.name); if (n) await api.patch(`/api/admin/schools/${x.id}`, { name: n }); })),
-        btn("btn flat sm icon", x.active ? "power-off" : "rotate-left", null, x.active ? "Deactivate" : "Reactivate", act(() => api.patch(`/api/admin/schools/${x.id}`, { active: !x.active }))),
-        !x.people && !x.packets ? btn("btn flat sm icon", "trash", null, "Delete", act(async () => { if (await confirm(`Delete ${x.name}?`)) await api.del(`/api/admin/schools/${x.id}`); })) : null))))),
-    h("div.row", newSchool, btn("btn solid icon", "plus", null, "Add school", act(async () => { if (newSchool.value.trim()) await api.post("/api/admin/schools", { name: newSchool.value }); }))));
+        ib("pen", "Rename", act(async () => { const n = await ask(null, "School", x.name); if (n) await api.patch(`/api/admin/schools/${x.id}`, { name: n }); })),
+        ib(x.active ? "power-off" : "rotate-left", x.active ? "Deactivate" : "Reactivate", act(() => api.patch(`/api/admin/schools/${x.id}`, { active: !x.active }))),
+        !x.people && !x.packets ? ib("trash", "Delete", act(async () => { if (await confirm(`Delete ${x.name}?`)) await api.del(`/api/admin/schools/${x.id}`); })) : null))))),
+    h("div.row", newSchool, seg([{ value: "HS", label: "HS" }, { value: "MS", label: "MS" }], "HS", (v) => (newLevel = v), "sm"),
+      btn("btn solid icon", "plus", null, "Add school", (e) => {
+        if (!newSchool.value.trim()) { shake(e.currentTarget); return; }
+        return act(() => api.post("/api/admin/schools", { name: newSchool.value, level: newLevel }))();
+      })));
+
+  const personActions = (p, captain) => [
+    ib("pen", "Rename", act(async () => { const n = await ask(null, "Username", p.username); if (n) await api.patch(`/api/people/${p.id}`, { username: n.toLowerCase() }); })),
+    captain ? ib("comment", "Discord", act(async () => { const n = await ask(null, "Discord", p.discord || ""); if (n) await api.patch(`/api/people/${p.id}`, { discord: n }); })) : null,
+    ib("key", "New code", async () => { if (await confirm("The old code stops working")) { try { showCode((await api.post(`/api/people/${p.id}/code`)).code, p.username); } catch (e) { fail(e); } } }),
+    captain ? ib("user-minus", "Demote", act(async () => { if (await confirm(`Demote ${p.username}?`)) await api.post(`/api/admin/people/${p.id}/demote`); })) : null,
+    p.school_id ? ib("door-open", "Remove", act(async () => { if (await confirm(`Remove ${p.username}?`)) await api.post(`/api/people/${p.id}/remove`); })) : null,
+    ib("trash", "Delete", act(async () => { if (await confirm(`Delete ${p.username}?`, null, "purple")) await api.del(`/api/people/${p.id}`); })),
+  ];
 
   // captains
   const cu = h("input.box", { placeholder: "Username", size: 10 }), cd = h("input.box", { placeholder: "Discord", size: 14 });
+  const cg = newGrade();
   let cs = null;
   const capSchool = schoolSel(null, (v) => (cs = v));
-  const personActions = (p, captain) => [
-    btn("btn flat sm icon", "pen", null, "Rename", act(async () => { const n = await ask(null, "Username", p.username); if (n) await api.patch(`/api/people/${p.id}`, { username: n.toLowerCase() }); })),
-    captain ? btn("btn flat sm icon", "comment", null, "Discord", act(async () => { const n = await ask(null, "Discord", p.discord || ""); if (n) await api.patch(`/api/people/${p.id}`, { discord: n }); })) : null,
-    btn("btn flat sm icon", "key", null, "New code", async () => { if (await confirm("The old code stops working")) { try { showCode((await api.post(`/api/people/${p.id}/code`)).code, p.username); } catch (e) { fail(e); } } }),
-    captain ? btn("btn flat sm icon", "user-minus", null, "Demote", act(async () => { if (await confirm(`Demote ${p.username}?`)) await api.post(`/api/admin/people/${p.id}/demote`); })) : null,
-    p.school_id ? btn("btn flat sm icon", "door-open", null, "Remove", act(async () => { if (await confirm(`Remove ${p.username}?`)) await api.post(`/api/people/${p.id}/remove`); })) : null,
-    btn("btn flat sm icon", "trash", null, "Delete", act(async () => { if (await confirm(`Delete ${p.username}?`, null, "purple")) await api.del(`/api/people/${p.id}`); })),
-  ];
   const captains = h("section.section", h("h3", icon("star"), "Captains"),
     h("table.grid", h("tbody", s.captains.map((p) => h("tr", h("td", h("b", p.username)), h("td", schoolName(p.school_id)),
-      h("td.mono.soft", p.discord || ""), h("td.n", personActions(p, true)))))),
-    h("div.row", capSchool, cu, cd, btn("btn solid icon", "plus", null, "Add captain", async () => {
-      try { const r = await api.post("/api/admin/captains", { school_id: cs, username: cu.value.trim().toLowerCase(), discord: cd.value.trim() }); showCode(r.code, cu.value); reload(); }
-      catch (e) { fail(e); }
+      h("td.mono.soft", p.discord || ""), h("td", gradeSel(p)), h("td.n", personActions(p, true)))))),
+    h("div.row", capSchool, cu, cd, cg, btn("btn solid icon", "plus", null, "Add captain", async (e) => {
+      const u = cu.value.trim().toLowerCase(), d = cd.value.trim().toLowerCase();
+      if (!cs || !USER.test(u) || !DISCORD.test(d)) { shake(e.currentTarget); return; }
+      try { const r = await api.post("/api/admin/captains", { school_id: cs, username: u, discord: d, grade: cg.value || null }); showCode(r.code, u); reload(); }
+      catch (er) { fail(er); }
     })));
 
-  const free = h("section.section", h("h3", icon("user"), "No school"),
-    s.free.length ? h("table.grid", h("tbody", s.free.map((p) => h("tr", h("td", h("b", p.username)), h("td", schoolSel(null, act((v) => api.post(`/api/admin/people/${p.id}/move`, { school_id: v })))),
-      h("td.n", personActions(p, false)))))) : h("span.soft", "∅"));
+  // students (in a school or free-floating)
+  const su = h("input.box", { placeholder: "Username", size: 10 });
+  const sg = newGrade();
+  let ss = null;
+  const students = h("section.section", h("h3", icon("user"), "Students"),
+    s.students.length ? h("table.grid", h("tbody", s.students.map((p) => h("tr",
+      h("td", h("b", p.username)),
+      h("td", schoolSel(p.school_id, act((v) => v ? api.post(`/api/admin/people/${p.id}/move`, { school_id: v }) : api.post(`/api/people/${p.id}/remove`)), "No school")),
+      h("td", gradeSel(p)), h("td.n", personActions(p, false)))))) : null,
+    h("div.row", schoolSel(null, (v) => (ss = v), "No school"), su, sg, btn("btn solid icon", "plus", null, "Add student", async (e) => {
+      const u = su.value.trim().toLowerCase();
+      if (!USER.test(u)) { shake(e.currentTarget); return; }
+      try { const r = await api.post("/api/admin/people", { school_id: ss, username: u, grade: sg.value || null }); showCode(r.code, u); reload(); }
+      catch (er) { fail(er); }
+    })));
 
   const deleted = s.deleted.length ? h("section.section", h("h3", icon("user-slash"), "Deleted"), h("div.row", s.deleted.map((p) =>
-    h("span.pill", p.username, btn("btn flat sm icon", "rotate-left", null, "Undelete", async () => {
+    h("span.pill", p.username, ib("rotate-left", "Undelete", async () => {
       try { showCode((await api.post(`/api/people/${p.id}/undelete`)).code, p.username); reload(); } catch (e) { fail(e); }
     }))))) : null;
 
@@ -118,6 +148,6 @@ export async function adminScreen(panel) {
   const code = h("section.section", h("h3", icon("key"), "Admin code"),
     btn("btn", "rotate", null, "Rotate", async () => { if (await confirm("The old code stops working")) { try { showCode((await api.post("/api/admin/code")).code); } catch (e) { fail(e); } } }));
 
-  clear(panel, h("div.sections", schools, captains, free, deleted, community, usage, ai, aiSettings, limits, code));
+  clear(panel, h("div.sections", schools, captains, students, deleted, community, usage, ai, aiSettings, limits, code));
   void seg;
 }

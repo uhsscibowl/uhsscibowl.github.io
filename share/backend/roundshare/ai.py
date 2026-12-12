@@ -37,23 +37,44 @@ def global_tokens(db):
     return r["t"]
 
 
-def budget_state(db, person_id, visual=False):
-    """What the ✨ button should show: remaining fraction and why it is disabled, if it is."""
-    s = all_settings(db)
-    u = person_usage(db, person_id)
-    limit = s["ai_user_daily_tokens"]
-    left = max(0.0, 1 - u["tokens"] / limit) if limit else 0.0
-    state = {"left": round(left, 3), "reason": None, "wait": 0}
+def status(db, person_id, captain=False):
+    """The ✨ button's state and the packet-review state, in one round trip:
+    {"budget": {left, reason, wait, visual}, "review": None | "mine" | "site"}."""
+    st = all_settings(db)
+    day = pt_day()
+    mine, total, models, rv_mine, rv_site = db.many([
+        ("SELECT tokens, last_check_at FROM ai_usage WHERE person_id = ? AND day = ?", (person_id, day)),
+        ("SELECT COALESCE(SUM(tokens), 0) AS t FROM ai_usage WHERE day = ?", (day,)),
+        ("SELECT model, requests, tokens FROM ai_model_usage WHERE day = ?", (day,)),
+        ("SELECT COUNT(*) AS n FROM packet_reviews WHERE requested_by = ? AND day = ? AND status != 'failed'", (person_id, day)),
+        ("SELECT COUNT(*) AS n FROM packet_reviews WHERE day = ? AND status != 'failed'", (day,)),
+    ])
+    u = mine[0] if mine else {"tokens": 0, "last_check_at": None}
+    usage = {r["model"]: r for r in models}
+    pace = pace_state()
+    free = lambda order: any(model_free(st, m, 0, pace, usage)[0] or model_free(st, m, 0, pace, usage)[1] for m in order)
+    limit = st["ai_user_daily_tokens"]
+    b = {"left": round(max(0.0, 1 - u["tokens"] / limit), 3) if limit else 0.0, "reason": None, "wait": 0}
     last = parse_iso(u["last_check_at"])
-    if u["tokens"] >= limit or global_tokens(db) >= s["ai_global_daily_tokens"]:
-        state["reason"] = "budget"
+    if u["tokens"] >= limit or total[0]["t"] >= st["ai_global_daily_tokens"]:
+        b["reason"] = "budget"
     elif last and (now() - last).total_seconds() < 60:
-        state["reason"] = "minute"
-        state["wait"] = int(60 - (now() - last).total_seconds()) + 1
-    elif not any_model_free(db, s, s["ai_order_check"]):
-        state["reason"] = "budget"
-    state["visual"] = any_model_free(db, s, s["ai_order_visual"])
-    return state
+        b["reason"] = "minute"
+        b["wait"] = int(60 - (now() - last).total_seconds()) + 1
+    elif not free(st["ai_order_check"]):
+        b["reason"] = "budget"
+    b["visual"] = free(st["ai_order_visual"])
+    review = None
+    if captain:
+        if rv_site[0]["n"] >= st["review_daily_site"] or not free([st["ai_model_review"]]):
+            review = "site"
+        elif rv_mine[0]["n"] >= 1:
+            review = "mine"
+    return {"budget": b, "review": review}
+
+
+def budget_state(db, person_id, visual=False):
+    return status(db, person_id)["budget"]
 
 
 def charge(db, person_id, tokens, check=False):
@@ -70,11 +91,30 @@ def mark_check_started(db, person_id):
 
 
 # ------------------------------------------------------------ per-model pacing
-def model_day(db, model):
-    s = all_settings(db)
-    m = s["ai_models"].get(model, {})
-    return db.one("SELECT * FROM ai_model_usage WHERE provider = ? AND model = ? AND day = ?",
-                  m.get("provider", "?"), model, pt_day()) or {"requests": 0, "tokens": 0}
+# Per-minute tallies and cool-downs for every model live in one shared-Dict entry, so a status
+# check is one Dict read; it is written only when a request starts, finishes or is refused.
+_PACE_LOCK = threading.Lock()
+
+
+def pace_state():
+    return shared.get("ai:pace") or {}
+
+
+def pace_add(model, tokens=0, start=False, cool=0):
+    with _PACE_LOCK:
+        st = pace_state()
+        e = st.setdefault(model, {"ev": [], "cool": 0})
+        t = time.time()
+        e["ev"] = [x for x in e["ev"] if x[0] > t - 60]
+        if start or tokens:
+            e["ev"].append([t, int(tokens), 1 if start else 0])
+        if cool:
+            e["cool"] = t + cool
+        shared.put("ai:pace", st, 3600)
+
+
+def day_usage(db):
+    return {r["model"]: r for r in db.all("SELECT model, requests, tokens FROM ai_model_usage WHERE day = ?", pt_day())}
 
 
 def record_model(db, model, tokens, limits=None):
@@ -84,29 +124,33 @@ def record_model(db, model, tokens, limits=None):
            "ON CONFLICT(provider, model, day) DO UPDATE SET requests = requests + 1, tokens = tokens + excluded.tokens, "
            "last_limits = COALESCE(excluded.last_limits, last_limits)", prov, model, pt_day(), int(tokens),
            jdump(limits) if limits else None)
-    shared.incr_window(f"tpm:{model}", int(tokens))
+    pace_add(model, tokens=tokens)
 
 
-def model_free(db, s, model, est=0):
+def model_free(s, model, est, pace, usage):
     """(usable now, seconds to wait for the minute window) for one model."""
     m = s["ai_models"].get(model)
     if not m or not key_for(m["provider"]):
         return False, 0
-    if shared.get(f"cool:{model}"):
+    e = pace.get(model) or {"ev": [], "cool": 0}
+    t = time.time()
+    if e.get("cool", 0) > t:
         return False, 0
     g = s["guards"].get("ai", 0.95)
-    d = model_day(db, model)
+    d = usage.get(model) or {"requests": 0, "tokens": 0}
     if (m.get("rpd") and d["requests"] >= g * m["rpd"]) or (m.get("tpd") and d["tokens"] + est > g * m["tpd"]):
         return False, 0
-    toks, reqs = shared.incr_window(f"tpm:{model}", 0)
-    _, starts = shared.incr_window(f"rpm:{model}", 0)
+    recent = [x for x in e["ev"] if x[0] > t - 60]
+    toks, starts = sum(x[1] for x in recent), sum(x[2] for x in recent)
     if (m.get("tpm") and toks + est > g * m["tpm"]) or (m.get("rpm") and starts >= g * m["rpm"]):
         return False, 10
     return True, 0
 
 
-def any_model_free(db, s, order):
-    return any(model_free(db, s, m)[0] or model_free(db, s, m)[1] for m in order)
+def minute_tally(model):
+    e = pace_state().get(model) or {"ev": []}
+    recent = [x for x in e["ev"] if x[0] > time.time() - 60]
+    return sum(x[1] for x in recent), sum(x[2] for x in recent)
 
 
 def key_for(provider):
@@ -117,27 +161,34 @@ def pick(db, order, est, wait_first=10):
     """First usable model in `order`.  Before falling back from the first model, wait up to
     `wait_first` seconds for its minute window to clear."""
     s = all_settings(db)
+    usage = day_usage(db)
     for i, model in enumerate(order):
-        ok, wait = model_free(db, s, model, est)
+        ok, wait = model_free(s, model, est, pace_state(), usage)
         if not ok and wait and i == 0:
             deadline = time.time() + wait_first
             while time.time() < deadline and not ok:
                 time.sleep(1)
-                ok, _ = model_free(db, s, model, est)
+                ok, _ = model_free(s, model, est, pace_state(), usage)
         if ok:
-            shared.incr_window(f"rpm:{model}", 1)
+            pace_add(model, start=True)
             return model, s["ai_models"][model]
     raise Exhausted()
 
 
 # ------------------------------------------------------------ provider calls
+_QUIRKS = {}
+
+
 def _flags(model):
-    return shared.get(f"quirks:{model}") or {}
+    if model not in _QUIRKS:
+        _QUIRKS[model] = shared.get(f"quirks:{model}") or {}
+    return _QUIRKS[model]
 
 
 def _set_flag(model, k):
-    f = _flags(model)
+    f = dict(_flags(model))
     f[k] = True
+    _QUIRKS[model] = f
     shared.put(f"quirks:{model}", f, 7 * 86400)
 
 
@@ -179,7 +230,7 @@ def _adapt(model, status, text):
 def _raise_for(model, r):
     if r.status_code == 429:
         ra = r.headers.get("retry-after")
-        shared.put(f"cool:{model}", True, min(int(float(ra)) if ra and ra.replace(".", "").isdigit() else 30, 3600))
+        pace_add(model, cool=min(int(float(ra)) if ra and ra.replace(".", "").isdigit() else 30, 3600))
         raise ModelFailed("429")
     if r.status_code >= 400:
         raise ModelFailed(f"{r.status_code}: {r.text[:300]}")
@@ -366,7 +417,13 @@ def run_check(qid, person_id, job):
         s = all_settings(db)
         image = storage.image_for_ai(db, q["image"]) if q["kind"] == "VISUAL" and q.get("image") else None
         cls = {}
-        t = threading.Thread(target=lambda: cls.update(classify(db, q, user) or {}), daemon=True)
+
+        def run_classify():   # its pills appear as soon as it answers, before the feedback
+            cls.update(classify(db, q, user) or {})
+            if cls:
+                state["class"] = cls
+                put(True)
+        t = threading.Thread(target=run_classify, daemon=True)
         t.start()
         order = s["ai_order_visual"] if q["kind"] == "VISUAL" else s["ai_order_check"]
 
@@ -421,6 +478,10 @@ def run_check(qid, person_id, job):
         print("check failed:", repr(e))
     state["done"] = True
     put(True)
+    try:
+        db.run("UPDATE questions SET check_started_at = NULL WHERE id = ?", qid)
+    except Exception:
+        pass
     return state
 
 
@@ -435,7 +496,7 @@ def classify(db, q, user):
     m = s["ai_models"].get(model)
     if not m or not key_for("google"):
         return None
-    ok, _ = model_free(db, s, model, 1500)
+    ok, _ = model_free(s, model, 1500, pace_state(), day_usage(db))
     if not ok:
         return None
     tpl = prompts.get().classify
@@ -454,7 +515,7 @@ def classify(db, q, user):
     try:
         r = httpx.post(f"{GOOGLE}/decisions", json=body, headers={"x-goog-api-key": key_for("google")}, timeout=30)
         if r.status_code == 429:
-            shared.put(f"cool:{model}", True, 60)
+            pace_add(model, cool=60)
             return None
         r.raise_for_status()
         d = r.json()
@@ -601,17 +662,7 @@ def run_review(review_id, packet_id, visible_ids):
 
 
 def review_state(db, me_id):
-    s = all_settings(db)
-    day = pt_day()
-    mine = db.one("SELECT COUNT(*) AS n FROM packet_reviews WHERE requested_by = ? AND day = ? AND status != 'failed'",
-                  me_id, day)["n"]
-    site = db.one("SELECT COUNT(*) AS n FROM packet_reviews WHERE day = ? AND status != 'failed'", day)["n"]
-    if site >= s["review_daily_site"] or not model_free(db, s, s["ai_model_review"])[0] and not \
-            model_free(db, s, s["ai_model_review"])[1]:
-        return "site"
-    if mine >= 1:
-        return "mine"
-    return None
+    return status(db, me_id, captain=True)["review"]
 
 
 def b64(data):

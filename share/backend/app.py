@@ -1,7 +1,10 @@
 """Modal app for the roundshare backend.
 
     modal deploy share/backend/app.py          (CI does this on every push that touches the project)
-    modal run share/backend/ci.py::selftest    (the tests, with a PDF compile, in the same image; CI runs it first)
+    modal run share/backend/ci.py::selftest    (the tests, with PDF compiles, in the TeX image; CI runs it first)
+
+Two images: a slim one (no TeX) for the web API and background jobs, so containers start in
+a second or two, and a TeX Live image used only by `tex_compile`.
 """
 from pathlib import Path
 
@@ -11,26 +14,29 @@ HERE = Path(__file__).resolve().parent
 DOCS = HERE.parent / "docs"
 APP_NAME = "roundshare"
 
+PIP = ["fastapi[standard]==0.115.*", "httpx==0.28.*", "pillow==11.*", "pytest==8.*"]
 TEX = ["texlive-latex-base", "texlive-latex-recommended", "texlive-latex-extra", "texlive-fonts-recommended",
        "texlive-fonts-extra", "texlive-science", "texlive-pictures", "texlive-plain-generic", "latexmk", "qpdf",
        "lmodern", "cm-super"]
 
-image = (
-    # Debian trixie: TeX Live 2024 (ScienceBowl.cls needs expl3 from 2023 or later)
-    modal.Image.from_registry("python:3.12-slim-trixie")
-    .apt_install(*TEX)
-    .pip_install("fastapi[standard]==0.115.*", "httpx==0.28.*", "pillow==11.*", "pytest==8.*")
-    .env({"ROUNDSHARE_DATA": "/data", "PYTHONPATH": "/root"})
-    .add_local_dir(HERE / "roundshare", "/root/roundshare", ignore=["__pycache__"])
-    .add_local_dir(HERE / "tests", "/root/tests", ignore=["__pycache__"])
-    .add_local_file(HERE / "ScienceBowl.py", "/root/ScienceBowl.py")
-    .add_local_file(HERE / "ScienceBowl.cls", "/root/ScienceBowl.cls")
-    .add_local_file(DOCS / "AIPrompts.md", "/root/docs/AIPrompts.md")
-    .add_local_file(DOCS / "Subcategories.json", "/root/docs/Subcategories.json")
-    .add_local_file(HERE / "app.py", "/root/app.py")   # so ci.py and manage.py can import it remotely
-)
 
-app = modal.App(APP_NAME, image=image)
+def with_code(img):
+    return (img.env({"ROUNDSHARE_DATA": "/data", "PYTHONPATH": "/root"})
+            .add_local_dir(HERE / "roundshare", "/root/roundshare", ignore=["__pycache__"])
+            .add_local_dir(HERE / "tests", "/root/tests", ignore=["__pycache__"])
+            .add_local_file(HERE / "ScienceBowl.py", "/root/ScienceBowl.py")
+            .add_local_file(HERE / "ScienceBowl.cls", "/root/ScienceBowl.cls")
+            .add_local_file(DOCS / "AIPrompts.md", "/root/docs/AIPrompts.md")
+            .add_local_file(DOCS / "Subcategories.json", "/root/docs/Subcategories.json")
+            .add_local_file(HERE / "app.py", "/root/app.py"))   # so ci.py, manage.py and diag.py import it remotely
+
+
+slim = with_code(modal.Image.debian_slim(python_version="3.12").pip_install(*PIP))
+# Debian trixie: TeX Live 2024 (ScienceBowl.cls needs expl3 from 2023 or later)
+tex = with_code(modal.Image.from_registry("python:3.12-slim-trixie").apt_install(*TEX).pip_install(*PIP))
+image = tex   # the image the CI tests run in
+
+app = modal.App(APP_NAME, image=slim)
 volume = modal.Volume.from_name("roundshare-data", create_if_missing=True)
 state = modal.Dict.from_name("roundshare-state", create_if_missing=True)
 secret = modal.Secret.from_name("roundshare")
@@ -39,8 +45,8 @@ COMMON = dict(volumes={"/data": volume}, secrets=[secret, pepper])
 
 
 def boot():
-    """Wire the Volume and the shared Dict into the backend modules."""
-    from roundshare import shared, storage
+    """Wire the Volume, the shared Dict and the TeX compiler into the backend modules."""
+    from roundshare import exporter, shared, storage
 
     def reload():
         try:
@@ -51,9 +57,12 @@ def boot():
     storage.hooks["commit"] = volume.commit
     storage.hooks["reload"] = reload
     shared.store["dict"] = state
+    exporter.hooks["compile"] = tex_compile.remote
 
 
-@app.function(**COMMON, cpu=0.25, memory=1024, timeout=600, scaledown_window=120)
+# Containers stay warm for 20 minutes after the last request (billed at the small idle
+# reservation below), so a session never waits for a cold start after the first request.
+@app.function(**COMMON, cpu=0.25, memory=512, timeout=600, scaledown_window=1200)
 @modal.concurrent(max_inputs=40)
 @modal.asgi_app()
 def web():
@@ -63,6 +72,13 @@ def web():
     api.jobs["review"] = lambda rid, pid, vis: review_job.spawn(rid, pid, vis)
     api.jobs["precompile"] = lambda pid: precompile_job.spawn(pid)
     return api.app
+
+
+@app.function(image=tex, cpu=1.0, memory=2048, timeout=600, scaledown_window=300)
+def tex_compile(files: dict, mains: list) -> dict:
+    """Compile a TeX project ({path: bytes}); returns {main: pdf bytes}."""
+    from roundshare import exporter
+    return exporter.compile_files(files, mains)
 
 
 @app.function(**COMMON, cpu=0.125, memory=512, timeout=600)
@@ -79,7 +95,7 @@ def review_job(review_id: int, packet_id: int, visible: list):
     ai.run_review(review_id, packet_id, visible)
 
 
-@app.function(**COMMON, cpu=0.5, memory=1024, timeout=600)
+@app.function(**COMMON, cpu=0.25, memory=512, timeout=600)
 def precompile_job(packet_id: int):
     boot()
     from roundshare import api

@@ -236,9 +236,11 @@
 % Optional, written just before \Packet; each applies to the next packet only.
 %   \PacketContacts{name1, name2}   Discord usernames (already TeX-escaped)
 %   \PacketDifficulty{Mid DE}       printed only when given
-\def\@packetcontacts{}\def\@packetdifficulty{}
+%   \PacketDate{December 12, 2026}  printed only when given
+\def\@packetcontacts{}\def\@packetdifficulty{}\def\@packetdate{}
 \newcommand{\PacketContacts}[1]{\gdef\@packetcontacts{#1}}
 \newcommand{\PacketDifficulty}[1]{\gdef\@packetdifficulty{#1}}
+\newcommand{\PacketDate}[1]{\gdef\@packetdate{#1}}
 \ExplSyntaxOn
 \seq_new:N \l__sb_contacts_seq
 \cs_new_protected:Npn \sb@printcontacts
@@ -273,6 +275,9 @@
         {\fontsize{17}{22}\selectfont\color{sbblue}\@packettitle\par}
         \vspace{6pt}
         {\color{sbpurpletint}\rule{0.6\linewidth}{1.2pt}}
+        \ifx\@packetdate\@empty\else
+            \par\vspace{2pt}{\small\color{sbinksoft}\@packetdate\par}
+        \fi
         \ifx\@packetdifficulty\@empty\else
             \par\vspace{2pt}{\small\color{sbinksoft}\@difficultyname: \@packetdifficulty\par}
         \fi
@@ -284,7 +289,7 @@
         \fi
     \end{center}
     \vspace{4pt}%
-    \gdef\@packetcontacts{}\gdef\@packetdifficulty{}%
+    \gdef\@packetcontacts{}\gdef\@packetdifficulty{}\gdef\@packetdate{}%
 }
 
 % \compile{} builds every packet; \compile{RR1} or \compile{RR1, RR2, Finals}
