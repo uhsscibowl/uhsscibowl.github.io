@@ -52,6 +52,16 @@ export async function exportDialog(packets, unsaved = false, opts = {}) {
       try { const r = await api.put("/api/me/prefs", { prefs: { ...state.me.prefs, ...overrides } }); state.me.prefs = r.prefs; toast("Saved", "ok", 1200); }
       catch (e) { fail(e); }
     })));
+  go.hidden = true;
+  const n = await fillProblems(warnBox, packets);
+  go.hidden = false;
+  if (n) go.title = "Download anyway";
+}
+
+/** The packets' problems (pairing order, unchecked, major issues, empty, long lists) into `box`, with a
+ *  spinner until they load.  Resolves to the number of packets with problems.  Used before downloading and publishing. */
+export async function fillProblems(box, packets) {
+  clear(box, h("span.bigspin.sm", h("i.fa-solid.fa-spinner")));
   try {
     const { warnings } = await api.post("/api/export/check", { packet_ids: packets.map((p) => p.id) });
     const rows = warnings.map((pw) => {
@@ -64,7 +74,7 @@ export async function exportDialog(packets, unsaved = false, opts = {}) {
           h("div.row", order.map((w) => h("span.pill.sm.warn", w.labels.join(" → "))))) : null,
         counts.length ? h("div.row", counts.map((w) => h("span.pill.sm", { title: COUNTS[w.code].title }, ...COUNTS[w.code].body(w)))) : null);
     }).filter(Boolean);
-    clear(warnBox, rows);
-    if (rows.length) go.title = "Download anyway";
-  } catch (e) { fail(e); }
+    clear(box, rows);
+    return rows.length;
+  } catch (e) { clear(box); fail(e); return 0; }
 }

@@ -95,7 +95,7 @@ export async function peopleScreen(panel) {
           } else toast(errText(e), "bad");
         }
       })), err,
-      h("div.row", btn("btn sm", "graduation-cap", "unc", "Remove unc", async () => {
+      h("div.row", btn("btn icon", "person-cane", null, "Remove unc", async () => {
         if (!(await confirm("Remove unc?"))) return;
         try { const x = await api.post("/api/school/remove-unc"); toast(`−${x.removed}`, "ok"); reload(); } catch (e) { fail(e); }
       })));

@@ -33,7 +33,11 @@ export async function packetsScreen(panel) {
     clear(bulkBar, ps.length ? [
       h("span.pill.sm", icon("check"), String(ps.length)),
       btn("btn icon", "download", null, "Export", async () => (await import("./exportdlg.js")).exportDialog(ps)),
-      mine && ps.some((p) => !p.published_at) ? btn("btn icon", "bullhorn", null, "Publish", () => bulk("publish")) : null,
+      mine && ps.some((p) => !p.published_at) ? btn("btn icon", "bullhorn", null, "Publish", async () => {
+        const box = h("div.col"), todo = ps.filter((p) => !p.published_at);
+        const ready = import("./exportdlg.js").then((m) => m.fillProblems(box, todo));
+        if (await confirm(null, h("div.col", h("div.row", todo.map((p) => h("span.pill.sm", p.name))), box), "solid", ready)) return bulk("publish");
+      }) : null,
       mine && ps.some((p) => p.published_at) ? btn("btn icon", "lock-open", null, "Unpublish", async () => {
         if (await confirm("Unpublish to allow editing?")) return bulk("unpublish");
       }) : null,

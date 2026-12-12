@@ -138,13 +138,13 @@ export function dialog(...kids) {
 }
 
 /** Confirm with ✓ / ✕.  `extra` nodes go above the buttons (e.g. "Export first?" buttons). */
-export function confirm(text, extra = null, okClass = "solid") {
+export function confirm(text, extra = null, okClass = "solid", ready = null) {
   return new Promise((res) => {
     let ok = false;
+    const yes = btn("btn icon " + okClass, "check", null, "Confirm", () => { ok = true; d.close(); }, { hidden: !!ready });
     const d = dialog(text ? h("h2", text) : null, extra,
-      h("div.actions",
-        btn("btn icon", "xmark", null, "Cancel", () => d.close()),
-        btn("btn icon " + okClass, "check", null, "Confirm", () => { ok = true; d.close(); })));
+      h("div.actions", btn("btn icon", "xmark", null, "Cancel", () => d.close()), yes));
+    if (ready) ready.then(() => (yes.hidden = false));
     d.addEventListener("close", () => res(ok));
   });
 }

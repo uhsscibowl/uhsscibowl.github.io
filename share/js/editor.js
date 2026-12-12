@@ -1125,11 +1125,14 @@ export class Editor {
     const entries = (this.p.viewers || []).map((e) => ({ ...e }));
     const box = await this.entryPicker(entries, () => {});
     box.hidden = audience !== "chosen";
+    const problems = h("div.col");
+    let pub;
     const d = dialog(h("h2", icon("bullhorn")),
       seg([{ value: "everyone", icon: "globe", label: "Everyone" }, { value: "chosen", icon: "user-check", label: "Chosen" }], audience, (v) => { audience = v; box.hidden = v !== "chosen"; }),
       h("div", { style: { marginTop: "10px" } }, box),
+      this.p.published_at ? null : problems,
       h("div.actions", btn("btn icon", "xmark", null, "Cancel", () => d.close()),
-        btn("btn solid", "bullhorn", null, "Publish", async () => {
+        pub = btn("btn solid", "bullhorn", null, "Publish", async () => {
           if (!this.p.published_at && this.dirty() && !(await confirm("Discard changes?"))) return;
           const first = !this.p.published_at;
           try {
@@ -1139,7 +1142,8 @@ export class Editor {
             if (first) (await import("./exportdlg.js")).exportDialog([this.p], false, { format: "pdf", published: true });
           }
           catch (e) { fail(e); }
-        })));
+        }, { hidden: !this.p.published_at })));
+    if (!this.p.published_at) { await (await import("./exportdlg.js")).fillProblems(problems, [this.p]); pub.hidden = false; }
   }
 
   async unpublish() {

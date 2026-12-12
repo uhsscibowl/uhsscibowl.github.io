@@ -288,7 +288,9 @@ dialog .col + .col { margin-top: 2px; }
 .extras { gap: 2px; }
 .extras .btn.accept i { color: var(--green); }
 .extras .btn.reject i { color: var(--red); }
-.rail li.bonus { padding-left: 1.5em; }
+.rail li { grid-template-columns: 3em 2.1em 1fr auto auto; }
+.rail li > .pill:first-child { justify-self: start; }
+.rail li.bonus > .pill:first-child { margin-left: 1.1em; }
 .check-btn { display: inline-flex; align-items: center; gap: .4em; }
 .check-btn > span { display: inline-flex; }
 .ring { display: block; }
@@ -389,3 +391,4 @@ body.drag-out .drawer .target { padding-block: .7em; border-color: var(--blue); 
 .btn.flat.on { background: var(--purple-tint); }
 .parts > .btn { align-self: flex-start; }
 .sortable-fallback { list-style: none; }
+.bigspin.sm { font-size: 1.2rem; justify-items: start; }

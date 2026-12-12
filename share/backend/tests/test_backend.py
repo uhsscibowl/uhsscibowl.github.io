@@ -45,8 +45,8 @@ def test_tex_round_trip_lossless():
 # ------------------------------------------------------------ prompts
 def test_prompts_assemble_and_fit():
     p = prompts.get()
-    assert "=== HOUSE STYLE ===" in p.check and "=== VERDICT ===" in p.check
-    assert "=== HOUSE STYLE ===" in p.parse and p.parse.rstrip().endswith("(\\\\frac, \\\\ce).")
+    assert "=== FORMATTING RULES ===" in p.check and "=== VERDICT ===" in p.check
+    assert "=== FORMATTING RULES ===" in p.parse and p.parse.rstrip().endswith("(\\\\frac, \\\\ce).")
     assert "Energy: Computing" in p.classify["questions"]["subcategory"]["choices"]
     ok, total = p.check_fits()
     assert ok, total
