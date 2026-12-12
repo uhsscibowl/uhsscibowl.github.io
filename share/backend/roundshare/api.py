@@ -1273,6 +1273,36 @@ def delete_person(pid: int, request: Request):
     return {"ok": True}
 
 
+@app.delete("/api/admin/people/{pid}")
+def purge_person(pid: int, request: Request):
+    """Admin: erase a deleted person for good (test accounts).  Their questions stay, without an author."""
+    require_admin(me_of(request))
+    db = get_db()
+    p = db.one("SELECT * FROM people WHERE id = ?", pid)
+    if not p:
+        raise ApiError(404, "no_person")
+    if not p["deleted_at"]:
+        raise ApiError(409, "not_deleted")
+    with db.tx() as t:
+        t.many([
+            ("DELETE FROM contributors WHERE person_id = ?", (pid,)),
+            ("DELETE FROM ai_usage WHERE person_id = ?", (pid,)),
+            ("DELETE FROM packet_editors WHERE person_id = ?", (pid,)),
+            ("DELETE FROM packet_audience WHERE person_id = ?", (pid,)),
+            ("DELETE FROM packet_reviews WHERE requested_by = ?", (pid,)),
+            ("UPDATE compile_log SET person_id = NULL WHERE person_id = ?", (pid,)),
+            ("UPDATE questions SET author_id = NULL WHERE author_id = ?", (pid,)),
+            ("UPDATE questions SET updated_by = NULL WHERE updated_by = ?", (pid,)),
+            ("UPDATE questions SET checked_by = NULL WHERE checked_by = ?", (pid,)),
+            ("UPDATE deleted_questions SET deleted_by = NULL WHERE deleted_by = ?", (pid,)),
+            ("UPDATE packets SET created_by = NULL WHERE created_by = ?", (pid,)),
+            ("UPDATE tags SET created_by = NULL WHERE created_by = ?", (pid,)),
+            ("UPDATE images SET uploaded_by = NULL WHERE uploaded_by = ?", (pid,)),
+            ("DELETE FROM people WHERE id = ?", (pid,)),
+        ])
+    return {"ok": True}
+
+
 @app.post("/api/people/{pid}/undelete")
 def undelete_person(pid: int, request: Request):
     me = me_of(request)

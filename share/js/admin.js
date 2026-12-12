@@ -40,14 +40,14 @@ export async function adminScreen(panel) {
     async () => { await api.post("/api/admin/schools", { name: name.value.trim(), level }); reload(); });
   };
   const schools = h("section.section", h("h3", icon("school"), "Schools"),
-    h("table.grid", h("tbody", s.schools.map((x) => h("tr", { style: x.active ? null : { opacity: ".55" } },
+    h("div.scrollx", h("table.grid", h("tbody", s.schools.map((x) => h("tr", { style: x.active ? null : { opacity: ".55" } },
       h("td", h("b", x.name)),
       h("td", seg([{ value: "HS", label: "HS" }, { value: "MS", label: "MS" }], x.level || "HS", act((v) => api.patch(`/api/admin/schools/${x.id}`, { level: v })), "sm")),
       h("td.n.nw", { title: "Members" }, icon("users"), " ", x.people), h("td.n.nw", { title: "Packets" }, icon("layer-group"), " ", x.packets),
       h("td.n.acts",
         ib("pen", "Rename", act(async () => { const n = await ask(null, "School", x.name); if (n) await api.patch(`/api/admin/schools/${x.id}`, { name: n }); })),
         ib(x.active ? "power-off" : "rotate-left", x.active ? "Deactivate" : "Reactivate", act(() => api.patch(`/api/admin/schools/${x.id}`, { active: !x.active }))),
-        !x.people && !x.packets ? ib("trash", "Delete", act(async () => { if (await confirm(`Delete ${x.name}?`)) await api.del(`/api/admin/schools/${x.id}`); })) : null))))));
+        !x.people && !x.packets ? ib("trash", "Delete", act(async () => { if (await confirm(`Delete ${x.name}?`)) await api.del(`/api/admin/schools/${x.id}`); })) : null)))))));
   schools.querySelector("h3").append(h("span.grow"), btn("btn solid icon sm", "plus", null, "Add school", addSchool));
 
   const personActions = (p, captain) => [
@@ -74,7 +74,7 @@ export async function adminScreen(panel) {
   };
   const captains = h("section.section", h("h3", icon("star"), "Captains", h("span.grow"), btn("btn solid icon sm", "plus", null, "Add captain", addCaptain)),
     h("div.scrollx", h("table.grid", h("tbody", s.captains.map((p) => h("tr",
-      h("td", h("b", p.username), h("div.sub", schoolName(p.school_id), p.discord ? h("span.mono", " · " + p.discord) : null)), h("td", gradeSel(p)), h("td.n.acts", personActions(p, true))))))));
+      h("td", h("b", p.username), h("div.sub", schoolName(p.school_id)), p.discord ? h("div.sub.mono", p.discord) : null), h("td", gradeSel(p)), h("td.n.acts", personActions(p, true))))))));
 
   // students (in a school or free-floating)
   const addStudent = () => {
@@ -96,7 +96,7 @@ export async function adminScreen(panel) {
   const deleted = s.deleted.length ? h("section.section", h("h3", icon("user-slash"), "Deleted"), h("div.row", s.deleted.map((p) =>
     h("span.pill", p.username, ib("rotate-left", "Undelete", async () => {
       try { showCode((await api.post(`/api/people/${p.id}/undelete`)).code, p.username); reload(); } catch (e) { fail(e); }
-    }))))) : null;
+    }), ib("eraser", "Erase", act(async () => { if (await confirm(`Erase ${p.username}?`, null, "purple")) await api.del(`/api/admin/people/${p.id}`); })))))) : null;
 
   const community = s.community.length ? h("section.section", h("h3", icon("people-group"), "Community"),
     h("table.grid", h("tbody", s.community.map((p) => h("tr", h("td", h("b", p.name)), h("td.soft", p.school_name), h("td", p.published_at ? icon("lock") : null),

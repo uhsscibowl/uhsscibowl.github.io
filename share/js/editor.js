@@ -372,7 +372,7 @@ export class Editor {
     const c = q.check && !this.stale(q) ? q.check : (q.check || null);
     if (!c) return null;
     return h("div.corner",
-      q.type === "TOSS-UP" && c.neg_bait != null ? h("span.mono", { title: "Probability of interrupting incorrectly due to atypical question wording" },
+      q.type === "TOSS-UP" && c.neg_bait != null ? h("span.mono", { title: "Neg bait: Probability of interrupting incorrectly due to atypical question wording" },
         c.neg_bait.toFixed(2), " ", icon("circle-info")) : null,
       c.difficulty ? h("span.pill.sm", { title: "Estimated round" }, c.difficulty, " ", icon("circle-info")) : null);
   }

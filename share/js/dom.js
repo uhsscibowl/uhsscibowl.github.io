@@ -115,7 +115,7 @@ const MESSAGES = {
   too_large: "Too large", bad_image: "Invalid image", bad_zip: "Invalid ZIP", latex_failed: "Compile failed",
   budget: "AI budget resets at midnight", minute: "One check per minute", visual: "Not available for visual bonuses",
   exhausted: "AI unavailable", review_mine: "One review per day", review_site: "Reviews resume at midnight",
-  running: "Already running", gone: "Question gone", self: "Not yourself", not_empty: "Not empty",
+  running: "Already running", gone: "Question gone", self: "Not yourself", not_empty: "Not empty", not_deleted: "Delete first",
   has_people: "Has members", no_school: "No school", conflict: "Already exists", offline: "Offline", empty: "Empty question",
   community: "Community packet", demo: "", bad_question: "Invalid question", db_error: "Server error", nothing: "Nothing selected",
 };

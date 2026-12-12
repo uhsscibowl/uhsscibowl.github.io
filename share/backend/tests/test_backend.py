@@ -265,6 +265,12 @@ def test_import_and_move(client):
     pasted = '```json\n[{"type": "TOSS-UP", "subject": "Physics", "kind": "SA", "stem": "What is 2+2?", "answer": "4"}]\n```'
     rows = c.post("/api/import/parse", data={"text": pasted}, headers=H(cap)).json()
     assert rows["source"] == "json" and rows["rows"][0]["q"]["answer"] == "4"
+    # a deleted person can be erased for good by the admin
+    gone = c.post("/api/school/people", json={"usernames": ["tmpx"]}, headers=H(cap)).json()["people"][0]["id"]
+    assert c.delete(f"/api/admin/people/{gone}", headers=H(c.admin)).status_code == 409
+    c.delete(f"/api/people/{gone}", headers=H(cap))
+    assert c.delete(f"/api/admin/people/{gone}", headers=H(c.admin)).status_code == 200
+    assert all(p["id"] != gone for p in c.get("/api/admin", headers=H(c.admin)).json()["deleted"])
     # own grade; model orders must name known models
     assert c.put("/api/me/grade", json={"grade": "11"}, headers=H(cap)).json()["grade"] == "11"
     assert c.put("/api/admin/settings", json={"ai_order_check": ["junk"]}, headers=H(c.admin)).status_code == 400

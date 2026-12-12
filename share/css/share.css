@@ -349,7 +349,10 @@ dialog ::-webkit-scrollbar-track, .pop ::-webkit-scrollbar-track, dialog::-webki
 .bigspin { font-size: 2rem; color: var(--purple); display: grid; place-items: center; }
 
 /* admin: sections pack into columns with no gaps under short ones */
-.masonry { columns: 420px; column-gap: 14px; }
+.masonry { column-count: 2; column-gap: 14px; }
+@media (max-width: 900px) { .masonry { column-count: 1; } }
+.masonry > .section { min-width: 0; overflow-x: auto; }
+.col > .seg, form.col > .seg { align-self: flex-start; }
 .masonry td .sub { font-size: .8rem; color: var(--ink-soft); }
 .masonry td select.box { max-width: 9.5em; }
 .masonry > .section { break-inside: avoid; margin-bottom: 14px; }
