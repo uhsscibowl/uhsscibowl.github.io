@@ -102,7 +102,10 @@ export async function peopleScreen(panel) {
     if (r.deleted?.length) deleted = h("section.section", h("h3", icon("user-slash")), h("div.row", r.deleted.map((p) =>
       h("span.pill", p.username, btn("btn flat sm icon", "rotate-left", null, "Undelete", async () => {
         try { showCode((await api.post(`/api/people/${p.id}/undelete`)).code, p.username); reload(); } catch (e) { fail(e); }
-      })))));
+      }), p.role === "student" ? btn("btn flat sm icon", "eraser", null, "Erase", async () => {
+        if (!(await confirm(`Erase ${p.username}?`, null, "purple"))) return;
+        try { await api.post(`/api/people/${p.id}/erase`); reload(); } catch (e) { fail(e); }
+      }) : null))));
   }
   clear(panel, h("div.toolbar", h("span.pill", icon("school"), r.school?.name || ""), h("span.pill.sm", { title: "Members" }, icon("users"), String(r.people.length))),
     h("div.editor", { style: { gridTemplateColumns: cap ? "1fr minmax(260px, 340px)" : "1fr" } }, h("div", { style: { overflowX: "auto" } }, table), cap ? h("div.col", addBox, deleted) : null));

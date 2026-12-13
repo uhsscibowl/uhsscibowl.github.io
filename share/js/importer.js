@@ -57,45 +57,48 @@ async function fileText(f) {
   return null;
 }
 
-/** Step 1: sources (files and pastes, reorderable), destination, order, and how to parse. */
+/** Step 1: sources (files, one paste box and blank questions, reorderable), destination, order, parsing and AI options. */
 function sourceStep(body, { packetId, perRound }, next) {
   const me = state.me.person;
   const captain = me.role === "captain" && !!me.school_id;
-  const sources = [];            // {kind: "file"|"paste", file?, text?, el}
   const st = { dest: packetId ? "existing" : captain ? "new" : "existing", packet: packetId, after: null, name: "", difficulty: null,
-    sort: false, seq: [...SUBJECTS], random: false, fill: false, drop: false, here: false, ai: false };
-  if (perRound && captain) st.dest = "new";
+    sort: false, seq: [...SUBJECTS], random: false, fill: false, drop: false, ai: false };
+  if (perRound && captain) st.dest = "round";
+  const ta = h("textarea.box", { rows: 8, placeholder: "Paste questions (any format)", style: { width: "100%" } });
+  ta.addEventListener("paste", (e) => {
+    const html = e.clipboardData.getData("text/html");
+    if (!html) return;
+    e.preventDefault();
+    ta.setRangeText(htmlToMarkdown(html), ta.selectionStart, ta.selectionEnd, "end");
+  });
+  // {kind: "file"|"paste"|"blank", file?, differ}: differ = "Differing format?" (AI parses it; only for text)
+  const sources = [{ kind: "paste", differ: false }];
+  const textual = (src) => src.kind === "paste" || (src.kind === "file" && /\.(docx|txt|md)$/i.test(src.file.name));
   const list = h("div.sources");
   const drawSources = () => {
-    clear(list, sources.map((src, i) => {
-      const row = h("div.source", { "data-i": i },
-        h("span.handle", { title: "Drag" }, icon("grip-vertical")),
-        src.kind === "file" ? h("span.pill.sm", icon("file"), " ", src.file.name) : null,
-        src.kind === "paste" ? src.ta : null,
-        btn("btn flat sm icon", "xmark", null, "Remove", () => { sources.splice(i, 1); drawSources(); }));
-      return row;
-    }));
+    const forced = st.dest === "round";
+    clear(list, sources.map((src, i) => h("div.source", { "data-i": i },
+      h("span.handle", { title: "Drag" }, icon("grip-vertical")),
+      src.kind === "file" ? h("span.pill.sm", icon("file"), " ", src.file.name)
+        : src.kind === "blank" ? h("span.pill.sm", icon("square-plus"), " ", "Blank question") : ta,
+      textual(src) ? h("span.row.differ", h("span.soft", "Differing format?"),
+        seg([{ value: true, label: "Yes", title: "AI will parse" }, { value: false, label: "No", title: "Will parse automatically", disabled: forced }],
+          forced || src.differ, (v) => (src.differ = v), "sm")) : h("span"),
+      src.kind === "paste" ? h("span") : btn("btn flat sm icon", "xmark", null, "Remove", () => { sources.splice(i, 1); drawSources(); }))));
     sortable(list, { handle: ".handle", onEnd: (ev) => { const [m] = sources.splice(ev.oldIndex, 1); sources.splice(ev.newIndex, 0, m); drawSources(); } });
   };
-  const addPaste = (text = "") => {
-    const ta = h("textarea.box", { rows: 8, placeholder: "Paste questions (any format)", value: text, style: { width: "100%" } });
-    ta.addEventListener("paste", (e) => {
-      const html = e.clipboardData.getData("text/html");
-      if (!html) return;
-      e.preventDefault();
-      ta.setRangeText(htmlToMarkdown(html), ta.selectionStart, ta.selectionEnd, "end");
-    });
-    sources.push({ kind: "paste", ta });
-    drawSources();
-    setTimeout(() => ta.focus(), 0);
-  };
-  const addFiles = (files) => { for (const f of files) sources.push({ kind: "file", file: f }); drawSources(); };
+  const addFiles = (files) => { for (const f of files) sources.push({ kind: "file", file: f, differ: false }); drawSources(); };
   const drop = h("div.drop.sm", { title: "CSV · TeX · ZIP · DOCX · TXT" }, icon("file-arrow-up"));
   drop.addEventListener("click", () => { const f = h("input", { type: "file", multiple: true, accept: ".csv,.tex,.zip,.docx,.txt,.md" }); f.onchange = () => addFiles(f.files); f.click(); });
   drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
   drop.addEventListener("dragleave", () => drop.classList.remove("over"));
   drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); addFiles(e.dataTransfer.files); });
-  addPaste();
+  // files the site can't read (PDF...): the site's parsing prompt, for any AI chat, whose JSON reply goes in the paste box
+  const external = h("div.col.external", h("span.soft", "PDF or other file?"),
+    hint(btn("btn sm", "robot", "Copy prompt", "Copy prompt to parse using external AI", async () => {
+      try { await copyText((await api.post("/api/prompt", { kind: "parse" })).text); } catch (er) { fail(er); }
+    }), "import-prompt"));
+  const blank = btn("btn sm", "square-plus", "Create blank question", "Create blank question", () => { sources.push({ kind: "blank" }); drawSources(); });
 
   // destination
   const destBox = h("div.col");
@@ -123,9 +126,11 @@ function sourceStep(body, { packetId, perRound }, next) {
         seg([{ value: null, label: "–", title: "None" }, ...DIFFS.map((x) => ({ value: x, label: x }))], st.difficulty, (v) => (st.difficulty = v), "sm")));
     } else clear(destBox);
   };
-  const dest = seg([{ value: "existing", icon: "layer-group", title: "Packet" },
+  // one packet per round needs AI to find the rounds: every text source is then parsed by AI
+  const dest = seg([{ value: "existing", icon: "layer-group", title: "Existing packet" },
     captain ? { value: "new", icon: "plus", title: "New packet" } : null,
-    captain ? { value: "round", icon: "clone", title: "Per round" } : null].filter(Boolean), st.dest, (v) => { st.dest = v; drawDest(); });
+    captain ? { value: "round", icon: "clone", title: "Create packet per round (AI)" } : null].filter(Boolean), st.dest,
+  (v) => { st.dest = v; drawDest(); drawSources(); drawReview(); });
   drawDest();
 
   // order
@@ -137,61 +142,70 @@ function sourceStep(body, { packetId, perRound }, next) {
     toggle(null, "arrow-down-wide-short", st.sort, (v) => { st.sort = v; orderBox.hidden = !v; }, "Sort"),
     toggle(null, "eraser", st.drop, (v) => (st.drop = v), "Delete blank questions"));
 
-  // parsing: made on this site (no AI needed to read it)?  AI?  For captains, AI means Gemini 4 Hydrogen, which
-  // copies the questions verbatim and can then review the packet with the choices below.
+  // AI feedback (captains, one packet): a packet review with these choices right after the import
   const rv = reviewSettings();
-  const reviewBox = h("div.col", { hidden: true });
+  const reviewBox = h("div.col.aiopts", { hidden: true });
   let ctl = null;
-  const drawReview = () => {
-    reviewBox.hidden = !(st.ai && captain && st.dest !== "round");
-    if (!reviewBox.hidden && !ctl) { ctl = reviewControls(rv); clear(reviewBox, h("div.row", icon("list-check"), h("span.grow"), ctl.all), ctl); }
-  };
+  const aiRow = h("div.row", { hidden: true }, h("span.soft", "AI?"),
+    seg([{ value: true, label: "Yes", icon: "wand-magic-sparkles", title: "AI feedback, customizable" }, { value: false, label: "No", title: "Will copy verbatim" }],
+      st.ai, (v) => { st.ai = v; drawReview(); }, "sm"));
+  function drawReview() {
+    aiRow.hidden = !(captain && st.dest !== "round");
+    reviewBox.hidden = aiRow.hidden || !st.ai;
+    if (!reviewBox.hidden && !ctl) { ctl = reviewControls(rv); clear(reviewBox, h("div.row", icon("list-check"), h("b", "AI Options"), ctl.all), ctl); }
+  }
+  drawReview();
+  drawSources();
   const left = state.me.reviews_left;
-  const parse = h("div.row",
-    h("span.row", h("span.soft", "Made on this site?"), seg([{ value: true, label: "Yes" }, { value: false, label: "No" }], st.here, (v) => (st.here = v), "sm")),
-    h("span.row", h("span.soft", "AI?"), seg([{ value: true, label: "Yes", icon: "wand-magic-sparkles" }, { value: false, label: "No" }], st.ai, (v) => { st.ai = v; drawReview(); }, "sm"),
-      captain && left != null ? h("span.pill.sm", { title: "Packet review" }, icon("list-check"), " ", left) : null));
 
   const go = btn("btn solid", "arrow-right", null, "Next", async (e) => {
-    sources.forEach((s) => s.kind === "paste" && s.ta.classList.remove("bad"));
-    const used = sources.filter((s) => s.kind === "file" || s.ta.value.trim());
-    if (!used.length) { shake(e.currentTarget, sources.map((s) => s.ta).filter(Boolean)); return; }
+    ta.classList.remove("bad");
+    const used = sources.filter((s) => s.kind !== "paste" || ta.value.trim());
+    if (!used.length) { shake(e.currentTarget, ta); return; }
     if (st.dest === "new" && !st.name.trim()) { shake(e.currentTarget, destBox.querySelector("input")); return; }
     try {
-      const rows = await parseAll(used, st, captain);
-      next(rows, { st, review: st.ai && captain && ctl ? ctl : null });
+      const rows = await parseAll(used, ta.value, st, captain);
+      next(rows, { st, review: st.ai && captain && st.dest !== "round" && ctl ? ctl : null });
     } catch (er) { fail(er); }
   });
   clear(body, h("div.col.importstep",
-    h("div.row", { style: { alignItems: "flex-start" } }, h("div", { style: { flex: "0 0 140px" } }, drop,
-      btn("btn sm", "paste", null, "Paste", () => addPaste(), { style: { marginTop: "8px", width: "100%" } })), h("div.grow", list)),
+    h("div.row", { style: { alignItems: "flex-start" } }, h("div.col", { style: { flex: "0 0 160px" } }, drop, external, blank), h("div.grow", list)),
     h("div.row", dest, destBox),
     order, orderBox,
-    parse, reviewBox,
+    aiRow, reviewBox,
     h("div.actions",
-      // the parsing prompt, for any AI chat; its JSON reply can be pasted here
-      btn("btn icon", "robot", null, "AI prompt", async () => { try { await copyText((await api.post("/api/prompt", { kind: "parse" })).text); } catch (er) { fail(er); } }),
+      captain && left != null ? h("span.pill.sm", { title: "Gemini 4 Hydrogen calls left today" }, icon("list-check"), " ", left) : null,
       h("span.grow"), go)));
 }
 
-/** Parse every source in order.  Structured files always go through the site's parser; text goes through it too
- *  when it was made on this site or AI is off, and otherwise through AI (one request per run of consecutive texts). */
-async function parseAll(used, st, captain) {
+/** AI import: the server answers within 7 minutes, or hands back a job to poll. */
+export async function aiImport(text, heavy) {
+  let r = await api.post("/api/import/ai", { text, heavy });
+  while (r.job) {
+    await new Promise((res) => setTimeout(res, 5000));
+    r = await api.get(`/api/import/ai/${r.job}`);
+  }
+  if (r.budget) state.me.budget = r.budget;
+  if (r.reviews_left != null) state.me.reviews_left = r.reviews_left;
+  return r.rows;
+}
+
+/** Parse every source in order.  Structured files (CSV, TeX, ZIP) and text in the site's own format go through the
+ *  site's parser; text in a differing format goes through AI (one request per run of consecutive texts). */
+async function parseAll(used, pasted, st, captain) {
   const rows = [];
   let run = [];
   const flush = async () => {
     if (!run.length) return;
     const text = run.join("\n\n");
     run = [];
-    const r = await api.post("/api/import/ai", { text, heavy: captain });
-    if (r.budget) state.me.budget = r.budget;
-    if (r.reviews_left != null) state.me.reviews_left = r.reviews_left;
-    rows.push(...r.rows);
+    rows.push(...await aiImport(text, captain));
   };
   const local = async (fd) => (await api.post("/api/import/parse", fd)).rows;
   for (const s of used) {
-    const text = s.kind === "paste" ? s.ta.value : await fileText(s.file);
-    if (text != null && st.ai && !st.here) { run.push(text); continue; }
+    if (s.kind === "blank") { await flush(); rows.push({ q: emptyQuestion("TOSS-UP", ""), flags: [], keep: true }); continue; }
+    const text = s.kind === "paste" ? pasted : await fileText(s.file);
+    if (text != null && (s.differ || st.dest === "round")) { run.push(text); continue; }
     await flush();
     const fd = new FormData();
     fd.append("kind", "auto");
@@ -218,9 +232,11 @@ class StagingEditor extends Editor {
     this.p = { id: null, name: "Import", can_edit: true, can_manage: false, review: null, tags: [], contacts: [] };
     let qs = rows.map((r) => this.stage(r));
     const st = this.st;
-    if (st.sort || st.drop) {
+    // "Delete blank questions" spares the ones asked for with "Create blank question"
+    if (st.drop) qs = qs.filter((q) => q._keep || q.stem.trim() || q.answer.trim());
+    if (st.sort) {
       const blank = (type, subject) => { const q = emptyQuestion(type, subject); q._flags = []; q._raw = ""; q._row = {}; q._orig = canon(q); q._checked = null; q.contributors = []; return q; };
-      qs = st.sort ? sortQuestions(qs, { seq: st.seq, random: st.random, fill: st.fill, drop: st.drop }, blank) : qs.filter((q) => q.stem.trim() || q.answer.trim());
+      qs = sortQuestions(qs, { seq: st.seq, random: st.random, fill: st.fill, drop: false }, blank);
     }
     this.qs = qs;
     this.cur = this.qs[0]?.id || null;
@@ -235,6 +251,7 @@ class StagingEditor extends Editor {
     q._flags = [...(r.flags || [])];
     if (r.needs_ai) q._flags.push("needs_ai");
     q._raw = r.raw || "";
+    q._keep = !!r.keep;
     q._row = { round: r.round || "", set: r.set || "", level: r.level || "", id: r.id || "" };
     q._orig = canon(q);
     q._checked = null;
@@ -271,7 +288,7 @@ class StagingEditor extends Editor {
     return h("div.topbar",
       h("span.pill", icon("layer-group"), String(this.qs.length)),
       needs ? hint(btn("btn purple", "wand-magic-sparkles", String(needs), "AI parse", () => this.aiParse()), "ai-parse") : null,
-      h("span.grow"), where, this.opts.review ? h("span.pill.sm.review", { title: "Packet review" }, icon("list-check")) : null, this.importBtn);
+      h("span.grow"), where, this.opts.review ? h("span.pill.sm.review", { title: "AI Options" }, icon("list-check")) : null, this.importBtn);
   }
 
   railBox() {
@@ -315,10 +332,7 @@ class StagingEditor extends Editor {
     clear(this.panel.querySelector(".topbar"), h("span.pill", h("i.fa-solid.fa-spinner.spinning")));
     try {
       const me = state.me.person;
-      const r = await api.post("/api/import/ai", { text, heavy: me.role === "captain" && !!me.school_id && this.st.ai });
-      if (r.budget) state.me.budget = r.budget;
-      if (r.reviews_left != null) state.me.reviews_left = r.reviews_left;
-      const fresh = r.rows.map((x) => this.stage(x));
+      const fresh = (await aiImport(text, me.role === "captain" && !!me.school_id)).map((x) => this.stage(x));
       const first = this.qs.indexOf(flagged[0]);
       this.qs = this.qs.filter((q) => !flagged.includes(q));
       this.qs.splice(Math.max(0, first), 0, ...fresh);

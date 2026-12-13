@@ -15,7 +15,7 @@ share/
 ├── tutorial.md                                    the in-app tutorial (embedded into index.html by Jekyll)
 ├── config.js                                      the backend URL (written by setup.ps1)
 ├── backend/                                       Modal app (Python)
-│   ├── app.py          Modal functions: web (FastAPI), tex_compile, check_job, review_job, precompile_job, nightly
+│   ├── app.py          Modal functions: web (FastAPI), tex_compile, check_job, review_job, import_job, precompile_job, nightly
 │   ├── roundshare/     api.py (routes), access.py (permissions), db.py (Turso over HTTP / SQLite locally),
 │   │                   questions.py, importer.py, exporter.py, ai.py, prompts.py (every AI prompt, built in code),
 │   │                   guards.py, storage.py, maintenance.py, search.py, migrations/ (numbered SQL, applied by CI)
@@ -52,7 +52,7 @@ share/
   adds students, deactivates schools (their unpublished packets become community packets anyone can edit).
 * Captains add and manage students; only the admin manages captains (codes, demotion, deletion).
 * Deleting a person freezes them (code voided, hidden everywhere, data kept); captains (for their
-  school) and the admin can undelete, which issues a new code.
+  school) and the admin can undelete, which issues a new code, or erase them for good (captains: students only).
 * **Packet access:** each packet has an edit list (schools and people), starting with its own school.
   Managers are the owning school's captains on that list, or all its captains if none is. Managers share,
   publish, tag, rename and delete; at least one captain must stay on the list. A published packet is
@@ -88,7 +88,8 @@ share/
   plus their own instructions; the prompt is built from those choices. "Apply" edits are written at once (originals
   kept in the review, downloadable as CSV); suggestions wait for anyone with edit access to accept or reject them.
   The AI never writes new content or touches images. AI import (captains) also uses Hydrogen: it copies questions
-  verbatim and fields not found in the source get the "Text changed" flag. Ten Hydrogen uses per captain per day
+  verbatim and fields not found in the source get the "Text changed" flag; it runs as a job (`import_job`), and
+  the request waits up to 7 minutes before the page polls `/api/import/ai/{token}` instead. Ten Hydrogen uses per captain per day
   (reviews + imports), site-wide 20 per Google key.
 * Export: CSV (standard columns + author, difficulty, neg_bait, check), TeX ZIP (`Main.tex` + class +
   `Packets/*.tex` + images), PDF (compiled in the TeX image, cached on the Volume for published packets).
@@ -106,6 +107,7 @@ share/
 * **As little text as possible.** Any visible string longer than two words must be approved by the owner:
   the approved strings are listed below. Ask the owner in chat before shipping a new one (there is no
   pending list), then add it below once approved.
+* Dialogs close with Escape or a click on the backdrop (`dialog()` in dom.js); an open menu closes first.
 * Refused input: the button shakes red and the fields at fault get a red outline (`shake(button, fields)`).
 * AI: every check records its model and reasoning (shown behind a button); the check also suggests an answer.
   A question's ⋯ menu, the export window and the import window copy the site's own prompt (`/api/prompt`)
@@ -113,7 +115,7 @@ share/
 * Every button with an async action turns purple with a spinner and blocks the page until it finishes
   (`busy()` in `js/dom.js`); refused client-side input shakes the button red (`shake()`).
 * First-time hints: `hint(el, key)` (dom.js) makes a control pulse until it is clicked once (`share.seen.<key>`): the
-  bolt pills, the check button, the model pill, reasoning, packet review, go-through-suggestions, sort, export settings.
+  bolt pills, the check button, the model pill, reasoning, packet review, go-through-suggestions, sort, export settings, the import's Copy prompt.
 * The tutorial (`tutorial.md`) is the one place where long text is expected; the owner edits it. Demo panels carry a
   DEMO pill; anything refused there shakes and shows "Not available in demo mode" (`demoRefused`).
   `<div data-demo="editor" data-q="3">` (also `signin`, `shelf`, `search` with `data-query`, `board`,
@@ -140,7 +142,10 @@ share/
 `Copy fancy TeX` · `Go through all AI suggestions` · `Override AI result?` · `Answer appears in question` ·
 `Write as Identify` · `Write as Order` · `Remove question number` · `Move to Dump` · `Insert at start` ·
 `Fill gaps with blanks` · `Delete blank questions` · `Move to end` · `New packet` · `Custom instructions` ·
-`Made on this site?` · `No questions match` · `Download original` · `Typos, formatting`.
+`No questions match` · `Download original` · `Typos, formatting` · `Existing packet` ·
+`Create packet per round (AI)` · `Create blank question` · `Differing format?` · `AI will parse` · `Will parse automatically` ·
+`AI feedback, customizable` · `Will copy verbatim` · `Apply (without asking)` · `AI Options` · `PDF or other file?` · `Copy prompt` ·
+`Copy prompt to parse using external AI` · `Gemini 4 Hydrogen calls left today` · `Blank question`.
 
 ## Working on it
 

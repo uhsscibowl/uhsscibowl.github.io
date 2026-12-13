@@ -97,11 +97,11 @@ You can check one question a minute, with a daily allowance. The ring on the but
 
 ## Importing questions
 
-<i class="fa-solid fa-file-import"></i> in a packet's top bar brings in questions you already have. Paste them in any format (from a Google Doc, an email or a PDF), or drop in CSVs, ZIPs exported from this site, Word documents or text files. You can add several at once: <i class="fa-solid fa-paste"></i> adds another paste box, and the grips put the files and pastes in the order they should end up in.
+<i class="fa-solid fa-file-import"></i> in a packet's top bar brings in questions you already have. Paste them in any format (from a Google Doc, an email or a PDF), or drop in CSVs, ZIPs exported from this site, Word documents or text files. You can add several files at once; if you have several things to paste, paste them all into the one box. The grips put the files and the paste in the order they should end up in, and **Create blank question** adds an empty question wherever you drag it. For a PDF or another file the site can't open, <i class="fa-solid fa-robot"></i> **Copy prompt** copies instructions for any AI chat; paste its reply into the box.
 
-Then choose where they go: a packet (at the end, at the start, or after a question you pick), or, for captains, a new packet. <i class="fa-solid fa-arrow-down-wide-short"></i> sorts them into a subject order as they come in, and <i class="fa-solid fa-eraser"></i> leaves out empty questions.
+Then choose where they go: an existing packet (at the end, at the start, or after a question you pick), or, for captains, a new packet, or one new packet per round (the AI finds the rounds). <i class="fa-solid fa-arrow-down-wide-short"></i> sorts them into a subject order as they come in, and <i class="fa-solid fa-eraser"></i> leaves out empty questions.
 
-**Made on this site?** means the files came from this site's downloads, so they're read exactly. **AI?** has an AI split up text in other formats. For captains this is the strong review AI: it copies every question word for word (anything it changed gets a red **Text changed** pill), and it can then review the new packet with the same choices as a packet review. That uses one or two of your daily reviews.
+**Differing format?** is asked for each paste and document. Say **No** when it came from this site's downloads or follows the site's format, and it's read exactly. Say **Yes** and an AI splits it up. For captains this is the strong review AI, which copies every question word for word (anything it changed gets a red **Text changed** pill). **AI?** then decides whether that AI also gives feedback: under **AI Options** you pick what it may change, the same choices as a packet review. Each of these counts as one of your daily Gemini 4 Hydrogen calls.
 
 Nothing gets added right away. Every question shows up first, editable like any other, with red and amber pills on the ones that look like duplicates or didn't come through cleanly. <i class="fa-solid fa-wand-magic-sparkles"></i> hands the messy ones to the AI. Press **Import** when they look right.
 
@@ -174,11 +174,11 @@ The <i class="fa-solid fa-plus"></i> card on your school's shelf makes a packet.
 
 ### Packet review
 
-<i class="fa-solid fa-list-check"></i> has a much stronger AI go through the whole packet, for weeks when there isn't time to check every question yourself. It never writes new questions or new content, and it never touches pictures, but it can do nearly everything else. You decide what it may do. Each row is one kind of change, from fixing typos and formatting to rewording a giveaway, correcting answers, reordering answer choices, putting the questions in your subject order, or setting aside questions that can't be saved:
+<i class="fa-solid fa-list-check"></i> has a much stronger AI go through the whole packet, for weeks when there isn't time to check every question yourself. It never writes new questions or new content, and it never touches pictures, but it can do nearly everything else. You decide what it may do. Each row is one kind of change, from fixing typos and formatting to rewording a giveaway, correcting answers, reordering answer choices, or setting aside questions that can't be saved:
 
 * <i class="fa-solid fa-ban"></i> it leaves that alone,
 * <i class="fa-solid fa-lightbulb"></i> it suggests the change and someone accepts or rejects it,
-* <i class="fa-solid fa-bolt"></i> it makes the change itself. **Download original** keeps the questions as they were.
+* <i class="fa-solid fa-bolt"></i> it makes the change itself, without asking. **Download original** keeps the questions as they were.
 
 You can also give it your own instructions, like "make the physics bonuses harder" or "split this into two packets of ten rounds". Whatever it can't do, it says so.
 
@@ -194,7 +194,7 @@ Suggestions appear on each question with the old and new text side by side. Anyo
 
 ### Your team
 
-**People** lists your school. To add students, type their usernames (3–10 lowercase letters, one per line), pick a grade, and press <i class="fa-solid fa-plus"></i>. Each new code is shown only once, so copy it or download the CSV before closing. The icons on each student's row rename them, give them a new code, make them a captain, remove them from your school, or delete them; tick several students to do it to all of them at once. Deleted students can be brought back from the bottom of the page with a new code. Grades go up by one every July 1, and **unc** removes everyone who has graduated.
+**People** lists your school. To add students, type their usernames (3–10 lowercase letters, one per line), pick a grade, and press <i class="fa-solid fa-plus"></i>. Each new code is shown only once, so copy it or download the CSV before closing. The icons on each student's row rename them, give them a new code, make them a captain, remove them from your school, or delete them; tick several students to do it to all of them at once. Deleted students can be brought back from the bottom of the page with a new code, or erased for good with <i class="fa-solid fa-eraser"></i>. Grades go up by one every July 1, and **unc** removes everyone who has graduated.
 
 <div data-demo="people"></div>
 

@@ -911,14 +911,6 @@ def process_review(db, pkt, byref, raw, st, person_id):
         for e in d.get("questions") or []:
             if isinstance(e, dict) and e.get("ref") in current and e.get("estimate") in DIFFS:
                 writes.append(("UPDATE questions SET check_difficulty = ? WHERE id = ?", (e["estimate"], current[e["ref"]]["id"])))
-    # question order
-    order = raw.get("order") if isinstance(raw.get("order"), list) else None
-    if caps["order"] != "off" and order:
-        refs = [r for r in order if r in current]
-        missing = [r for r in current if r not in refs]
-        if len(set(refs)) == len(refs) and refs:
-            ids = [current[r]["id"] for r in refs + missing]
-            packet_items.append({"id": 902, "kind": "order", "qids": ids, "status": "pending"})
     # unusable questions
     unusable = [u for u in (raw.get("unusable") or []) if isinstance(u, dict) and u.get("ref") in current]
     if caps["unusable"] != "off" and unusable:

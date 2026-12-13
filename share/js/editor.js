@@ -15,7 +15,7 @@ export const CAPS = [["type", "Type", "right-left"], ["subject", "Category", "sh
   ["clarity", "Clarity", "glasses"], ["giveaway", "Giveaways", "eye-slash"], ["negbait", "Neg bait", "hand"],
   ["guides", "Read guides", "volume-high"], ["major", "Major wording", "pen-fancy"], ["accept", "Accept/Reject", "circle-check"],
   ["choice_order", "Choice order", "shuffle"], ["choice_values", "New choices", "dice"], ["answer", "Answers", "key"],
-  ["notes", "Notes", "note-sticky"], ["order", "Question order", "arrow-down-1-9"], ["unusable", "Unusable", "ban"]];
+  ["notes", "Notes", "note-sticky"], ["unusable", "Unusable", "ban"]];
 const CAP_LABEL = Object.fromEntries(CAPS.map(([k, l]) => [k, l]));
 const CAP_ICON = Object.fromEntries(CAPS.map(([k, , i]) => [k, i]));
 const FIELD_LABEL = { stem: "Question", options: "Choices", answer: "Answer", answer_text: "Answer text", accept: "Accept", reject: "Reject",
@@ -25,22 +25,21 @@ const FIELD_LABEL = { stem: "Question", options: "Choices", answer: "Answer", an
 export function reviewSettings() {
   const saved = JSON.parse(localStorage.getItem("share.review") || "null") || {};
   return { caps: Object.fromEntries(CAPS.map(([k]) => [k, saved.caps?.[k] || "suggest"])), unusable_to: saved.unusable_to || "end",
-    blanks: !!saved.blanks, order: saved.order || [...SUBJECTS], instructions: saved.instructions || "" };
+    blanks: !!saved.blanks, instructions: saved.instructions || "" };
 }
 
 /** Packet-review choices: a row per kind of change (Off / Suggest / Apply), and the captain's own instructions.
  *  The element has .all (set every row), .value() and .remember(). */
 export function reviewControls(st) {
-  const MODES = [{ value: "off", icon: "ban", title: "Off" }, { value: "suggest", icon: "lightbulb", title: "Suggest" }, { value: "apply", icon: "bolt", title: "Apply" }];
+  const MODES = [{ value: "off", icon: "ban", title: "Off" }, { value: "suggest", icon: "lightbulb", title: "Suggest" }, { value: "apply", icon: "bolt", title: "Apply (without asking)" }];
   const rows = h("div.caps");
   const draw = () => clear(rows, CAPS.map(([k, label, ic]) => {
     const off = k === "choice_values" && st.caps.choice_order === "off";
-    const extra = k === "order" && st.caps.order !== "off" ? subjectStrip(st.order, (v) => (st.order = v))
-      : k === "unusable" && st.caps.unusable !== "off" ? h("span.row",
+    const extra = k === "unusable" && st.caps.unusable !== "off" ? h("span.row",
         seg([{ value: "end", icon: "arrow-down", title: "Move to end" }, { value: "packet", icon: "folder-plus", title: "New packet" }], st.unusable_to, (v) => (st.unusable_to = v), "sm"),
         toggle(null, "square-plus", st.blanks, (v) => (st.blanks = v), "Fill gaps with blanks")) : null;
     return h("div.caprow" + (off ? ".off" : ""), h("span.capname", icon(ic), label),
-      seg(MODES.map((m) => ({ ...m, disabled: off })), off ? "off" : st.caps[k], (v) => { st.caps[k] = v; if (k === "choice_order" || k === "order" || k === "unusable") draw(); }, "sm"), extra);
+      seg(MODES.map((m) => ({ ...m, disabled: off })), off ? "off" : st.caps[k], (v) => { st.caps[k] = v; if (k === "choice_order" || k === "unusable") draw(); }, "sm"), extra);
   }));
   draw();
   const custom = h("textarea.box", { rows: 3, placeholder: "Custom instructions", value: st.instructions, style: { width: "100%" }, oninput: (e) => (st.instructions = e.target.value) });

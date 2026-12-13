@@ -54,10 +54,10 @@ def test_prompts_assemble_and_fit():
     ok, total = p.check_fits()
     assert ok, total
     # the review prompt follows the captain's choices
-    full = p.review({"caps": {k: "apply" for k in prompts.CAP_KEYS}, "order": ["Biology", "Physics"]})
+    full = p.review({"caps": {k: "apply" for k in prompts.CAP_KEYS}, "instructions": "Keep it short."})
     light = p.review({"caps": {k: "off" for k in prompts.CAP_KEYS}})
-    assert "QUESTION ORDER" in full and "Biology, Physics" in full and "SUBCATEGORIES" in full
-    assert "QUESTION ORDER" not in light and "make no changes" in light and "giveaways" not in light.lower()
+    assert "Keep it short." in full and "SUBCATEGORIES" in full and "QUESTION ORDER" not in full
+    assert "SUBCATEGORIES" not in light and "make no changes" in light and "giveaways" not in light.lower()
     assert p.review({}) == p.review({})
 
 
@@ -240,7 +240,7 @@ def test_api_flow(client):
     assert c.delete(f"/api/people/{me_anna}", headers=H(cap)).status_code == 403   # captains: admin only
 
 
-def test_import_and_move(client):
+def test_import_and_move(client, monkeypatch):
     c = client
     sid = c.post("/api/admin/schools", json={"name": "S"}, headers=H(c.admin)).json()["id"]
     cap = c.post("/api/admin/captains", json={"school_id": sid, "username": "cap", "discord": "cap"},
@@ -280,6 +280,27 @@ def test_import_and_move(client):
     c.delete(f"/api/people/{gone}", headers=H(cap))
     assert c.delete(f"/api/admin/people/{gone}", headers=H(c.admin)).status_code == 200
     assert all(p["id"] != gone for p in c.get("/api/admin", headers=H(c.admin)).json()["deleted"])
+    # ... and a captain can erase a deleted student of their school
+    gone = c.post("/api/school/people", json={"usernames": ["tmpy"]}, headers=H(cap)).json()["people"][0]["id"]
+    assert c.post(f"/api/people/{gone}/erase", headers=H(cap)).status_code == 409
+    c.delete(f"/api/people/{gone}", headers=H(cap))
+    assert c.post(f"/api/people/{gone}/erase", headers=H(cap)).status_code == 200
+    assert c.post(f"/api/people/{gone}/undelete", headers=H(cap)).status_code == 404
+    # AI import: the request waits for the job, or hands back a token to poll
+    from roundshare import api as apimod
+    monkeypatch.setattr(apimod.ai, "parse_text", lambda db, pid, text: [])
+    monkeypatch.setattr(apimod, "IMPORT_WAIT", 0)
+    tok = c.post("/api/import/ai", json={"text": "1) What is 2+2? ANSWER: 4"}, headers=H(cap)).json()
+    assert tok.get("job") or "rows" in tok
+    if tok.get("job"):
+        import time as _t
+        for _ in range(50):
+            r = c.get(f"/api/import/ai/{tok['job']}", headers=H(cap)).json()
+            if "rows" in r:
+                break
+            _t.sleep(0.05)
+        assert r["rows"] == []
+        assert c.get(f"/api/import/ai/{tok['job']}", headers=H(cap)).status_code == 404
     # own grade; model orders must name known models
     assert c.put("/api/me/grade", json={"grade": "11"}, headers=H(cap)).json()["grade"] == "11"
     assert c.put("/api/admin/settings", json={"ai_order_check": ["junk"]}, headers=H(c.admin)).status_code == 400

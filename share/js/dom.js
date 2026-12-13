@@ -124,7 +124,11 @@ export function clear(el, ...kids) { el.replaceChildren(); add(el, kids); return
 // ---------------------------------------------------------------- toasts
 export function toast(text, kind = "", ms = 2600) {
   const t = h("div.pill." + (kind || "tint"), text);
-  document.getElementById("toasts").append(t);
+  // inside the topmost open dialog if there is one: dialogs sit above the page
+  const top = [...document.querySelectorAll("dialog[open]")].pop();
+  let box = document.getElementById("toasts");
+  if (top) box = top.querySelector(":scope > .toasts") || top.appendChild(h("div.toasts", { "aria-live": "polite" }));
+  box.append(t);
   setTimeout(() => t.remove(), ms);
 }
 
@@ -156,6 +160,11 @@ export function dialog(...kids) {
   document.body.append(d);
   const resume = pause();
   d.addEventListener("close", () => { d.remove(); resume(); });
+  // a click on the backdrop (pressed and released outside the box) closes it like Escape; an open menu closes first
+  const out = (e) => { const r = d.getBoundingClientRect(); return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom; };
+  let down = false;
+  d.addEventListener("mousedown", (e) => { down = e.target === d && out(e) && !openPop && !document.body.classList.contains("busy-all"); });
+  d.addEventListener("click", (e) => { if (down && e.target === d && out(e) && d.dispatchEvent(new Event("cancel", { cancelable: true }))) d.close(); down = false; });
   d.showModal();
   return d;
 }

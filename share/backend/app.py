@@ -70,6 +70,7 @@ def web():
     api.jobs["check"] = lambda qid, pid, job: check_job.spawn(qid, pid, job)
     api.jobs["review"] = lambda rid, pid, settings: review_job.spawn(rid, pid, settings)
     api.jobs["precompile"] = lambda pid, person_id=None: precompile_job.spawn(pid, person_id)
+    api.jobs["import"] = lambda token, pid, text, heavy: import_job.spawn(token, pid, text, heavy)
     return api.app
 
 
@@ -92,6 +93,13 @@ def review_job(review_id: int, packet_id: int, settings: dict):
     boot()
     from roundshare import ai
     ai.run_review(review_id, packet_id, settings)
+
+
+@app.function(**COMMON, cpu=0.125, memory=512, timeout=1800)
+def import_job(token: str, person_id: int, text: str, heavy: bool):
+    boot()
+    from roundshare import api
+    api.run_import(token, person_id, text, heavy)
 
 
 @app.function(**COMMON, cpu=0.25, memory=512, timeout=600)

@@ -47,6 +47,7 @@ jobs = {
     "check": lambda qid, pid, job: threading.Thread(target=ai.run_check, args=(qid, pid, job), daemon=True).start(),
     "review": lambda rid, pid, settings: threading.Thread(target=ai.run_review, args=(rid, pid, settings), daemon=True).start(),
     "precompile": lambda pid, person_id=None: threading.Thread(target=precompile, args=(pid, person_id), daemon=True).start(),
+    "import": lambda token, pid, text, heavy: threading.Thread(target=run_import, args=(token, pid, text, heavy), daemon=True).start(),
 }
 
 
@@ -1123,6 +1124,36 @@ def scale_image(data, long_side=1920):
     return buf.getvalue()
 
 
+IMPORT_WAIT = 420   # an AI import answers in the request for up to 7 minutes, then the page polls for it
+
+
+def run_import(token, person_id, text, heavy):
+    """AI import as a job (it can outlast a request): the result goes to the shared store under `imp:<token>`."""
+    db = get_db()
+    try:
+        items = ai.import_text(db, person_id, text) if heavy else ai.parse_text(db, person_id, text)
+        out = {"rows": importer.ai_rows(items)}
+    except ApiError as e:
+        out = {"error": e.code, "status": e.status}
+    except Exception as e:   # noqa: BLE001
+        print("import job failed", repr(e))
+        out = {"error": "ai_failed", "status": 502}
+    shared.put("imp:" + token, {"person": person_id, "done": True, **out}, 3600)
+
+
+def import_result(db, me, token):
+    r = shared.get("imp:" + token)
+    if not r or r.get("person") != me.id:
+        raise ApiError(404, "not_found")
+    if not r.get("done"):
+        return {"job": token}
+    shared.delete("imp:" + token)
+    if r.get("error"):
+        raise ApiError(r.get("status") or 502, r["error"])
+    st = ai.status(db, me.id, me.captain)
+    return {"rows": r["rows"], "budget": st["budget"], "review": st["review"], "reviews_left": st["reviews_left"]}
+
+
 @app.post("/api/import/ai")
 def import_ai(request: Request, data: dict = Body(default={})):
     me = me_of(request)
@@ -1131,15 +1162,28 @@ def import_ai(request: Request, data: dict = Body(default={})):
     if not text.strip():
         return {"rows": []}
     db = get_db()
-    if data.get("heavy") and me.captain:
+    heavy = bool(data.get("heavy") and me.captain)
+    if heavy:
         st = ai.review_state(db, me.id)
         if st:
             raise ApiError(429, "review_" + st)
-        items = ai.import_text(db, me.id, text)
-    else:
-        items = ai.parse_text(db, me.id, text)
-    st = ai.status(db, me.id, me.captain)
-    return {"rows": importer.ai_rows(items), "budget": st["budget"], "review": st["review"], "reviews_left": st["reviews_left"]}
+    token = secrets.token_urlsafe(12)
+    shared.put("imp:" + token, {"person": me.id, "done": False}, 3600)
+    jobs["import"](token, me.id, text, heavy)
+    end = time.time() + IMPORT_WAIT
+    while time.time() < end:
+        r = shared.get("imp:" + token)
+        if r and r.get("done"):
+            break
+        time.sleep(1.5)
+    return import_result(db, me, token)
+
+
+@app.get("/api/import/ai/{token}")
+def import_ai_poll(request: Request, token: str):
+    me = me_of(request)
+    require_person(me)
+    return import_result(get_db(), me, token)
 
 
 @app.post("/api/import/commit")
@@ -1505,6 +1549,19 @@ def purge_person(pid: int, request: Request):
     p = db.one("SELECT * FROM people WHERE id = ?", pid)
     if not p:
         raise ApiError(404, "no_person")
+    return erase(db, p)
+
+
+@app.post("/api/people/{pid}/erase")
+def erase_student(pid: int, request: Request):
+    """A captain erases a deleted student of their school for good (the admin may erase anyone)."""
+    me = me_of(request)
+    db = get_db()
+    return erase(db, target(db, me, pid, allow_deleted=True))
+
+
+def erase(db, p):
+    pid = p["id"]
     if not p["deleted_at"]:
         raise ApiError(409, "not_deleted")
     with db.tx() as t:

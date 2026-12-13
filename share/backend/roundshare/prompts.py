@@ -230,7 +230,6 @@ CAPS = [
                                      "\"W) 7 X) 14 Y) 21 Z) 28\"), keeping the correct value and numerical order."),
     ("answer", "Answers", "Correct a wrong answer key, or supply a missing one, when you can work it out with certainty."),
     ("notes", "Notes", "Add or fix moderator notes (\"notes\"), in sentence case."),
-    ("order", "Question order", "Reorder the questions in the packet (see QUESTION ORDER)."),
     ("unusable", "Unusable", "Mark questions that cannot be fixed without significant new input: unfinished questions, or "
                              "questions far from the packet's difficulty."),
 ]
@@ -239,7 +238,7 @@ FIELD_CAPS = {"type", "subject", "subcategory", "format", "style", "clarity", "g
               "accept", "choice_order", "choice_values", "answer", "notes"}
 MODES = ("off", "suggest", "apply")
 DEFAULT_REVIEW = {"caps": {k: "suggest" for k in CAP_KEYS}, "unusable_to": "end", "blanks": False,
-                  "order": [], "instructions": ""}
+                  "instructions": ""}
 
 
 def clean_review_settings(s):
@@ -248,7 +247,6 @@ def clean_review_settings(s):
     out = {"caps": {k: (caps.get(k) if caps.get(k) in MODES else DEFAULT_REVIEW["caps"][k]) for k in CAP_KEYS},
            "unusable_to": "packet" if s.get("unusable_to") == "packet" else "end",
            "blanks": bool(s.get("blanks")),
-           "order": [str(x)[:40] for x in (s.get("order") or []) if isinstance(x, str)][:40],
            "instructions": str(s.get("instructions") or "").strip()[:4000]}
     if out["caps"]["choice_order"] == "off":
         out["caps"]["choice_values"] = "off"
@@ -278,16 +276,6 @@ Never write new content: no new questions, no new facts beyond what is needed to
     if st["caps"]["subcategory"] != "off":
         parts.append("=== SUBCATEGORIES ===\n" + sub_list)
     parts.append(FORMATTING)
-    if st["caps"]["order"] != "off":
-        if st["order"]:
-            seq = ", ".join(st["order"])
-            parts.append(f"=== QUESTION ORDER ===\nReturn \"order\": every ref, in the new reading order. Pairs follow the "
-                         f"subject sequence {seq}, repeated: a toss-up followed by a bonus of the same subject. Keep "
-                         f"pairs together, and put questions that do not fit the sequence at the end.")
-        else:
-            parts.append("=== QUESTION ORDER ===\nReturn \"order\": every ref, in the new reading order. Each toss-up is "
-                         "followed by a bonus of the same subject, subjects alternate, and difficulty rises gently "
-                         "through the packet.")
     if st["caps"]["unusable"] != "off":
         parts.append("=== UNUSABLE QUESTIONS ===\nList in \"unusable\" each question that cannot be made usable without "
                      "significant new input from a writer (unfinished, missing its answer and not solvable with certainty, "
@@ -298,8 +286,6 @@ Never write new content: no new questions, no new facts beyond what is needed to
     out_keys = ['"changes": [{"ref": "...", "kinds": ["..."], "fields": {...}, "reason": "..."}]']
     if st["caps"]["difficulty"] != "off":
         out_keys.append('"difficulty": {"packet": "RR" | "Early DE" | "Mid DE" | "Late DE", "questions": [{"ref": "...", "estimate": "..."}]}')
-    if st["caps"]["order"] != "off":
-        out_keys.append('"order": ["...", ...]')
     if st["caps"]["unusable"] != "off":
         out_keys.append('"unusable": [{"ref": "...", "reason": "..."}]')
     out_keys += ['"cannot": [{"ref": "..." or null, "note": "..."}]', '"summary": "..."']
