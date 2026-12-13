@@ -84,6 +84,28 @@ export function shake(el, ...fields) {
   }
 }
 
+/** First-time hints: until it is clicked once (remembered in this browser), `el` pulses gently. */
+export function hint(el, key) {
+  if (!el || localStorage.getItem("share.seen." + key)) return el;
+  el.classList.add("hint");
+  el.addEventListener("click", () => { localStorage.setItem("share.seen." + key, "1"); document.querySelectorAll(`.hint[data-hint="${key}"]`).forEach((x) => x.classList.remove("hint")); }, { capture: true });
+  el.dataset.hint = key;
+  return el;
+}
+
+/** In the tutorial: something that only works for real shakes, and a red line at the bottom of the window says so. */
+export function demoRefused(el) {
+  if (el) shake(el);
+  let note = document.getElementById("demo-note");
+  if (!note) {
+    note = h("div", { id: "demo-note" }, "Not available in demo mode");
+    (document.querySelector("dialog.tutorial-dialog") || document.body).append(note);
+  }
+  note.classList.add("on");
+  clearTimeout(note._t);
+  note._t = setTimeout(() => note.classList.remove("on"), 2200);
+}
+
 /** Copy text and say so. */
 export async function copyText(text) {
   try { await navigator.clipboard.writeText(text); toast("Copied", "ok", 1200); } catch { toast("Failed", "bad"); }
@@ -118,6 +140,7 @@ const MESSAGES = {
   running: "Already running", gone: "Question gone", self: "Not yourself", not_empty: "Not empty", not_deleted: "Delete first",
   has_people: "Has members", no_school: "No school", conflict: "Already exists", offline: "Offline", empty: "Empty question",
   community: "Community packet", demo: "", bad_question: "Invalid question", db_error: "Server error", nothing: "Nothing selected",
+  dump: "Dump packet", stale: "Changed since",
 };
 export function errText(e) { return MESSAGES[e?.code] || (e?.status >= 500 ? "Server error" : "Failed"); }
 export function fail(e) { if (e?.code === "demo") return; console.warn(e); toast(errText(e), "bad", 4000); }
@@ -191,8 +214,11 @@ export function popover(anchor, content) {
 }
 export function placePop() {
   if (!openPop || !popAnchor) return;
-  const r = popAnchor.getBoundingClientRect(), w = openPop.offsetWidth;
-  openPop.style.top = `${Math.max(8, Math.min(r.bottom + 6, window.innerHeight - 60))}px`;
+  const r = popAnchor.getBoundingClientRect(), w = openPop.offsetWidth, ht = openPop.offsetHeight;
+  // below the anchor, or above it when the bottom of the window would cut it off
+  const below = r.bottom + 6, above = r.top - 6 - ht;
+  const top = below + ht > window.innerHeight - 8 && above >= 8 ? above : Math.max(8, Math.min(below, window.innerHeight - 60));
+  openPop.style.top = `${top}px`;
   openPop.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - w - 12))}px`;
 }
 function outside(e) { if (openPop && !openPop.contains(e.target)) closePop(); }

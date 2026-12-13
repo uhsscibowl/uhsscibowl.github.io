@@ -48,7 +48,8 @@ export function settingsControls(s, onChange) {
           toggle("Show Discord", "comment", s.discord !== false, (v) => set("discord", v)),
           toggle("Show color", "palette", !s.greyscale, (v) => set("greyscale", !v)),
           toggle("Show IDs", "hashtag", !!s.ids, (v) => set("ids", v)),
-          toggle("Show date", "calendar", !!s.date, (v) => set("date", v))),
+          toggle("Show date", "calendar", !!s.date, (v) => set("date", v)),
+          toggle("Show difficulty", "gauge", !!s.difficulty, (v) => set("difficulty", v))),
         h("div.row", colorPill("TU", "Toss-up color", "color1"), colorPill("B", "Bonus color", "color2")))));
 
   /** A TU or B pill in the chosen color; clicking it opens the color picker. */
@@ -62,7 +63,7 @@ export function settingsControls(s, onChange) {
 }
 
 /** The factory settings (what "Reset to default" restores). */
-export const DEFAULTS = { logo: null, discord: true, toptext: "", font: "serif1", size: 11, paper: "white", greyscale: false, ids: false, date: false,
+export const DEFAULTS = { logo: null, discord: true, toptext: "", font: "serif1", size: 11, paper: "white", greyscale: false, ids: false, date: false, difficulty: false,
   color1: "674EA7", color2: "0B5394" };
 
 export const GRADES = ["", "6", "7", "8", "9", "10", "11", "12", "unc"];

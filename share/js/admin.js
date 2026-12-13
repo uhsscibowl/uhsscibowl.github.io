@@ -17,6 +17,26 @@ function formDialog(title, fields, submit) {
   return d;
 }
 
+/** Admin: every packet, read-only (for troubleshooting); opens in the editor, exports like anyone's. */
+export async function allPacketsScreen(panel) {
+  const { packets } = await api.get("/api/packets");
+  let q = "";
+  const list = h("div");
+  const draw = () => {
+    const shown = packets.filter((p) => !q || (p.name + " " + p.school_name).toLowerCase().includes(q))
+      .sort((a, b) => a.school_name.localeCompare(b.school_name) || (b.updated_at || "").localeCompare(a.updated_at || ""));
+    clear(list, shown.length ? h("div.scrollx", h("table.grid", h("tbody", shown.map((p) => h("tr",
+      h("td", h("a", { href: `#/p/${p.id}` }, p.kind === "dump" ? icon("box-archive") : null, p.kind === "dump" ? " " : null, h("b", p.name))),
+      h("td.soft", p.school_name), h("td", h("span.pill.sm." + (p.level === "HS" ? "b" : "tu"), p.level)),
+      h("td", p.published_at ? h("span", { title: "Published" }, icon("lock")) : p.community ? h("span", { title: "Community" }, icon("people-group")) : null),
+      h("td.n.nw", { title: "Questions" }, `${p.filled}/${p.count}`),
+      h("td.n", btn("btn flat sm icon", "download", null, "Export", async () => (await import("./exportdlg.js")).exportDialog([p])))))))) : h("p.soft", "No questions match"));
+  };
+  const search = h("input.box", { placeholder: "Search", oninput: (e) => { q = e.target.value.trim().toLowerCase(); draw(); } });
+  clear(panel, h("div.toolbar", search, h("span.pill.sm", icon("layer-group"), " ", packets.length)), list);
+  draw();
+}
+
 export async function adminScreen(panel) {
   const s = await api.get("/api/admin");
   const reload = () => adminScreen(panel);
@@ -131,7 +151,8 @@ export async function adminScreen(panel) {
         const cell = (u, l) => h("td.n", `${u}/${l || "∞"}`);
         return h("tr", h("td.mono", id), cell(mn.requests, lim.rpm), cell(mn.tokens, lim.tpm), cell(t.requests, lim.rpd), cell(t.tokens, lim.tpd));
       })))),
-    h("div.row", h("span.pill.sm", { title: "Captain reviews used" }, icon("list-check"), ` ${s.ai.reviews}/${set.review_daily_site}`)));
+    h("div.row", h("span.pill.sm", { title: "Captain reviews used" }, icon("list-check"), ` ${s.ai.reviews}/${set.review_daily_site}`),
+      h("span.pill.sm", { title: "Google keys" }, icon("key"), ` ${s.ai.google_keys ?? 1}`)));
 
   // settings: every field saves when changed; until then (while typing) it is outlined red
   const saveSetting = async (body, el) => {
@@ -167,7 +188,7 @@ export async function adminScreen(panel) {
     oninput: (e) => e.target.classList.add("unsaved") });
   const aiSettings = h("section.section", h("h3", icon("sliders"), "AI"),
     num("Daily tokens per student", "ai_user_daily_tokens"), num("Daily tokens site-wide", "ai_global_daily_tokens"),
-    num("Daily reviews", "review_daily_site"),
+    num("Site reviews", "review_daily_site"), num("Captain reviews", "review_daily_person"),
     orderSetting("Check order", "ai_order_check"), orderSetting("Visual order", "ai_order_visual"),
     orderSetting("Classification", "ai_model_classify"), orderSetting("Review", "ai_model_review"),
     modelsTA, h("div.row", h("span.grow"), btn("btn solid icon", "floppy-disk", null, "Save models", async (e) => {

@@ -1,6 +1,6 @@
-# Welcome
+# Welcome Tutorial
 
-Schools take turns writing Science Bowl packets for each other :) This site makes that as easy as possible for students and captains.
+Schools take turns writing Science Bowl packets for each other :) This site makes that as easy as possible for students and captains. **Everything in this tutorial is demo only. Exit out to actually write questions. You can always go back to the tutorial by clicking the question mark in the top right.**
 
 ## Signing in
 
@@ -24,12 +24,12 @@ At the right end of each row:
 
 * <span class="badge major">–</span> means the question isn't finished.
 * <span class="badge"></span> means it hasn't been checked by the AI yet.
-* <span class="badge verified">✓</span>, <span class="badge minor">!</span> and <span class="badge major">!!</span> are the AI's verdicts: nothing found, minor issues, major issues.
+* <span class="badge verified">✓</span>, <span class="badge minor">!</span> and <span class="badge major">!!</span> are the AI's verdicts: nothing found, minor issues, major issues. If you disagree with the AI, click <span class="badge minor">!</span> or <span class="badge major">!!</span> and confirm: the circle turns plain green, <span class="badge verified"></span>, without the check mark.
 * <span class="dot"></span> means you've changed it but haven't saved.
 
 All AI use is optional, and it's for when your captain gets really lazy one week. You can still publish packets and do everything without clicking the AI button.
 
-Drag rows to reorder them. A thin amber line between two rows warns about the order, for example two toss-ups in a row, or a toss-up and bonus on different subjects. `shift`-click selects a range of questions, and `ctrl`-click picks out several individually.
+Drag rows to reorder them. A thin amber line between two rows warns about the order, for example two toss-ups in a row, or a toss-up and bonus on different subjects. `shift`-click selects a range of questions, and `ctrl`-click picks out several individually. Drag any one of the selected questions and the rest come along.
 
 ### The question
 
@@ -41,7 +41,7 @@ Along the top of a question are toss-up or bonus, the subject (type into the <i 
 * **Order**, as in "Order the following four…"
 * **Visual**, a visual bonus with a picture and parts A, B, C…
 
-For multiple choice, fill in W, X, Y and Z and click the circle next to the right one. The pill underneath shows the answer the way it will be printed. If the automatic capitalization goes wrong (say, `RRNA` instead of `rRNA`), click the pill and type it yourself.
+For multiple choice, fill in W, X, Y and Z and click the circle next to the right one. Drag a choice by its grip (<i class="fa-solid fa-grip-vertical"></i>) to reorder the choices; the answer moves with it. The pill underneath shows the answer the way it will be printed. If the automatic capitalization goes wrong (say, `RRNA` instead of `rRNA`), click the pill and type it yourself.
 
 <div data-demo="editor" data-q="3"></div>
 
@@ -63,7 +63,7 @@ Try the first two on the charged-particles question below.
 
 <div data-demo="editor" data-q="5"></div>
 
-Little amber pills appear under a question when something doesn't follow the usual conventions: a formula that should be in `\ce`, a unit written as a symbol (write "4 meters per second"), an answer that isn't in capitals, and so on. Click one to jump to it. Pills marked <i class="fa-solid fa-bolt"></i> fix themselves when clicked. You can turn these off in Settings.
+Little amber pills appear under a question when something doesn't follow the usual conventions: a formula that should be in `\ce`, a unit written as a symbol (write "4 meters per second"), an answer that isn't in capitals, and so on. Click one to jump to it. Pills marked <i class="fa-solid fa-bolt"></i> fix themselves when clicked, like **Write as Identify** on a short answer that lists numbered items. If a pill is wrong, its × hides it on that question for everyone (it comes back if the question changes a lot). You can turn these off in Settings.
 
 <i class="fa-solid fa-eye"></i> shows the question the way the moderator will see it.
 
@@ -80,7 +80,8 @@ The chitin question below has already been checked. Here's what each piece means
 * **Minor Issues** is the verdict. The paragraph under it says what the AI found.
 * <i class="fa-solid fa-bolt"></i> **Cell Biology** is a suggested subcategory. A subject change (like `Bio → Phys`) or a toss-up/bonus change shows up the same way. Click one to apply it. If your answer is missing or wrong, the AI's answer shows up the same way too, and clicking it fills it in.
 * **+ POLY-N-ACETYLGLUCOSAMINE** is another correct answer the AI thinks you should accept. Clicking it adds it to the accepted answers. Answers have to be exact unless the question asks for rounding, so the AI won't suggest accepting a rounded number.
-* On the right: <i class="fa-solid fa-brain"></i> shows the AI's reasoning (it streams there while the check runs), <i class="fa-solid fa-copy"></i> copies the result, and the gray pill names the model that answered.
+* On the right: <i class="fa-solid fa-brain"></i> shows the AI's reasoning (it streams there while the check runs), <i class="fa-solid fa-copy"></i> copies the result, and the gray pill names the model that answered. Click that pill to see the exact instructions the AI was given, and copy them.
+* Any of these suggestions can be hidden with its ×, the same way as the amber pills.
 * **0.15**, at the top right, is the **neg bait** (only for toss-ups): how likely a strong player is to buzz in early and get it wrong because of how the question is worded, from 0 to 1. Around 0.4 or more means something late in the question changes what's being asked. For example, "How many zeros are at the end of 10 factorial plus 14 factorial?" tempts people to buzz after "10 factorial".
 * **RR** is the AI's guess at the round this question suits: RR or Early, Mid or Late DE.
 
@@ -92,13 +93,21 @@ You can check one question a minute, with a daily allowance. The ring on the but
 
 **Move** under the list opens every other packet you can edit. Drag a saved question out of the list and drop it onto one to move it there; the list opens by itself once you drag out.
 
+<i class="fa-solid fa-box-archive"></i> under the list sends the selected questions to your school's **Dump** packet instead of deleting them. The Dump is a heap of questions in no particular order (toss-ups, then bonuses, by subject) that you can move back into a packet any time. It can't be renamed, published or deleted.
+
 ## Importing questions
 
-<i class="fa-solid fa-file-import"></i> in a packet's top bar brings in questions you already have. Paste them in any format (from a Google Doc, an email or a PDF), or drop in a CSV, a ZIP exported from this site, a Word document, or a text file. Nothing gets added right away. Every question shows up for review first, editable like any other, with red and amber pills on the ones that look like duplicates or didn't come through cleanly. <i class="fa-solid fa-wand-magic-sparkles"></i> hands the messy ones to the AI. Pick the packet at the top right and press **Import**.
+<i class="fa-solid fa-file-import"></i> in a packet's top bar brings in questions you already have. Paste them in any format (from a Google Doc, an email or a PDF), or drop in CSVs, ZIPs exported from this site, Word documents or text files. You can add several at once: <i class="fa-solid fa-paste"></i> adds another paste box, and the grips put the files and pastes in the order they should end up in.
+
+Then choose where they go: a packet (at the end, at the start, or after a question you pick), or, for captains, a new packet. <i class="fa-solid fa-arrow-down-wide-short"></i> sorts them into a subject order as they come in, and <i class="fa-solid fa-eraser"></i> leaves out empty questions.
+
+**Made on this site?** means the files came from this site's downloads, so they're read exactly. **AI?** has an AI split up text in other formats. For captains this is the strong review AI: it copies every question word for word (anything it changed gets a red **Text changed** pill), and it can then review the new packet with the same choices as a packet review. That uses one or two of your daily reviews.
+
+Nothing gets added right away. Every question shows up first, editable like any other, with red and amber pills on the ones that look like duplicates or didn't come through cleanly. <i class="fa-solid fa-wand-magic-sparkles"></i> hands the messy ones to the AI. Press **Import** when they look right.
 
 If you'd rather use your own AI chat, <i class="fa-solid fa-robot"></i> copies the instructions this site gives its AI. Paste them into the chat with your questions, then paste the chat's reply here.
 
-The same <i class="fa-solid fa-robot"></i> sits in a question's <i class="fa-solid fa-ellipsis"></i> menu and in the download window: it copies the AI check's instructions together with that question or the whole packet, which helps when you've used up today's checks.
+The same <i class="fa-solid fa-robot"></i> sits in a question's <i class="fa-solid fa-ellipsis"></i> menu and in the download window: it copies the AI check's instructions together with that question or the whole packet, which helps when you've used up today's checks. The <i class="fa-solid fa-ellipsis"></i> menu also copies a question as LaTeX: **plain** works in any document, and **fancy** uses this site's own LaTeX commands, as in the ZIP download.
 
 ## Downloading
 
@@ -108,7 +117,7 @@ The same <i class="fa-solid fa-robot"></i> sits in a question's <i class="fa-sol
 
 Before downloading, the window lists anything that looks off. In the sample packet you'd see <i class="fa-solid fa-file"></i> `2`, meaning two empty slots (they're left out of the PDF), and <span class="badge"></span> `8`, meaning eight questions that haven't been AI-checked, or changed since. Neither stops the download; they're there so you can decide. A heading reading "Invalid packet order" lists questions in the wrong order, like two toss-ups in a row.
 
-<i class="fa-solid fa-gear"></i> changes the PDF's look for one download, and <i class="fa-solid fa-thumbtack"></i> makes those choices your usual ones.
+<i class="fa-solid fa-gear"></i> changes the PDF's look for one download, and <i class="fa-solid fa-thumbtack"></i> makes those choices your usual ones. A published packet's PDF is made once, when it's published, so it downloads right away (unless you change a setting for that download).
 
 ## Search
 
@@ -151,7 +160,7 @@ These are the extra tools you get as a captain, for packets your school owns.
 
 ### New packets
 
-The <i class="fa-solid fa-plus"></i> card on your school's shelf makes a packet. Give it a name, maybe a difficulty (<i class="fa-solid fa-eye"></i> decides whether the PDF shows it), and how many toss-up/bonus pairs to set up. You get that many empty slots with their subjects already filled in. <i class="fa-solid fa-arrow-right-long"></i> goes through the subjects in the order you drag them into; <i class="fa-solid fa-shuffle"></i> picks a subject at random for each pair. The <i class="fa-solid fa-file-import"></i> card next to it imports a file with several rounds as one packet per round.
+The <i class="fa-solid fa-plus"></i> card on your school's shelf makes a packet. Give it a name, maybe a difficulty (**Show difficulty** in the PDF settings prints it), and how many toss-up/bonus pairs to set up. You get that many empty slots with their subjects already filled in. <i class="fa-solid fa-arrow-right-long"></i> goes through the subjects in the order you drag them into; <i class="fa-solid fa-shuffle"></i> picks a subject at random for each pair. The <i class="fa-solid fa-file-import"></i> card next to it imports a file with several rounds as one packet per round.
 
 ### Sharing
 
@@ -161,22 +170,31 @@ The <i class="fa-solid fa-plus"></i> card on your school's shelf makes a packet.
 
 ### Publishing
 
-<i class="fa-solid fa-bullhorn"></i> publishes a finished packet to **everyone**, or to the schools and people you pick. A published packet is locked; the PDF is made straight away, and the download window opens. To fix something later, unpublish it (<i class="fa-solid fa-lock-open"></i>), make the change, and publish again. Your Discord name shows next to your published packets so readers can tell you about mistakes.
+<i class="fa-solid fa-bullhorn"></i> publishes a finished packet to **everyone**, or to the schools and people you pick. A published packet is locked; its PDF is made straight away with your PDF settings, and that's the PDF everyone downloads. To fix something later, unpublish it (<i class="fa-solid fa-lock-open"></i>), make the change, and publish again. Your Discord name shows next to your published packets so readers can tell you about mistakes.
 
 ### Packet review
 
-<i class="fa-solid fa-list-check"></i> has a stronger AI read the whole packet at once. It looks for duplicates (including against other packets), questions that give away each other's answers, questions much harder or easier than the rest, and serious mistakes. The results show up above the editor and as purple pills on the questions involved. Each captain gets one review a day.
+<i class="fa-solid fa-list-check"></i> has a much stronger AI go through the whole packet, for weeks when there isn't time to check every question yourself. It never writes new questions or new content, and it never touches pictures, but it can do nearly everything else. You decide what it may do. Each row is one kind of change, from fixing typos and formatting to rewording a giveaway, correcting answers, reordering answer choices, putting the questions in your subject order, or setting aside questions that can't be saved:
+
+* <i class="fa-solid fa-ban"></i> it leaves that alone,
+* <i class="fa-solid fa-lightbulb"></i> it suggests the change and someone accepts or rejects it,
+* <i class="fa-solid fa-bolt"></i> it makes the change itself. **Download original** keeps the questions as they were.
+
+You can also give it your own instructions, like "make the physics bonuses harder" or "split this into two packets of ten rounds". Whatever it can't do, it says so.
+
+Suggestions appear on each question with the old and new text side by side. Anyone who can edit the packet can accept (<i class="fa-solid fa-check"></i>) or reject (<i class="fa-solid fa-xmark"></i>) them, and <i class="fa-solid fa-forward"></i> goes through all of them one after another. Each captain gets ten reviews a day (AI imports count too).
 
 ### Other tools
 
 * <i class="fa-solid fa-hashtag"></i> adds tags, which everyone can filter by.
+* <i class="fa-solid fa-arrow-down-wide-short"></i> sorts a packet into a subject order, a toss-up and a bonus of each subject in turn. It can fill gaps with empty questions, or leave them out.
 * <i class="fa-solid fa-clone"></i> copies a packet's layout (the same slots and subjects, but empty), handy for a weekly practice.
 * <i class="fa-solid fa-trash"></i> deletes a packet after offering a download first. Unpublish it before deleting.
 * Select cards on the shelf to download, publish, unpublish, tag or delete several packets at once.
 
 ### Your team
 
-**People** lists your school. To add students, type their usernames (3–10 lowercase letters, one per line), pick a grade, and press <i class="fa-solid fa-plus"></i>. Each new code is shown only once, so copy it or download the CSV before closing. Each student's <i class="fa-solid fa-ellipsis"></i> menu renames them, gives them a new code, makes them a captain, removes them from your school, or deletes them. Deleted students can be brought back from the bottom of the page with a new code. Grades go up by one every July 1, and **unc** removes everyone who has graduated.
+**People** lists your school. To add students, type their usernames (3–10 lowercase letters, one per line), pick a grade, and press <i class="fa-solid fa-plus"></i>. Each new code is shown only once, so copy it or download the CSV before closing. The icons on each student's row rename them, give them a new code, make them a captain, remove them from your school, or delete them; tick several students to do it to all of them at once. Deleted students can be brought back from the bottom of the page with a new code. Grades go up by one every July 1, and **unc** removes everyone who has graduated.
 
 <div data-demo="people"></div>
 

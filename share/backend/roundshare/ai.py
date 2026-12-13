@@ -43,13 +43,13 @@ def status(db, person_id, captain=False):
     st = all_settings(db)
     day = pt_day()
     mine, total, models, rv_mine, rv_site = db.many([
-        ("SELECT tokens, last_check_at FROM ai_usage WHERE person_id = ? AND day = ?", (person_id, day)),
+        ("SELECT tokens, last_check_at, heavy FROM ai_usage WHERE person_id = ? AND day = ?", (person_id, day)),
         ("SELECT COALESCE(SUM(tokens), 0) AS t FROM ai_usage WHERE day = ?", (day,)),
         ("SELECT model, requests, tokens FROM ai_model_usage WHERE day = ?", (day,)),
         ("SELECT COUNT(*) AS n FROM packet_reviews WHERE requested_by = ? AND day = ? AND status != 'failed'", (person_id, day)),
         ("SELECT COUNT(*) AS n FROM packet_reviews WHERE day = ? AND status != 'failed'", (day,)),
     ])
-    u = mine[0] if mine else {"tokens": 0, "last_check_at": None}
+    u = mine[0] if mine else {"tokens": 0, "last_check_at": None, "heavy": 0}
     usage = {r["model"]: r for r in models}
     pace = pace_state()
     free = lambda order: any(model_free(st, m, 0, pace, usage)[0] or model_free(st, m, 0, pace, usage)[1] for m in order)
@@ -65,12 +65,13 @@ def status(db, person_id, captain=False):
         b["reason"] = "budget"
     b["visual"] = free(st["ai_order_visual"])
     review = None
+    used = rv_mine[0]["n"] + (u.get("heavy") or 0)
     if captain:
         if rv_site[0]["n"] >= st["review_daily_site"] or not free(as_order(st["ai_model_review"])):
             review = "site"
-        elif rv_mine[0]["n"] >= 1:
+        elif used >= st["review_daily_person"]:
             review = "mine"
-    return {"budget": b, "review": review}
+    return {"budget": b, "review": review, "reviews_left": max(0, st["review_daily_person"] - used) if captain else 0}
 
 
 def as_order(v):
@@ -122,61 +123,100 @@ def day_usage(db):
     return {r["model"]: r for r in db.all("SELECT model, requests, tokens FROM ai_model_usage WHERE day = ?", pt_day())}
 
 
-def record_model(db, model, tokens, limits=None):
+def record_model(db, model, tokens, limits=None, k=0):
     s = all_settings(db)
     prov = s["ai_models"].get(model, {}).get("provider", "?")
     db.run("INSERT INTO ai_model_usage (provider, model, day, requests, tokens, last_limits) VALUES (?, ?, ?, 1, ?, ?) "
            "ON CONFLICT(provider, model, day) DO UPDATE SET requests = requests + 1, tokens = tokens + excluded.tokens, "
-           "last_limits = COALESCE(excluded.last_limits, last_limits)", prov, model, pt_day(), int(tokens),
+           "last_limits = COALESCE(excluded.last_limits, last_limits)", prov, slot(model, k), pt_day(), int(tokens),
            jdump(limits) if limits else None)
-    pace_add(model, tokens=tokens)
+    pace_add(slot(model, k), tokens=tokens)
+
+
+def free_key(s, model, est, pace, usage):
+    """(index of a key that can call `model` now or None, seconds to wait for a minute window)."""
+    m = s["ai_models"].get(model)
+    if not m:
+        return None, 0
+    wait = 0
+    for k in range(len(keys_for(m["provider"]))):
+        name = slot(model, k)
+        e = pace.get(name) or {"ev": [], "cool": 0}
+        t = time.time()
+        if e.get("cool", 0) > t:
+            continue
+        g = s["guards"].get("ai", 0.95)
+        d = usage.get(name) or {"requests": 0, "tokens": 0}
+        if (m.get("rpd") and d["requests"] >= g * m["rpd"]) or (m.get("tpd") and d["tokens"] + est > g * m["tpd"]):
+            continue
+        recent = [x for x in e["ev"] if x[0] > t - 60]
+        toks, starts = sum(x[1] for x in recent), sum(x[2] for x in recent)
+        if (m.get("tpm") and toks + est > g * m["tpm"]) or (m.get("rpm") and starts >= g * m["rpm"]):
+            wait = 10
+            continue
+        return k, 0
+    return None, wait
 
 
 def model_free(s, model, est, pace, usage):
-    """(usable now, seconds to wait for the minute window) for one model."""
-    m = s["ai_models"].get(model)
-    if not m or not key_for(m["provider"]):
-        return False, 0
-    e = pace.get(model) or {"ev": [], "cool": 0}
-    t = time.time()
-    if e.get("cool", 0) > t:
-        return False, 0
-    g = s["guards"].get("ai", 0.95)
-    d = usage.get(model) or {"requests": 0, "tokens": 0}
-    if (m.get("rpd") and d["requests"] >= g * m["rpd"]) or (m.get("tpd") and d["tokens"] + est > g * m["tpd"]):
-        return False, 0
-    recent = [x for x in e["ev"] if x[0] > t - 60]
-    toks, starts = sum(x[1] for x in recent), sum(x[2] for x in recent)
-    if (m.get("tpm") and toks + est > g * m["tpm"]) or (m.get("rpm") and starts >= g * m["rpm"]):
-        return False, 10
-    return True, 0
+    """(usable now, seconds to wait for the minute window) for one model, over all its keys."""
+    k, wait = free_key(s, model, est, pace, usage)
+    return k is not None, wait
 
 
 def minute_tally(model):
-    e = pace_state().get(model) or {"ev": []}
-    recent = [x for x in e["ev"] if x[0] > time.time() - 60]
-    return sum(x[1] for x in recent), sum(x[2] for x in recent)
+    """(tokens, requests) in the last minute, over all keys of a model."""
+    toks = reqs = 0
+    for name, e in pace_state().items():
+        if base_model(name) == model:
+            recent = [x for x in e.get("ev", []) if x[0] > time.time() - 60]
+            toks += sum(x[1] for x in recent)
+            reqs += sum(x[2] for x in recent)
+    return toks, reqs
 
 
-def key_for(provider):
-    return os.environ.get("GEMINI_API_KEY" if provider == "google" else "GROQ_API_KEY")
+def google_keys():
+    """GEMINI_API_KEY and GEMINI_API_KEY_1 ... GEMINI_API_KEY_50: one key per Google project (limits are per project)."""
+    keys = [os.environ.get("GEMINI_API_KEY")] + [os.environ.get(f"GEMINI_API_KEY_{i}") for i in range(1, 51)]
+    return list(dict.fromkeys(k.strip() for k in keys if k and k.strip()))
+
+
+def keys_for(provider):
+    if provider == "google":
+        return google_keys()
+    k = os.environ.get("GROQ_API_KEY")
+    return [k] if k else []
+
+
+def key_for(provider, k=0):
+    keys = keys_for(provider)
+    return keys[k] if k < len(keys) else None
+
+
+def slot(model, k=0):
+    """Pacing and daily usage are counted per model and key: key 1 is the model's name, key n is "model#n"."""
+    return model if not k else f"{model}#{k + 1}"
+
+
+def base_model(name):
+    return name.split("#", 1)[0]
 
 
 def pick(db, order, est, wait_first=10):
-    """First usable model in `order`.  Before falling back from the first model, wait up to
+    """(model, its limits, key index): the first usable model in `order`.  Before falling back from the first model, wait up to
     `wait_first` seconds for its minute window to clear."""
     s = all_settings(db)
     usage = day_usage(db)
     for i, model in enumerate(order):
-        ok, wait = model_free(s, model, est, pace_state(), usage)
-        if not ok and wait and i == 0:
+        k, wait = free_key(s, model, est, pace_state(), usage)
+        if k is None and wait and i == 0:
             deadline = time.time() + wait_first
-            while time.time() < deadline and not ok:
+            while time.time() < deadline and k is None:
                 time.sleep(1)
-                ok, _ = model_free(s, model, est, pace_state(), usage)
-        if ok:
-            pace_add(model, start=True)
-            return model, s["ai_models"][model]
+                k, _ = free_key(s, model, est, pace_state(), usage)
+        if k is not None:
+            pace_add(slot(model, k), start=True)
+            return model, s["ai_models"][model], k
     raise Exhausted()
 
 
@@ -232,10 +272,10 @@ def _adapt(model, status, text):
     return False
 
 
-def _raise_for(model, r):
+def _raise_for(model, r, k=0):
     if r.status_code == 429:
         ra = r.headers.get("retry-after")
-        pace_add(model, cool=min(int(float(ra)) if ra and ra.replace(".", "").isdigit() else 30, 3600))
+        pace_add(slot(model, k), cool=min(int(float(ra)) if ra and ra.replace(".", "").isdigit() else 30, 3600))
         raise ModelFailed("429")
     if r.status_code >= 400:
         raise ModelFailed(f"{r.status_code}: {r.text[:300]}")
@@ -275,15 +315,15 @@ def _think_of(s):
     return "\n".join(m.strip() for m in re.findall(r"<think>(.*?)(?:</think>|$)", s, flags=re.S))
 
 
-def call(model, m, system, user, image=None, temperature=0.2, max_tokens=1500, on_text=None, on_thought=None):
-    """One request.  Streams through `on_text(full_text_so_far)` (and the model's reasoning through
-    `on_thought(full_reasoning_so_far)`) if given.  Returns (text, tokens, limits)."""
+def call(model, m, system, user, image=None, temperature=0.2, max_tokens=1500, on_text=None, on_thought=None, key=0):
+    """One request (with the provider's key number `key`).  Streams through `on_text(full_text_so_far)` (and the
+    model's reasoning through `on_thought(full_reasoning_so_far)`) if given.  Returns (text, tokens, limits)."""
     on_thought = on_thought or (lambda t: None)
     for _ in range(3):
         try:
             if m["provider"] == "google":
-                return _call_google(model, m, system, user, image, temperature, max_tokens, on_text, on_thought)
-            return _call_groq(model, m, system, user, image, temperature, max_tokens, on_text, on_thought)
+                return _call_google(model, m, system, user, image, temperature, max_tokens, on_text, on_thought, key)
+            return _call_groq(model, m, system, user, image, temperature, max_tokens, on_text, on_thought, key)
         except _Retry:
             continue
     raise ModelFailed("adapt")
@@ -293,15 +333,15 @@ class _Retry(Exception):
     pass
 
 
-def _call_google(model, m, system, user, image, temperature, max_tokens, on_text, on_thought):
+def _call_google(model, m, system, user, image, temperature, max_tokens, on_text, on_thought, key=0):
     body = _google_body(model, m, system, user, image, temperature, max_tokens)
-    hdr = {"x-goog-api-key": key_for("google")}
+    hdr = {"x-goog-api-key": key_for("google", key)}
     with httpx.Client(timeout=httpx.Timeout(300, connect=15)) as c:
         if on_text is None:
             r = c.post(f"{GOOGLE}/models/{model}:generateContent", json=body, headers=hdr)
             if r.status_code == 400 and _adapt(model, 400, r.text):
                 raise _Retry()
-            _raise_for(model, r)
+            _raise_for(model, r, key)
             d = r.json()
             text = "".join(p.get("text", "") for cand in d.get("candidates", [])[:1]
                            for p in cand.get("content", {}).get("parts", []) if not p.get("thought"))
@@ -312,7 +352,7 @@ def _call_google(model, m, system, user, image, temperature, max_tokens, on_text
                 r.read()
                 if r.status_code == 400 and _adapt(model, 400, r.text):
                     raise _Retry()
-                _raise_for(model, r)
+                _raise_for(model, r, key)
             for line in r.iter_lines():
                 if not line.startswith("data:"):
                     continue
@@ -332,9 +372,9 @@ def _call_google(model, m, system, user, image, temperature, max_tokens, on_text
         return text, _google_usage(usage), None
 
 
-def _call_groq(model, m, system, user, image, temperature, max_tokens, on_text, on_thought):
+def _call_groq(model, m, system, user, image, temperature, max_tokens, on_text, on_thought, key=0):
     body = _groq_body(model, m, system, user, image, temperature, max_tokens, on_text is not None)
-    hdr = {"Authorization": f"Bearer {key_for('groq')}"}
+    hdr = {"Authorization": f"Bearer {key_for('groq', key)}"}
     with httpx.Client(timeout=httpx.Timeout(300, connect=15)) as c:
         if on_text is None:
             r = c.post(GROQ, json=body, headers=hdr)
@@ -376,19 +416,19 @@ def run_with_fallback(db, order, system, user, image=None, temperature=0.2, max_
     est = prompts.get().estimate(system + user) + (2048 if image else 0) + max_tokens
     tried = set()
     while True:
-        model, m = pick(db, [o for o in order if o not in tried], est)
+        model, m, k = pick(db, [o for o in order if o not in tried], est)
         tried.add(model)
         mt = small_max if (small_max and m["provider"] == "groq" and "qwen" in model) else max_tokens
         try:
             if on_text:
                 on_text("", model)
             text, tokens, limits = call(model, m, system, user, image, temperature, mt,
-                                        on_text and (lambda t: on_text(t, model)), on_thought)
+                                        on_text and (lambda t: on_text(t, model)), on_thought, key=k)
         except (ModelFailed, httpx.HTTPError):
             if len(tried) >= len(order):
                 raise Exhausted()
             continue
-        record_model(db, model, tokens, limits)
+        record_model(db, model, tokens, limits, k)
         return text, tokens, model
 
 
@@ -452,6 +492,7 @@ def run_check(qid, person_id, job):
         h = check_hash(q)
         user = check_payload(q, r["level"])
         P = prompts.get()
+        ph = store_prompt(db, P.check, user)
         s = all_settings(db)
         image = storage.image_for_ai(db, q["image"]) if q["kind"] == "VISUAL" and q.get("image") else None
         cls = {}
@@ -506,9 +547,10 @@ def run_check(qid, person_id, job):
             sug = suggested_answer(q, result.get("answer"))
             state.update(verdict=verdict, feedback=fb, also_accept=also, suggested=sug, model=model)
             sets = ["check_hash = ?", "check_verdict = ?", "check_feedback = ?", "check_also_accept = ?",
-                    "checked_at = ?", "checked_by = ?", "check_model = ?", "check_thoughts = ?", "check_answer = ?"]
+                    "checked_at = ?", "checked_by = ?", "check_model = ?", "check_thoughts = ?", "check_answer = ?",
+                    "check_prompt = ?", "check_override = NULL"]
             args = [h, verdict, fb, jdump(also), iso(), person_id, model, (state.get("thoughts") or "")[:20000],
-                    jdump(sug) if sug else None]
+                    jdump(sug) if sug else None, ph]
             if cls:
                 sets += ["check_type = ?", "check_subject = ?", "check_subcategory = ?", "check_neg_bait = ?",
                          "check_difficulty = ?"]
@@ -536,12 +578,17 @@ NEG_VALUES = [0.0, 0.15, 0.45, 0.9, 1.0]
 
 
 def classify(db, q, user):
-    """Decisions API (AIPrompts.md §3).  Returns the suggestion fields, or None on failure."""
+    """Decisions API (prompts.classify_template).  Returns the suggestion fields, or None on failure."""
     s = all_settings(db)
     usage, pace = day_usage(db), pace_state()
-    model = next((x for x in as_order(s["ai_model_classify"])
-                  if s["ai_models"].get(x, {}).get("provider") == "google" and model_free(s, x, 1500, pace, usage)[0]), None)
-    if not model or not key_for("google"):
+    model, kk = None, None
+    for x in as_order(s["ai_model_classify"]):
+        if s["ai_models"].get(x, {}).get("provider") == "google":
+            kk, _ = free_key(s, x, 1500, pace, usage)
+            if kk is not None:
+                model = x
+                break
+    if not model:
         return None
     tpl = prompts.get().classify
     keymap = {}
@@ -557,15 +604,15 @@ def classify(db, q, user):
         questions[name] = {"type": qq.get("type", "choice"), "instructions": qq["instructions"], "criteria": crit}
     body = {"model": tpl.get("model", model), "input": user, "questions": questions}
     try:
-        r = httpx.post(f"{GOOGLE}/decisions", json=body, headers={"x-goog-api-key": key_for("google")}, timeout=30)
+        r = httpx.post(f"{GOOGLE}/decisions", json=body, headers={"x-goog-api-key": key_for("google", kk)}, timeout=30)
         if r.status_code == 429:
-            pace_add(model, cool=60)
+            pace_add(slot(model, kk), cool=60)
             return None
         r.raise_for_status()
         d = r.json()
     except (httpx.HTTPError, ValueError):
         return None
-    record_model(db, model, (d.get("usage") or {}).get("total_tokens", 1500))
+    record_model(db, model, (d.get("usage") or {}).get("total_tokens", 1500), None, kk)
     ans = d.get("answers", {})
 
     def probs(name):
@@ -651,55 +698,320 @@ def chunk_text(text, max_tokens):
     return chunks
 
 
+# ------------------------------------------------------------ the prompts that were used
+def store_prompt(db, system, user):
+    """Keep the exact prompt of an AI call (shown from the model pill); returns its hash."""
+    from .util import sha256
+    text = system + "\n\n=== USER MESSAGE ===\n" + user
+    h = sha256(text)[:24]
+    db.run("INSERT OR IGNORE INTO ai_prompts (hash, text, created_at) VALUES (?, ?, ?)", h, text, iso())
+    return h
+
+
+def prompt_text(db, h):
+    r = db.one("SELECT text FROM ai_prompts WHERE hash = ?", h) if h else None
+    return r["text"] if r else None
+
+
+# ------------------------------------------------------------ verbatim import (Gemini 4 Hydrogen)
+def _norm(s):
+    return re.sub(r"\s+", " ", str(s or "")).strip()
+
+
+def verbatim_flags(item, source):
+    """Fields of an AI-imported question that are not copied verbatim from the source text."""
+    src = _norm(source).lower()
+    bad = []
+    fields = [("stem", item.get("stem")), ("answer_text", item.get("answer_text"))]
+    if item.get("kind") == "SA":
+        fields.append(("answer", item.get("answer")))
+    fields += [("options", o) for o in item.get("options") or []]
+    fields += [("accept", a) for a in item.get("accept") or []] + [("reject", a) for a in item.get("reject") or []]
+    for p in item.get("parts") or []:
+        if isinstance(p, dict):
+            fields += [("parts", p.get("stem"))] + [("parts", o) for o in p.get("options") or []]
+    for name, v in fields:
+        if isinstance(v, str) and _norm(v) and _norm(v).lower() not in src:
+            bad.append(name)
+    return sorted(set(bad))
+
+
+def import_text(db, person_id, text):
+    """Split raw text into questions with Gemini 4 Hydrogen, copying every field verbatim; fields that are not
+    found in the source are flagged ("altered").  Counts as one of the captain's daily reviews."""
+    P = prompts.get()
+    s = all_settings(db)
+    order = as_order(s["ai_model_review"])
+    out = []
+    for chunk in chunk_text(text, P.import_settings["chunk_tokens"]):
+        try:
+            reply, tokens, model = run_with_fallback(db, order, P.importer, chunk, temperature=P.import_settings["temperature"],
+                                                     max_tokens=P.import_settings["max_tokens"], on_text=lambda t, m: None)
+        except Exhausted:
+            raise ApiError(429, "exhausted")
+        charge(db, person_id, tokens)
+        try:
+            arr = extract_json(reply, "[")
+        except ValueError:
+            arr = None
+        if not isinstance(arr, list):
+            out.append({"raw": chunk, "flags": ["couldnt_parse"]})
+            continue
+        for a in arr:
+            if isinstance(a, dict):
+                if verbatim_flags(a, chunk):
+                    a["flags"] = list(a.get("flags") or []) + ["altered"]
+                out.append(a)
+    db.run("INSERT INTO ai_usage (person_id, day, tokens, requests, heavy) VALUES (?, ?, 0, 0, 1) "
+           "ON CONFLICT(person_id, day) DO UPDATE SET heavy = heavy + 1", person_id, pt_day())
+    return out
+
+
 # ------------------------------------------------------------ packet review
-def review_payload(db, pkt, captain_visible_ids):
-    rows = db.all("SELECT * FROM questions WHERE packet_id = ? ORDER BY position", pkt["id"])
-    qs = [from_row(r) for r in rows if r["stem"].strip()]
-    nums = numbers(qs)
-    refs, items, images = {}, [], []
-    for q, n in zip(qs, nums):
+EDITABLE = ("type", "subject", "subcategory", "kind", "stem", "options", "answer", "answer_text", "accept", "reject",
+            "notes", "parts")
+
+
+def review_refs(qs, dump=False):
+    """"TU3" / "B3" in reading order (or "Q7" in a Dump packet, which has no order)."""
+    if dump:
+        return [f"Q{i}" for i in range(1, len(qs) + 1)]
+    out, seen = [], {}
+    for q, n in zip(qs, numbers(qs)):
         ref = ("TU" if q["type"] == "TOSS-UP" else "B") + str(n)
-        refs[ref] = {"q": q["id"], "p": pkt["id"]}
+        seen[ref] = seen.get(ref, 0) + 1
+        out.append(ref if seen[ref] == 1 else f"{ref}-{seen[ref]}")   # two bonuses in a row: "B1", "B1-2"
+    return out
+
+
+def review_payload(db, pkt):
+    rows = db.all("SELECT * FROM questions WHERE packet_id = ? ORDER BY position", pkt["id"])
+    qs = [from_row(r) for r in rows]
+    refs = review_refs(qs, pkt.get("kind") == "dump")
+    items, images = [], []
+    for q, ref in zip(qs, refs):
         items.append({"ref": ref, **{k: q[k] for k in ("type", "subject", "subcategory", "kind", "stem", "options",
-                                                     "answer", "accept", "reject", "notes", "parts")}})
+                                                     "answer", "answer_text", "accept", "reject", "notes", "parts")}})
         if q["kind"] == "VISUAL" and q.get("image"):
-            images.append(storage.image_for_ai(db, q["image"]))
-    others, budget = [], 150000 * 3.5
-    if captain_visible_ids:
-        marks = ",".join("?" * len(captain_visible_ids))
-        orows = db.all(f"SELECT q.id, q.type, q.stem, q.answer, q.packet_id, p.name, q.kind, q.options, q.answer_text "
-                       f"FROM questions q JOIN packets p ON p.id = q.packet_id WHERE q.packet_id IN ({marks}) "
-                       f"AND q.packet_id != ? AND q.stem != '' ORDER BY q.updated_at DESC", *captain_visible_ids, pkt["id"])
-        for o in orows:
-            words = " ".join(o["stem"].split()[:15])
-            ref = f"{o['name']}/{o['id']}"
-            e = {"ref": ref, "answer": o["answer"], "stem": words}
-            budget -= len(json.dumps(e))
-            if budget < 0:
-                break
-            refs[ref] = {"q": o["id"], "p": o["packet_id"]}
-            others.append(e)
-    payload = {"packet": {"name": pkt["name"], "level": pkt["level"], "difficulty": pkt.get("difficulty")},
-               "questions": items, "others": others}
-    return json.dumps(payload, ensure_ascii=False), [i for i in images if i], refs
+            img = storage.image_for_ai(db, q["image"])
+            if img:
+                images.append(img)
+    payload = {"packet": {"name": pkt["name"], "level": pkt["level"], "difficulty": pkt.get("difficulty")}, "questions": items}
+    return json.dumps(payload, ensure_ascii=False), images, dict(zip(refs, qs))
 
 
-def run_review(review_id, packet_id, visible_ids):
+def review_change(q, change, caps):
+    """One AI change -> (cleaned field values, mode) or None if it is not allowed or changes nothing."""
+    from .questions import clean
+    kinds = [k for k in (change.get("kinds") or []) if k in prompts.FIELD_CAPS]
+    fields = change.get("fields") if isinstance(change.get("fields"), dict) else {}
+    fields = {k: v for k, v in fields.items() if k in EDITABLE}
+    if not kinds or not fields or any(caps.get(k) == "off" for k in kinds):
+        return None
+    if q["kind"] == "VISUAL" and "parts" in fields and isinstance(fields["parts"], list):
+        # the image stays; parts keep their count unless the change is a major rewrite
+        if len(fields["parts"]) != len(q["parts"]) and "major" not in kinds:
+            return None
+    merged = {**q, **fields, "image": q.get("image")}
+    try:
+        new, _ = clean(merged)
+    except ApiError:
+        return None
+    if new["kind"] == "VISUAL" and not q.get("image"):
+        return None
+    diff = {k: new[k] for k in EDITABLE if new[k] != q.get(k)}
+    if not diff:
+        return None
+    mode = "apply" if all(caps.get(k) == "apply" for k in kinds) else "suggest"
+    return diff, mode, kinds
+
+
+def run_review(review_id, packet_id, settings=None):
+    """The packet review: Gemini 4 Hydrogen returns edits; "apply" permissions change the packet at once
+    (originals kept for download), "suggest" ones wait for someone to accept or reject them."""
     db = get_db()
     try:
+        st = prompts.clean_review_settings(settings or {})
+        caps = st["caps"]
         pkt = db.one("SELECT * FROM packets WHERE id = ?", packet_id)
-        user, images, refs = review_payload(db, pkt, visible_ids)
+        user, images, byref = review_payload(db, pkt)
         P = prompts.get()
+        system = P.review(st)
         s = all_settings(db)
-        text, tokens, model = run_with_fallback(db, as_order(s["ai_model_review"]), P.review, user, images or None,
-                                                P.review_settings["temperature"], P.review_settings["max_tokens"])
-        result = extract_json(text)
-        result["_refs"] = refs
+        ph = store_prompt(db, system, user)
+        db.run("UPDATE packet_reviews SET prompt = ? WHERE id = ?", ph, review_id)
+        rv = db.one("SELECT requested_by FROM packet_reviews WHERE id = ?", review_id)
+        # streamed, so a long answer never trips the read timeout
+        text, tokens, model = run_with_fallback(db, as_order(s["ai_model_review"]), system, user, images or None,
+                                                P.review_settings["temperature"], P.review_settings["max_tokens"],
+                                                on_text=lambda t, m: None)
+        if rv:
+            charge(db, rv["requested_by"], tokens)
+        raw = extract_json(text)
+        result = process_review(db, pkt, byref, raw, st, rv["requested_by"] if rv else None)
+        result["model"] = model
         db.run("UPDATE packet_reviews SET status = 'done', result = ?, finished_at = ? WHERE id = ?",
                jdump(result), iso(), review_id)
     except Exception as e:
         print("review failed:", repr(e))
         db.run("UPDATE packet_reviews SET status = 'failed', finished_at = ? WHERE id = ?", iso(), review_id)
+
+
+def _blank(q, pid, pos, t):
+    from .util import new_qid
+    return ("INSERT INTO questions (id, packet_id, position, type, subject, kind, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, 'SA', ?, ?)", (new_qid(), pid, pos, q["type"], q["subject"], t, t))
+
+
+def process_review(db, pkt, byref, raw, st, person_id):
+    """Turn the model's reply into applied edits and pending suggestions; returns the stored result (version 2)."""
+    from .questions import to_cols
+    caps = st["caps"]
+    t = iso()
+    sug, originals, applied, writes = [], {}, [], []
+    current = {ref: dict(q) for ref, q in byref.items()}
+    touched = {}                                    # qid -> fields already changed by an earlier change
+    for ch in raw.get("changes") or []:
+        if not isinstance(ch, dict) or ch.get("ref") not in current:
+            continue
+        q = current[ch["ref"]]
+        got = review_change(q, ch, caps)
+        if not got:
+            continue
+        diff, mode, kinds = got
+        if set(diff) & touched.setdefault(q["id"], set()):
+            mode = "suggest"                        # two changes to one field: a person decides
+        item = {"id": len(sug) + len(applied) + 1, "qid": q["id"], "ref": ch["ref"], "kinds": kinds,
+                "fields": diff, "before": {k: q.get(k) for k in diff}, "reason": str(ch.get("reason") or "")[:600]}
+        if mode == "apply":
+            originals.setdefault(q["id"], {k: byref[ch["ref"]][k] for k in EDITABLE + ("image",)})
+            q.update(diff)
+            touched[q["id"]] |= set(diff)
+            applied.append({**item, "status": "applied"})
+        else:
+            sug.append({**item, "status": "pending"})
+    # applied edits: one write per question
+    for ref, q in current.items():
+        if q["id"] in originals:
+            cols = to_cols(q)
+            writes.append(("UPDATE questions SET " + ", ".join(f"{k} = ?" for k in cols) +
+                           ", updated_at = ?, updated_by = ?, version = version + 1 WHERE id = ?",
+                           (*cols.values(), t, person_id, q["id"])))
+    packet_items = []
+    # difficulty
+    d = raw.get("difficulty") if isinstance(raw.get("difficulty"), dict) else None
+    DIFFS = ("RR", "Early DE", "Mid DE", "Late DE")
+    if d and caps["difficulty"] != "off":
+        if d.get("packet") in DIFFS and d["packet"] != pkt.get("difficulty"):
+            if caps["difficulty"] == "apply":
+                writes.append(("UPDATE packets SET difficulty = ? WHERE id = ?", (d["packet"], pkt["id"])))
+                packet_items.append({"id": 900, "kind": "difficulty", "value": d["packet"], "status": "applied"})
+            else:
+                packet_items.append({"id": 900, "kind": "difficulty", "value": d["packet"], "status": "pending"})
+        for e in d.get("questions") or []:
+            if isinstance(e, dict) and e.get("ref") in current and e.get("estimate") in DIFFS:
+                writes.append(("UPDATE questions SET check_difficulty = ? WHERE id = ?", (e["estimate"], current[e["ref"]]["id"])))
+    # question order
+    order = raw.get("order") if isinstance(raw.get("order"), list) else None
+    if caps["order"] != "off" and order:
+        refs = [r for r in order if r in current]
+        missing = [r for r in current if r not in refs]
+        if len(set(refs)) == len(refs) and refs:
+            ids = [current[r]["id"] for r in refs + missing]
+            packet_items.append({"id": 902, "kind": "order", "qids": ids, "status": "pending"})
+    # unusable questions
+    unusable = [u for u in (raw.get("unusable") or []) if isinstance(u, dict) and u.get("ref") in current]
+    if caps["unusable"] != "off" and unusable:
+        ids = [current[u["ref"]]["id"] for u in unusable]
+        item = {"id": 901, "kind": "unusable", "qids": ids, "refs": [u["ref"] for u in unusable],
+                "reasons": {current[u["ref"]]["id"]: str(u.get("reason") or "")[:300] for u in unusable},
+                "to": st["unusable_to"], "blanks": st["blanks"], "status": "pending"}
+        packet_items.append(item)
+    with db.tx() as tx:
+        if writes:
+            tx.many(writes)
+    result = {"version": 2, "settings": st, "suggestions": sug, "applied": applied, "packet": packet_items,
+              "originals": originals, "cannot": [c for c in (raw.get("cannot") or []) if isinstance(c, dict)][:80],
+              "summary": str(raw.get("summary") or "")[:1500],
+              "refs": {ref: q["id"] for ref, q in current.items()}}
+    # packet-level items set to "apply" run now
+    for it in packet_items:
+        if it["status"] == "pending" and caps.get(it["kind"]) == "apply":
+            apply_packet_item(db, pkt, it, person_id)
+            it["status"] = "applied"
+    return result
+
+
+def apply_packet_item(db, pkt, it, person_id):
+    """Carry out a packet-level review item: reorder, move unusable questions, set the difficulty."""
+    t = iso()
+    if it["kind"] == "difficulty":
+        db.run("UPDATE packets SET difficulty = ?, updated_at = ? WHERE id = ?", it["value"], t, pkt["id"])
+        return None
+    rows = db.all("SELECT id, type, subject, position FROM questions WHERE packet_id = ? ORDER BY position", pkt["id"])
+    live = {r["id"]: r for r in rows}
+    if it["kind"] == "order":
+        ids = [i for i in it["qids"] if i in live] + [r["id"] for r in rows if r["id"] not in it["qids"]]
+        db.many([("UPDATE questions SET position = ? WHERE id = ?", ((n + 1) * 1024.0, i)) for n, i in enumerate(ids)] +
+                [("UPDATE packets SET updated_at = ? WHERE id = ?", (t, pkt["id"]))])
+        return None
+    if it["kind"] == "unusable":
+        ids = [i for i in it["qids"] if i in live]
+        if not ids:
+            return None
+        stmts, target = [], pkt["id"]
+        if it.get("to") == "packet":
+            from .util import slugify  # noqa: F401
+            base = f"{pkt['name']} leftovers"
+            name, k = base, 2
+            while db.one("SELECT 1 FROM packets WHERE school_id = ? AND name = ?", pkt["school_id"], name):
+                name, k = f"{base} ({k})", k + 1
+            target = db.run("INSERT INTO packets (school_id, name, level, created_by, created_at, updated_at) VALUES "
+                            "(?, ?, ?, ?, ?, ?)", pkt["school_id"], name, pkt["level"], person_id, t, t).rowid
+            stmts.append(("INSERT INTO packet_editors (packet_id, school_id, person_id) SELECT ?, school_id, person_id "
+                          "FROM packet_editors WHERE packet_id = ?", (target, pkt["id"])))
+        top = max([r["position"] for r in rows] or [0])
+        for n, i in enumerate(ids, 1):
+            stmts.append(("UPDATE questions SET packet_id = ?, position = ?, version = version + 1, updated_at = ?, "
+                          "updated_by = ? WHERE id = ?", (target, top + n * 1024 if target == pkt["id"] else n * 1024.0,
+                                                          t, person_id, i)))
+            if it.get("blanks"):
+                stmts.append(_blank(live[i], pkt["id"], live[i]["position"], t))
+        stmts.append(("UPDATE packets SET updated_at = ? WHERE id IN (?, ?)", (t, pkt["id"], target)))
+        db.many(stmts)
+        return target
+    return None
+
+
+def decide_suggestion(db, rv_row, sid, accept, person_id):
+    """Accept or reject one suggestion of a review.  Raises ApiError("stale") if the question changed since."""
+    from .questions import clean, to_cols
+    res = jload(rv_row["result"], {})
+    items = res.get("suggestions", []) + res.get("packet", [])
+    it = next((x for x in items if x.get("id") == sid), None)
+    if not it or it.get("status") != "pending":
+        raise ApiError(409, "gone")
+    pkt = db.one("SELECT * FROM packets WHERE id = ?", rv_row["packet_id"])
+    out = {}
+    if accept:
+        if "qid" in it:
+            r = db.one("SELECT * FROM questions WHERE id = ?", it["qid"])
+            if not r:
+                raise ApiError(409, "gone")
+            q = from_row(r)
+            if any(q.get(k) != v for k, v in it["before"].items()):
+                raise ApiError(409, "stale")
+            new, _ = clean({**q, **it["fields"]})
+            cols = to_cols(new)
+            db.run("UPDATE questions SET " + ", ".join(f"{k} = ?" for k in cols) +
+                   ", updated_at = ?, updated_by = ?, version = version + 1 WHERE id = ?", *cols.values(), iso(), person_id, q["id"])
+            res.setdefault("originals", {}).setdefault(q["id"], {k: q[k] for k in EDITABLE + ("image",)})
+        else:
+            out["packet"] = apply_packet_item(db, pkt, it, person_id)
+    it["status"] = "accepted" if accept else "rejected"
+    it["by"] = person_id
+    db.run("UPDATE packet_reviews SET result = ? WHERE id = ?", jdump(res), rv_row["id"])
+    return res, out
 
 
 def review_state(db, me_id):

@@ -120,7 +120,9 @@ GROQ = dict(provider="groq", rpm=10, tpm=8000, rpd=100, tpd=200000)
 DEFAULT_SETTINGS = {
     "ai_user_daily_tokens": 150000,   # raised for the beta (Groq is primary now)
     "ai_global_daily_tokens": 2000000,
-    "review_daily_site": 20,
+    # Gemini 4 Hydrogen (packet reviews and AI imports): per captain, and site-wide (20 a day per Google key)
+    "review_daily_person": 10,
+    "review_daily_site": 200,
     # Every model the site can call, with its free-tier limits (edit in the admin dashboard).
     "ai_models": {
         "gemma-4-31b-it": dict(provider="google", rpm=30, tpm=16000, rpd=14400, tpd=0, vision=True, reasoning=""),

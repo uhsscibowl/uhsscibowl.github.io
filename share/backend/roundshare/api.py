@@ -45,8 +45,8 @@ async def timing(request, call_next):
 # Background work: app.py replaces these with Modal spawns; locally they run in threads.
 jobs = {
     "check": lambda qid, pid, job: threading.Thread(target=ai.run_check, args=(qid, pid, job), daemon=True).start(),
-    "review": lambda rid, pid, vis: threading.Thread(target=ai.run_review, args=(rid, pid, vis), daemon=True).start(),
-    "precompile": lambda pid: threading.Thread(target=precompile, args=(pid,), daemon=True).start(),
+    "review": lambda rid, pid, settings: threading.Thread(target=ai.run_review, args=(rid, pid, settings), daemon=True).start(),
+    "precompile": lambda pid, person_id=None: threading.Thread(target=precompile, args=(pid, person_id), daemon=True).start(),
 }
 
 
@@ -106,7 +106,7 @@ def me_payload(me):
     out.update(person={"id": p["id"], "username": p["username"], "role": p["role"], "grade": p["grade"],
                        "discord": p["discord"], "school_id": p["school_id"], "school_name": p.get("school_name"),
                        "school_active": p.get("school_active"), "school_level": p.get("school_level")},
-               prefs=jload(p["prefs"], {}), budget=st["budget"], review=st["review"],
+               prefs=jload(p["prefs"], {}), budget=st["budget"], review=st["review"], reviews_left=st["reviews_left"],
                subcategories=prompts.get().subcategories, subjects=SUBJECTS,
                banner=me.captain and guards.banner(db), season=season_of(now()))
     return out
@@ -191,7 +191,8 @@ def packet_summary(db, pkts, me):
                     "audience": p["audience"], "tags": tg.get(p["id"], []), "count": c["n"], "filled": c["filled"] or 0,
                     "can_edit": p["can_edit"], "can_manage": p["can_manage"], "is_editor": p["is_editor"],
                     "community": p["community"], "contacts": caps.get(p["school_id"], []) if p["published_at"] else [],
-                    "updated_at": p["updated_at"], "own": me.school_id == p["school_id"]})
+                    "updated_at": p["updated_at"], "own": me.school_id == p["school_id"], "kind": p.get("kind"),
+                    "snapshot": bool(p.get("snapshot"))})
     return out
 
 
@@ -200,13 +201,53 @@ def list_packets(request: Request):
     me = me_of(request)
     db = get_db()
     perms = Perms(db, me)
-    return {"packets": packet_summary(db, perms.visible_packets(), me)}
+    pkts = perms.visible_packets()
+    if me.school_id and me.p.get("school_active") and not any(p.get("kind") == "dump" and p["school_id"] == me.school_id for p in pkts):
+        ensure_dump(db, me.school_id)
+        pkts = Perms(db, me).visible_packets()
+    return {"packets": packet_summary(db, pkts, me)}
+
+
+DUMP = "Dump"
+
+
+def ensure_dump(db, school_id):
+    """Each active school's Dump packet (created the first time it is needed); returns its id."""
+    r = db.one("SELECT id FROM packets WHERE school_id = ? AND kind = 'dump'", school_id)
+    if r:
+        return r["id"]
+    s = db.one("SELECT level, active FROM schools WHERE id = ?", school_id)
+    if not s or not s["active"]:
+        raise ApiError(409, "community")
+    t = iso()
+    old = db.one("SELECT id FROM packets WHERE school_id = ? AND lower(name) = 'dump'", school_id)
+    if old:   # a packet someone named "Dump" before Dump packets existed
+        db.run("UPDATE packets SET name = ? WHERE id = ?", unique_free(db, school_id, "Dump (old)"), old["id"])
+    with db.tx() as tx:
+        pid = tx.run("INSERT INTO packets (school_id, name, level, kind, created_at, updated_at) VALUES (?, ?, ?, 'dump', ?, ?)",
+                     school_id, DUMP, s["level"] or "HS", t, t).rowid
+        tx.run("INSERT INTO packet_editors (packet_id, school_id) VALUES (?, ?)", pid, school_id)
+    return pid
+
+
+def unique_free(db, school_id, base):
+    name, k = base, 2
+    while db.one("SELECT 1 FROM packets WHERE school_id = ? AND name = ?", school_id, name):
+        name, k = f"{base} ({k})", k + 1
+    return name
+
+
+def not_dump(p):
+    if p.get("kind") == "dump":
+        raise ApiError(409, "dump")
 
 
 def unique_name(db, school_id, name, skip=None):
     name = (name or "").strip()
     if not name:
         raise ApiError(400, "bad_name")
+    if name.lower() == DUMP.lower():
+        raise ApiError(409, "name_taken")
     r = db.one("SELECT id FROM packets WHERE school_id = ? AND name = ?", school_id, name)
     if r and r["id"] != skip:
         raise ApiError(409, "name_taken")
@@ -289,7 +330,7 @@ def packet_detail(db, perms, p):
     out["questions"] = qs
     if rv and (p["can_manage"] or (me.captain and p["is_editor"])):
         rv = rv[0]
-        out["review"] = {"status": rv["status"], "result": jload(rv["result"]), "at": rv["created_at"],
+        out["review"] = {"id": rv["id"], "status": rv["status"], "result": jload(rv["result"]), "at": rv["created_at"],
                          "stale": rv["content_hash"] != exporter.packet_content_hash({**p, "questions": qs})}
     if me.captain and (p["can_manage"] or p["is_editor"]):
         out["authors"] = authors
@@ -340,6 +381,7 @@ def patch_packet(pid: int, request: Request, data: dict = Body(default={})):
     guards.require_writes(db)
     sets, args = [], []
     if "name" in data:
+        not_dump(p)
         sets.append("name = ?")
         args.append(unique_name(db, p["school_id"], data["name"], pid))
     if "level" in data:
@@ -363,6 +405,7 @@ def delete_packet(pid: int, request: Request):
     me = me_of(request)
     db = get_db()
     p = Perms(db, me).packet(pid, "manage")
+    not_dump(p)
     if p["published_at"]:
         raise ApiError(409, "published")
     delete_packets(db, me, [pid])
@@ -398,6 +441,7 @@ def template(pid: int, request: Request, data: dict = Body(default={})):
     p = Perms(db, me).packet(pid, "manage")
     if p["community"]:
         raise ApiError(403, "captains_only")
+    not_dump(p)
     guards.require_writes(db)
     name = unique_name(db, p["school_id"], data.get("name"))
     t = iso()
@@ -433,6 +477,7 @@ def put_access(pid: int, request: Request, data: dict = Body(default={})):
     p = Perms(db, me).packet(pid, "manage")
     if p["community"]:
         raise ApiError(409, "community")
+    not_dump(p)
     entries = clean_entries(db, data.get("entries"))
     caps = [r["id"] for r in db.all("SELECT id FROM people WHERE school_id = ? AND role = 'captain' AND deleted_at IS NULL",
                                     p["school_id"])]
@@ -450,6 +495,7 @@ def publish(pid: int, request: Request, data: dict = Body(default={})):
     me = me_of(request)
     db = get_db()
     p = Perms(db, me).packet(pid, "manage")
+    not_dump(p)
     audience = "chosen" if data.get("audience") == "chosen" else "everyone"
     viewers = clean_entries(db, data.get("viewers")) if audience == "chosen" else []
     t = iso()
@@ -461,21 +507,29 @@ def publish(pid: int, request: Request, data: dict = Body(default={})):
                  for sc, person in viewers])
     if not p["published_at"]:
         try:
-            jobs["precompile"](pid)
+            jobs["precompile"](pid, me.id if not me.admin else None)
         except Exception as e:
             print("precompile spawn failed", e)
     return {"ok": True}
 
 
-def precompile(pid):
-    """Compile a newly published packet once with the default settings, so the first download is instant."""
+def precompile(pid, person_id=None):
+    """The PDF snapshot of a newly published packet, with the publisher's PDF settings: viewers download it
+    at once instead of waiting for a compile (Discord names and the like are as they were at publishing)."""
     db = get_db()
     try:
         guards.require_compute(db)
         p = db.one("SELECT p.*, s.name AS school_name, s.slug AS school_slug FROM packets p JOIN schools s ON s.id = p.school_id "
                    "WHERE p.id = ?", pid)
-        if p and p["published_at"]:
-            exporter.pdfs(db, exporter.load_packets(db, [p]), exporter.clean_settings({}))
+        if not p or not p["published_at"]:
+            return
+        prefs = db.one("SELECT prefs FROM people WHERE id = ?", person_id) if person_id else None
+        s = exporter.prefs_settings(prefs["prefs"] if prefs else None)
+        pk = exporter.load_packets(db, [dict(p)])
+        data = exporter.compile_pdfs(db, pk, s)[pid]
+        rel = f"pdf/{pid}/snapshot.pdf"
+        storage.write(rel, data)
+        db.run("UPDATE packets SET snapshot = ? WHERE id = ?", rel, pid)
     except Exception as e:
         print("precompile failed", pid, repr(e))
 
@@ -485,7 +539,7 @@ def unpublish(pid: int, request: Request):
     me = me_of(request)
     db = get_db()
     Perms(db, me).packet(pid, "manage")
-    db.run("UPDATE packets SET published_at = NULL, updated_at = ? WHERE id = ?", iso(), pid)
+    db.run("UPDATE packets SET published_at = NULL, snapshot = NULL, updated_at = ? WHERE id = ?", iso(), pid)
     exporter.drop_cache(db, pid)
     return {"ok": True}
 
@@ -521,6 +575,8 @@ def bulk(request: Request, data: dict = Body(default={})):
         raise ApiError(403, "no_access")
     action, t = data.get("action"), iso()
     ids = [p["id"] for p in pkts]
+    if action in ("delete", "publish") and any(p.get("kind") == "dump" for p in pkts):
+        raise ApiError(409, "dump")
     if action == "delete":
         if any(p["published_at"] for p in pkts):
             raise ApiError(409, "published")
@@ -531,11 +587,11 @@ def bulk(request: Request, data: dict = Body(default={})):
                   "updated_at = ? WHERE id = ?", (t, t, t, i)) for i in fresh])
         for i in fresh:
             try:
-                jobs["precompile"](i)
+                jobs["precompile"](i, me.id)
             except Exception as e:
                 print("precompile spawn failed", e)
     elif action == "unpublish":
-        db.many([("UPDATE packets SET published_at = NULL, updated_at = ? WHERE id = ?", (t, i)) for i in ids])
+        db.many([("UPDATE packets SET published_at = NULL, snapshot = NULL, updated_at = ? WHERE id = ?", (t, i)) for i in ids])
         for i in ids:
             exporter.drop_cache(db, i)
     elif action == "tag":
@@ -697,6 +753,74 @@ def move(request: Request, data: dict = Body(default={})):
     return {"ok": True}
 
 
+@app.post("/api/questions/dump")
+def to_dump(request: Request, data: dict = Body(default={})):
+    """Move questions into their school's Dump packet (out of the packet, without deleting them)."""
+    me = me_of(request)
+    db = get_db()
+    perms = Perms(db, me)
+    ids = [str(i) for i in data.get("ids") or []]
+    rows = {r["id"]: r for r in question_rows(db, ids)}
+    if len(rows) != len(set(ids)):
+        raise ApiError(409, "gone")
+    pkts = {p["id"]: p for p in perms.packets(sorted({r["packet_id"] for r in rows.values()}))}
+    if any(not p["can_edit"] for p in pkts.values()):
+        raise ApiError(403, "no_access")
+    guards.require_writes(db)
+    t = iso()
+    dumps = {}
+    for p in pkts.values():
+        if p["community"]:
+            raise ApiError(409, "community")
+        dumps[p["id"]] = ensure_dump(db, p["school_id"])
+    tops = {r["packet_id"]: r["m"] or 0 for r in db.all(
+        f"SELECT packet_id, MAX(position) AS m FROM questions WHERE packet_id IN ({','.join('?' * len(set(dumps.values())))}) "
+        "GROUP BY packet_id", *set(dumps.values()))}
+    stmts = []
+    for n, qid in enumerate(ids, 1):
+        target = dumps[rows[qid]["packet_id"]]
+        stmts.append(("UPDATE questions SET packet_id = ?, position = ?, version = version + 1, updated_at = ?, updated_by = ? "
+                      "WHERE id = ?", (target, tops.get(target, 0) + n * 1024, t, me.id, qid)))
+    stmts += [("UPDATE packets SET updated_at = ? WHERE id = ?", (t, x)) for x in set(pkts) | set(dumps.values())]
+    with db.tx() as tx:
+        tx.many(stmts)
+    return {"ok": True, "dump": sorted(set(dumps.values()))}
+
+
+@app.post("/api/questions/{qid}/override")
+def override_check(qid: str, request: Request):
+    """Mark the current AI check as overridden: the question counts as fine (green, no check mark)."""
+    me = me_of(request)
+    require_person(me)
+    db = get_db()
+    row = db.one("SELECT * FROM questions WHERE id = ?", qid)
+    if not row:
+        raise ApiError(404, "gone")
+    Perms(db, me).packet(row["packet_id"], "edit")
+    if not row["checked_at"]:
+        raise ApiError(409, "nothing")
+    h = check_hash(from_row(row))
+    if row["check_hash"] != h:
+        raise ApiError(409, "stale")
+    db.run("UPDATE questions SET check_override = ? WHERE id = ?", h, qid)
+    return {"ok": True}
+
+
+@app.get("/api/questions/{qid}/prompt")
+def check_prompt(qid: str, request: Request):
+    """The exact prompt of the question's last AI check."""
+    me = me_of(request)
+    db = get_db()
+    row = db.one("SELECT packet_id, check_prompt FROM questions WHERE id = ?", qid)
+    if not row:
+        raise ApiError(404, "gone")
+    Perms(db, me).packet(row["packet_id"])
+    text = ai.prompt_text(db, row["check_prompt"])
+    if text is None:
+        raise ApiError(404, "nothing")
+    return {"text": text}
+
+
 @app.post("/api/questions/delete")
 def delete_questions(request: Request, data: dict = Body(default={})):
     me = me_of(request)
@@ -750,6 +874,11 @@ def ai_prompt(request: Request, data: dict = Body(default={})):
     P = prompts.get()
     if data.get("kind") == "parse":
         return {"text": P.parse + "\n\n=== RAW TEXT ===\n(paste the questions here)\n"}
+    if data.get("kind") == "review":
+        db = get_db()
+        pkt = export_packets(db, me, [int(data.get("packet_id") or 0)])[0]
+        user, _, _ = ai.review_payload(db, pkt)
+        return {"text": P.review(data.get("settings") or {}) + "\n\n=== USER MESSAGE ===\n" + user + "\n"}
     level = data.get("level") if data.get("level") in ("HS", "MS") else "HS"
     if data.get("question"):
         q, _ = clean(data["question"])
@@ -768,8 +897,9 @@ def ai_prompt(request: Request, data: dict = Body(default={})):
 def snippet(request: Request, data: dict = Body(default={})):
     me_of(request)
     q, _ = clean(data.get("question") or {})
-    tex, row = exporter.question_snippets(q)
-    return {"tex": tex, "csv": row}
+    num = str(int(data.get("num") or 1))
+    tex, row = exporter.question_snippets(q, num=num)
+    return {"tex": tex, "csv": row, "plain": exporter.plain_tex(q, num)}
 
 
 # ================================================================ AI check
@@ -847,7 +977,7 @@ def budget(request: Request):
 
 
 @app.post("/api/packets/{pid}/review")
-def start_review(pid: int, request: Request):
+def start_review(pid: int, request: Request, data: dict = Body(default={})):
     me = me_of(request)
     require_captain(me)
     db = get_db()
@@ -855,17 +985,69 @@ def start_review(pid: int, request: Request):
     p = perms.packet(pid)
     if not (p["can_manage"] or p["is_editor"]):
         raise ApiError(403, "no_access")
+    if p["published_at"]:
+        raise ApiError(409, "published")
     state = ai.review_state(db, me.id)
     if state:
         raise ApiError(429, "review_" + state)
     if db.one("SELECT 1 FROM packet_reviews WHERE packet_id = ? AND status = 'running'", pid):
         raise ApiError(409, "running")
+    settings = prompts.clean_review_settings(data.get("settings"))
     pk = exporter.load_packets(db, [dict(p)])[0]
-    rid = db.run("INSERT INTO packet_reviews (packet_id, requested_by, day, status, content_hash, created_at) "
-                 "VALUES (?, ?, ?, 'running', ?, ?)", pid, me.id, pt_day(), exporter.packet_content_hash(pk), iso()).rowid
-    visible = [x["id"] for x in perms.visible_packets() if x["published_at"] or x["can_edit"]]
-    jobs["review"](rid, pid, visible)
+    rid = db.run("INSERT INTO packet_reviews (packet_id, requested_by, day, status, content_hash, created_at, settings) "
+                 "VALUES (?, ?, ?, 'running', ?, ?, ?)", pid, me.id, pt_day(), exporter.packet_content_hash(pk), iso(),
+                 jdump(settings)).rowid
+    jobs["review"](rid, pid, settings)
     return {"ok": True}
+
+
+def review_row(db, me, rid, need="edit"):
+    rv = db.one("SELECT * FROM packet_reviews WHERE id = ?", rid)
+    if not rv:
+        raise ApiError(404, "gone")
+    Perms(db, me).packet(rv["packet_id"], need)
+    return rv
+
+
+@app.post("/api/reviews/{rid}/suggestions/{sid}")
+def decide(rid: int, sid: int, request: Request, data: dict = Body(default={})):
+    """Accept or reject one suggestion of a packet review (anyone who can edit the packet)."""
+    me = me_of(request)
+    require_person(me)
+    db = get_db()
+    rv = review_row(db, me, rid)
+    guards.require_writes(db)
+    res, out = ai.decide_suggestion(db, rv, sid, bool(data.get("accept")), me.id)
+    return {"result": res, **out}
+
+
+@app.get("/api/reviews/{rid}/prompt")
+def review_prompt(rid: int, request: Request):
+    me = me_of(request)
+    db = get_db()
+    rv = review_row(db, me, rid, "view")
+    text = ai.prompt_text(db, rv["prompt"])
+    if text is None:
+        raise ApiError(404, "nothing")
+    return {"text": text}
+
+
+@app.get("/api/reviews/{rid}/originals")
+def review_originals(rid: int, request: Request):
+    """The questions as they were before the review changed them, as CSV."""
+    me = me_of(request)
+    db = get_db()
+    rv = review_row(db, me, rid, "view")
+    res = jload(rv["result"], {})
+    origs = res.get("originals") or {}
+    pk = export_packets(db, me, [rv["packet_id"]])[0]
+    qs = []
+    for q in pk["questions"]:
+        if q["id"] in origs:
+            o = origs[q["id"]]
+            qs.append({**q, **{k: o.get(k, q.get(k)) for k in o}, "check": None})
+    rows, _, _ = exporter.build_rows([{**pk, "questions": qs}])
+    return download(exporter.csv_bytes(rows), f"{exporter.file_names([pk])[pk['id']]}-original.csv", "text/csv; charset=utf-8")
 
 
 # ================================================================ images
@@ -948,8 +1130,16 @@ def import_ai(request: Request, data: dict = Body(default={})):
     text = str(data.get("text") or "")
     if not text.strip():
         return {"rows": []}
-    items = ai.parse_text(get_db(), me.id, text)
-    return {"rows": importer.ai_rows(items), "budget": ai.budget_state(get_db(), me.id)}
+    db = get_db()
+    if data.get("heavy") and me.captain:
+        st = ai.review_state(db, me.id)
+        if st:
+            raise ApiError(429, "review_" + st)
+        items = ai.import_text(db, me.id, text)
+    else:
+        items = ai.parse_text(db, me.id, text)
+    st = ai.status(db, me.id, me.captain)
+    return {"rows": importer.ai_rows(items), "budget": st["budget"], "review": st["review"], "reviews_left": st["reviews_left"]}
 
 
 @app.post("/api/import/commit")
@@ -977,9 +1167,20 @@ def import_commit(request: Request, data: dict = Body(default={})):
                          "(?, ?, ?, ?, ?, ?)", me.school_id, name, lvl, me.id, t, t).rowid
             db.run("INSERT INTO packet_editors (packet_id, school_id) VALUES (?, ?)", pid, me.school_id)
             groups.append((pid, rs))
+    elif data.get("new_packet"):
+        require_captain(me)
+        npk = data["new_packet"] if isinstance(data["new_packet"], dict) else {}
+        name = unique_name(db, me.school_id, npk.get("name"))
+        diff = npk.get("difficulty") if npk.get("difficulty") in ("RR", "Early DE", "Mid DE", "Late DE") else None
+        t = iso()
+        pid = db.run("INSERT INTO packets (school_id, name, level, difficulty, created_by, created_at, updated_at) VALUES "
+                     "(?, ?, ?, ?, ?, ?, ?)", me.school_id, name, me.p.get("school_level") or "HS", diff, me.id, t, t).rowid
+        db.run("INSERT INTO packet_editors (packet_id, school_id) VALUES (?, ?)", pid, me.school_id)
+        groups.append((pid, rows))
     else:
         p = perms.packet(int(data.get("packet_id") or 0), "edit")
         groups.append((p["id"], rows))
+    after = data.get("after")      # insert after this question id ("" = at the start; missing = at the end)
     t = iso()
     created = []
     from .questions import fts_enabled
@@ -1000,6 +1201,14 @@ def import_commit(request: Request, data: dict = Body(default={})):
         known = {r["id"] for r in known}
         tops = {r["packet_id"]: r["m"] or 0 for r in tops}
         stmts = []
+        slots = {}
+        if after is not None and len(groups) == 1:
+            ids_pos = tx.all("SELECT id, position FROM questions WHERE packet_id = ? ORDER BY position", groups[0][0])
+            k = 0 if after == "" else next((n + 1 for n, r in enumerate(ids_pos) if r["id"] == after), len(ids_pos))
+            lo = ids_pos[k - 1]["position"] if k > 0 else 0.0
+            hi = ids_pos[k]["position"] if k < len(ids_pos) else lo + 1024 * (len(groups[0][1]) + 1)
+            step = (hi - lo) / (len(groups[0][1]) + 1)
+            slots = {i: lo + step * i for i in range(1, len(groups[0][1]) + 1)}
         for pid, rs in groups:
             top = tops.get(pid, 0)
             for i, r in enumerate(rs, 1):
@@ -1011,14 +1220,20 @@ def import_commit(request: Request, data: dict = Body(default={})):
                     qid = new_qid()
                 taken.add(qid)
                 cols = to_cols(q)
+                author = me.id if has_content(q) else None
                 stmts.append(("INSERT INTO questions (id, packet_id, position, " + ", ".join(cols) + ", author_id, first_edited_at, "
                               "created_at, updated_at, updated_by) VALUES (?, ?, ?, " + ", ".join("?" * len(cols)) +
-                              ", ?, ?, ?, ?, ?)", (qid, pid, top + i * 1024, *cols.values(), me.id, t, t, t, me.id)))
+                              ", ?, ?, ?, ?, ?)", (qid, pid, slots.get(i, top + i * 1024), *cols.values(), author,
+                                                   t if author else None, t, t, me.id)))
                 if fts:
                     stmts.append(("INSERT INTO question_fts (id, body) VALUES (?, ?)", (qid, search_body(q))))
                 created.append(qid)
             stmts.append(("UPDATE packets SET updated_at = ? WHERE id = ?", (t, pid)))
         tx.many(stmts)
+    if slots:   # renumber if the inserted positions crowd each other
+        ordered = db.all("SELECT id, position FROM questions WHERE packet_id = ? ORDER BY position", groups[0][0])
+        if any(b["position"] - a["position"] < 1e-6 for a, b in zip(ordered, ordered[1:])):
+            db.many([("UPDATE questions SET position = ? WHERE id = ?", ((n + 1) * 1024.0, r["id"])) for n, r in enumerate(ordered)])
     return {"created": len(created), "packets": [g[0] for g in groups]}
 
 
@@ -1043,7 +1258,6 @@ def download(data, name, mime):
 @app.post("/api/export")
 def export(request: Request, data: dict = Body(default={})):
     me = me_of(request)
-    require_person(me)
     db = get_db()
     ids = data.get("packet_ids") or []
     if not ids:
@@ -1068,8 +1282,18 @@ def export(request: Request, data: dict = Body(default={})):
         nm = f"{names[pkts[0]['id']]}.zip" if len(pkts) == 1 else f"packets-{day}.zip"
         return download(exporter.tex_zip(db, pkts, s), nm, "application/zip")
     if fmt == "pdf":
-        guards.require_compute(db)
-        out = exporter.pdfs(db, pkts, s, me.id)
+        # published packets: the snapshot made at publishing, unless this download changes a setting
+        out = {}
+        if not data.get("settings"):
+            for p in pkts:
+                if p.get("published_at") and p.get("snapshot"):
+                    snap = storage.read(p["snapshot"])
+                    if snap:
+                        out[p["id"]] = snap
+        todo = [p for p in pkts if p["id"] not in out]
+        if todo:
+            guards.require_compute(db)
+            out.update(exporter.pdfs(db, todo, s, me.id))
         if len(pkts) == 1:
             return download(out[pkts[0]["id"]], f"{names[pkts[0]['id']]}.pdf", "application/pdf")
         return download(exporter.bundle({f"{names[p['id']]}.pdf": out[p["id"]] for p in pkts}), f"packets-{day}.zip",
@@ -1319,7 +1543,7 @@ def undelete_person(pid: int, request: Request):
 
 
 # ================================================================ admin
-ADMIN_SETTINGS = {"ai_user_daily_tokens", "ai_global_daily_tokens", "review_daily_site", "ai_models", "ai_order_check",
+ADMIN_SETTINGS = {"ai_user_daily_tokens", "ai_global_daily_tokens", "review_daily_site", "review_daily_person", "ai_models", "ai_order_check",
                   "ai_order_visual", "ai_model_classify", "ai_model_review", "allowances", "guards"}
 
 
@@ -1334,7 +1558,14 @@ def admin_state(request: Request):
     perms = Perms(db, me)
     community = perms.annotate(perms._load("WHERE p.school_id IN (SELECT id FROM schools WHERE active = 0)"))
     day = pt_day()
-    usage = db.all("SELECT * FROM ai_model_usage WHERE day = ?", day)
+    usage = {}
+    for r in db.all("SELECT * FROM ai_model_usage WHERE day = ?", day):
+        m = ai.base_model(r["model"])
+        u = usage.setdefault(m, {"model": m, "requests": 0, "tokens": 0, "keys": 0})
+        u["requests"] += r["requests"]
+        u["tokens"] += r["tokens"]
+        u["keys"] += 1
+    usage = list(usage.values())
     mins = {m: ai.minute_tally(m) for m in all_settings(db)["ai_models"]}
     month = now().strftime("%Y-%m")
     comp = db.one("SELECT COUNT(*) AS n, COALESCE(SUM(seconds), 0) AS s FROM compile_log WHERE at >= ?", month + "-01")
@@ -1347,6 +1578,7 @@ def admin_state(request: Request):
             "meters": guards.meters(db),
             "ai": {"today": usage, "minute": {m: {"tokens": v[0], "requests": v[1]} for m, v in mins.items()},
                    "reviews": db.one("SELECT COUNT(*) AS n FROM packet_reviews WHERE day = ?", day)["n"],
+                   "google_keys": len(ai.google_keys()),
                    "tokens_today": ai.global_tokens(db)},
             "compile": comp}
 

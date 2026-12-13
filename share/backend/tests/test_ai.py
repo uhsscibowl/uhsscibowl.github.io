@@ -34,7 +34,7 @@ REPLY = json.dumps({"verdict": "Major Issues", "feedback": "The fall time is $\\
 def test_check_streams_and_saves(db, monkeypatch):
     calls = []
 
-    def fake_call(model, m, system, user, image=None, temperature=0.2, max_tokens=1500, on_text=None, on_thought=None):
+    def fake_call(model, m, system, user, image=None, temperature=0.2, max_tokens=1500, on_text=None, on_thought=None, key=0):
         calls.append(model)
         if on_thought:
             on_thought("Fall time t = sqrt(2h/g).")
@@ -111,21 +111,83 @@ def test_classification_mapping(db, monkeypatch):
     assert out == {"type": "BONUS", "subject": "Chemistry", "subcategory": "Kinetics", "difficulty": "Early DE", "neg_bait": 0.1}
 
 
-def test_paste_parse_and_review(db, monkeypatch):
+def test_paste_parse(db, monkeypatch):
     arr = [{"type": "TOSS-UP", "num": 1, "subject": "Physics", "kind": "SA", "stem": "What?", "options": [], "answer": "X",
             "accept": [], "reject": [], "notes": "", "parts": [], "flags": ["inserted list count"]}]
     monkeypatch.setattr(ai, "call", lambda *a, **k: ("```json\n" + json.dumps(arr) + "\n```", 500, None))
     out = ai.parse_text(db, 1, "TOSS-UP 1) PHYS What? ANSWER: X")
     assert out[0]["flags"] == ["inserted list count"]
-    review = {"duplicates": [], "giveaways": [], "difficulty": {"packet": "RR", "outliers": []},
-              "questions": [{"ref": "TU1", "note": "Wrong key."}], "summary": ""}
-    monkeypatch.setattr(ai, "call", lambda *a, **k: (json.dumps(review), 9000, None))
+
+
+def test_verbatim_import_flags_changed_text(db, monkeypatch):
+    src = "TOSS-UP 1) PHYS - Short Answer  How long dose a rock take to fall 20 meters?\nANSWER: 2"
+    arr = [{"type": "TOSS-UP", "subject": "Physics", "kind": "SA", "stem": "How long dose a rock take to fall 20 meters?",
+            "answer": "2", "options": [], "accept": [], "reject": [], "parts": []},
+           {"type": "TOSS-UP", "subject": "Physics", "kind": "SA", "stem": "How long does a rock take to fall 20 meters?",
+            "answer": "2"}]
+    monkeypatch.setattr(ai, "call", lambda *a, **k: (json.dumps(arr), 800, None))
+    out = ai.import_text(db, 1, src)
+    assert "altered" not in out[0].get("flags", []) and "altered" in out[1]["flags"]
+    assert db.one("SELECT heavy FROM ai_usage WHERE person_id = 1")["heavy"] == 1
+
+
+def test_keys_rotate_per_project(db, monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY_1", "k1")
+    monkeypatch.setenv("GEMINI_API_KEY_2", "k2")
+    monkeypatch.delenv("GEMINI_API_KEY")
+    assert ai.google_keys() == ["k1", "k2"]
+    from roundshare.util import pt_day
+    db.run("INSERT INTO ai_model_usage (provider, model, day, requests, tokens) VALUES ('google', 'gemini-4-hydrogen', ?, 20, 0)", pt_day())
+    model, m, k = ai.pick(db, ["gemini-4-hydrogen"], 1000)
+    assert model == "gemini-4-hydrogen" and k == 1 and ai.slot(model, k) == "gemini-4-hydrogen#2"
+
+
+def add_q(d, qid, pos, typ, kind, stem, answer, options="[]"):
+    t = iso()
+    d.run("INSERT INTO questions (id, packet_id, position, type, subject, kind, stem, answer, options, created_at, updated_at) "
+          "VALUES (?, 1, ?, ?, 'Biology', ?, ?, ?, ?, ?, ?)", qid, pos, typ, kind, stem, answer, options, t, t)
+
+
+def test_review_applies_and_suggests(db, monkeypatch):
+    add_q(db, "q2bbbbbb", 2048, "BONUS", "SA", "What hormone promotes leaf abscission and stomatal closure?", "ABSCISIC ACID")
+    add_q(db, "q3cccccc", 3072, "TOSS-UP", "SA", "", "")
+    reply = {"changes": [
+        {"ref": "TU1", "kinds": ["style"], "fields": {"stem": "How long, in seconds, does a rock take to fall 20 meters?"},
+         "reason": "Units missing."},
+        {"ref": "B1", "kinds": ["giveaway"], "fields": {"stem": "What hormone promotes stomatal closure?"}, "reason": "Giveaway."},
+        {"ref": "B1", "kinds": ["major"], "fields": {"answer": "X"}, "reason": "not allowed"},
+        {"ref": "TU2", "kinds": ["style"], "fields": {"image": 5}, "reason": "images are not editable"}],
+        "difficulty": {"packet": "Mid DE", "questions": []},
+        "unusable": [{"ref": "TU2", "reason": "Unfinished."}], "cannot": [{"ref": "TU1", "note": "x"}], "summary": "S"}
+    sent = {}
+
+    def fake(model, m, system, user, *a, **k):
+        sent["system"] = system
+        return json.dumps(reply), 9000, None
+    monkeypatch.setattr(ai, "call", fake)
     rid = db.run("INSERT INTO packet_reviews (packet_id, requested_by, day, status, content_hash, created_at) "
                  "VALUES (1, 1, 'd', 'running', 'h', ?)", iso()).rowid
-    ai.run_review(rid, 1, [1])
+    caps = {k: "suggest" for k in ai.prompts.CAP_KEYS}
+    caps.update(style="apply", major="off", difficulty="apply", unusable="apply")
+    ai.run_review(rid, 1, {"caps": caps, "unusable_to": "packet", "blanks": True, "instructions": "Be strict."})
     r = db.one("SELECT * FROM packet_reviews WHERE id = ?", rid)
     res = json.loads(r["result"])
-    assert r["status"] == "done" and res["_refs"]["TU1"] == {"q": "q1aaaaaa", "p": 1}
+    assert r["status"] == "done" and res["version"] == 2, r
+    assert '"major"' not in sent["system"] and "Be strict." in sent["system"]
+    assert db.one("SELECT stem FROM questions WHERE id = 'q1aaaaaa'")["stem"].startswith("How long, in seconds")
+    assert res["originals"]["q1aaaaaa"]["stem"].startswith("How long does")
+    assert [x["qid"] for x in res["suggestions"]] == ["q2bbbbbb"]
+    assert db.one("SELECT difficulty FROM packets WHERE id = 1")["difficulty"] == "Mid DE"
+    moved = db.one("SELECT packet_id FROM questions WHERE id = 'q3cccccc'")["packet_id"]
+    assert moved != 1 and db.one("SELECT name FROM packets WHERE id = ?", moved)["name"] == "P leftovers"
+    assert db.one("SELECT COUNT(*) AS n FROM questions WHERE packet_id = 1")["n"] == 3    # a blank stays behind
+    assert ai.prompt_text(db, r["prompt"]).startswith("You are the head editor")
+    # accepting the suggestion changes the question; a second decision is refused
+    rv = db.one("SELECT * FROM packet_reviews WHERE id = ?", rid)
+    ai.decide_suggestion(db, rv, res["suggestions"][0]["id"], True, 1)
+    assert db.one("SELECT stem FROM questions WHERE id = 'q2bbbbbb'")["stem"] == "What hormone promotes stomatal closure?"
+    with pytest.raises(Exception):
+        ai.decide_suggestion(db, db.one("SELECT * FROM packet_reviews WHERE id = ?", rid), res["suggestions"][0]["id"], True, 1)
 
 
 def test_chunking():

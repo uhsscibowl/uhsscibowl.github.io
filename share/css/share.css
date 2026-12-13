@@ -395,3 +395,46 @@ body.drag-out .drawer .target { padding-block: .7em; border-color: var(--blue); 
 .parts > .btn { align-self: flex-start; }
 .sortable-fallback { list-style: none; }
 .bigspin.sm { font-size: 1.2rem; justify-items: start; }
+
+/* round 7: wrapping choices, review choices and suggestions, prompts, hints, demo notes, Dump, import sources */
+.item textarea.itembox { width: 100%; resize: none; overflow: hidden; min-height: 2.25em; line-height: 1.35; display: block; }
+.problems-spin { margin-top: 14px; padding-top: 4px; }
+.badge.click, .pill.click, .pill.fixpill { cursor: pointer; }
+.card.dump { border-top-color: var(--ink-soft); background: var(--well); }
+.caps { display: grid; gap: 4px; }
+.caprow { display: grid; grid-template-columns: 11.5em auto 1fr; gap: .6rem; align-items: center; min-height: 2rem; }
+.caprow.off { opacity: .5; }
+.capname { display: inline-flex; gap: .5em; align-items: center; font-weight: 650; }
+.capname i { width: 1.2em; text-align: center; color: var(--purple); }
+.suggestions { gap: 8px; margin-top: 10px; }
+.suggestion { border: 2px solid var(--purple); border-radius: var(--r); padding: 8px 12px; background: #faf8fd; display: grid; gap: 6px; }
+.diff { display: grid; grid-template-columns: 7em 1fr 1fr; gap: .7rem; align-items: start; }
+.diff .before { color: var(--ink-soft); text-decoration: line-through; text-decoration-color: rgba(27, 21, 48, .3); }
+.diff .after { background: var(--green-tint); border-radius: 6px; padding: 0 .35em; }
+pre.prompt { white-space: pre-wrap; word-break: break-word; font: .76rem/1.45 var(--mono); background: var(--well); border-radius: 10px; padding: 10px 12px; max-height: 72vh; overflow: auto; margin: 10px 0 0; }
+dialog.wide { max-width: min(980px, 96vw); width: min(980px, 96vw); }
+.hint { animation: hint 1.8s ease-in-out infinite; }
+@keyframes hint { 0%, 100% { box-shadow: 0 0 0 0 rgba(103, 78, 167, 0); } 50% { box-shadow: 0 0 0 5px rgba(103, 78, 167, .35); } }
+#demo-note { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 100; color: var(--red); font-weight: 700; background: var(--white);
+  border: 2px solid var(--red); border-radius: 999px; padding: .3em 1em; visibility: hidden; pointer-events: none; }
+#demo-note.on { visibility: visible; }
+.tutorial .demo { position: relative; }
+.tutorial .demo::before { content: "DEMO"; position: absolute; top: -.75em; left: 22px; z-index: 1; background: var(--purple); color: var(--white);
+  font: 800 .72rem/1 var(--mono); letter-spacing: .1em; padding: .3em .8em; border-radius: 999px; }
+.sources { display: grid; gap: 8px; }
+.source { display: grid; grid-template-columns: auto 1fr auto; gap: .5rem; align-items: start; }
+.source > .pill { justify-self: start; }
+.drop.sm { min-height: 90px; }
+.importstep { gap: 12px; }
+table.board th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
+table.board th.on { color: var(--purple); }
+table.board th .arrow { margin-left: .25em; }
+table.people thead th { height: 2.75rem; padding-top: 0; padding-bottom: 0; vertical-align: middle; }
+table.people .bulk { flex-wrap: nowrap; }
+table.people .bulk select.box, table.people .bulk .btn { padding-top: 0; padding-bottom: 0; }
+.rail li .snip .fa-bolt { color: var(--purple); margin-right: .35em; }
+/* the pill's own background is ink, so the antialiased edge of the clipped segments never shows a light seam */
+.seg { background: var(--ink); }
+.seg > button { background: var(--white); }
+.seg > button[aria-pressed="true"] { background: var(--ink); }
+.seg > button:disabled { opacity: 1; color: #c9c4d3; }

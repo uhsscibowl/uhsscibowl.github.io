@@ -26,7 +26,6 @@ def with_code(img):
             .add_local_dir(HERE / "tests", "/root/tests", ignore=["__pycache__"])
             .add_local_file(HERE / "ScienceBowl.py", "/root/ScienceBowl.py")
             .add_local_file(HERE / "ScienceBowl.cls", "/root/ScienceBowl.cls")
-            .add_local_file(DOCS / "AIPrompts.md", "/root/docs/AIPrompts.md")
             .add_local_file(DOCS / "Subcategories.json", "/root/docs/Subcategories.json")
             .add_local_file(HERE / "app.py", "/root/app.py"))   # so ci.py, manage.py and diag.py import it remotely
 
@@ -69,8 +68,8 @@ def web():
     boot()
     from roundshare import api
     api.jobs["check"] = lambda qid, pid, job: check_job.spawn(qid, pid, job)
-    api.jobs["review"] = lambda rid, pid, vis: review_job.spawn(rid, pid, vis)
-    api.jobs["precompile"] = lambda pid: precompile_job.spawn(pid)
+    api.jobs["review"] = lambda rid, pid, settings: review_job.spawn(rid, pid, settings)
+    api.jobs["precompile"] = lambda pid, person_id=None: precompile_job.spawn(pid, person_id)
     return api.app
 
 
@@ -88,18 +87,18 @@ def check_job(qid: str, person_id: int, job: str):
     ai.run_check(qid, person_id, job)
 
 
-@app.function(**COMMON, cpu=0.125, memory=1024, timeout=900)
-def review_job(review_id: int, packet_id: int, visible: list):
+@app.function(**COMMON, cpu=0.125, memory=1024, timeout=1800)
+def review_job(review_id: int, packet_id: int, settings: dict):
     boot()
     from roundshare import ai
-    ai.run_review(review_id, packet_id, visible)
+    ai.run_review(review_id, packet_id, settings)
 
 
 @app.function(**COMMON, cpu=0.25, memory=512, timeout=600)
-def precompile_job(packet_id: int):
+def precompile_job(packet_id: int, person_id: int | None = None):
     boot()
     from roundshare import api
-    api.precompile(packet_id)
+    api.precompile(packet_id, person_id)
 
 
 @app.function(**COMMON, cpu=0.25, memory=1024, timeout=1800,

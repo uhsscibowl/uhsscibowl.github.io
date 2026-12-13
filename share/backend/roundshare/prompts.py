@@ -1,10 +1,17 @@
-"""Builds the AI prompts from AIPrompts.md and Subcategories.json (bundled at deploy time)."""
+"""Every instruction the site sends to an AI model, built in code (the owner asks for changes in chat).
+
+* System prompts stay byte-for-byte identical between requests, with the per-request data in the user
+  message, so providers that cache a repeated prefix (Groq, Gemini 4 Hydrogen) can do so.  The packet
+  review prompt is built from the captain's choices, so it is identical between requests with the same choices.
+* Every check request must fit the smallest per-minute token limit of its models: `check_fits()` (run
+  by the tests) adds a 2,048-token image, 500 tokens of question and the output cap to prompt 1 and
+  compares the total with Groq's 8,000.
+* The subcategory list comes from docs/Subcategories.json (bundled at deploy time).
+"""
 import json
 import os
-import re
 
 BACKEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-# On Modal the two files are copied next to the backend; in the repository they live in ../docs.
 SEARCH = [os.path.join(BACKEND, "docs"), os.path.join(os.path.dirname(BACKEND), "docs")]
 
 
@@ -16,74 +23,317 @@ def _find(name):
     raise FileNotFoundError(name)
 
 
-def blocks(md):
-    """{heading: [(lang, text), ...]} for every fenced block, keyed by its nearest heading
-    ('House style', '1.1', '3.1', ...)."""
-    out, head, lang, buf = {}, "", None, []
-    for line in md.split("\n"):
-        if lang is None:
-            m = re.match(r"^(#{2,4})\s+(?:(\d+\.\d+)\b.*|(.*))$", line)
-            if m:
-                head = m.group(2) or (m.group(3) or "").strip()
-                continue
-            m = re.match(r"^```(\w+)\s*$", line)
-            if m:
-                lang, buf = m.group(1), []
-        elif line.startswith("```"):
-            out.setdefault(head, []).append((lang, "\n".join(buf)))
-            lang = None
+# ================================================================ shared blocks
+FORMATTING = r"""=== FORMATTING RULES ===
+Notation:
+- Math goes in single dollar signs, never $$, \( or \[. Bare numbers are plain text (83, 0.2, -1, 27%). Single letters used as variables, points, constants or sets are math ($x$, point $A$, the $x$-axis, triangle $ABC$); letters used as labels are not (Figure A, vitamin C, p-type, s orbital, X-ray). Math spoken in words stays words, but its single letters still go in $: "$f$ of $x$ equals $x$ squared".
+- Use $\frac{3}{16}$, $1\frac{1}{2}$, $6.0 \times 10^{23}$, $\sqrt{2}$, $3\hat{\imath} + 5\hat{\jmath}$, $53^\circ$, $\binom{48}{3}$, $K_c$.
+- Chemical formulas, ions and equations go in $\ce{...}$: $\ce{H2SO4}$, $\ce{Fe(CN)6^3-}$, $\ce{A + B -> C}$. Chemical names and abbreviations that are not formulas stay words (copper(II) sulfate, ATP, EDTA).
+- Units are written in words: "4 meters per second squared", "a 100 liter container", "70 degrees Celsius". Money is \$2.
+- Only printable ASCII (straight quotes) and accented letters. Symbols such as × √ ² ° → ± or Greek letters are written in LaTeX.
+Pronunciation guides:
+- A guide "(read: ...)" goes directly after the word or expression it explains, and the moderator reads it instead of the expression.
+- A math expression needs a guide only when reading its symbols aloud is unclear or ambiguous: functions applied to arguments ($f'(x)$), derivatives, integrals, sums, limits, absolute values, intervals and ordered pairs, vectors with hats, binomial coefficients, powers of trigonometric or log functions.
+- No guide is needed for bare numbers, single letters, scientific notation, \ce formulas, fractions, square roots, monomials and polynomials ($3xy$, $x^2 + 1$), simple powers, equations and inequalities read symbol by symbol ($y = x + 1$, $y = k$, $t = 8$, $a < b$), $\log 3$, or letters used as names ($xy$-plane).
+- Examples: $f'(x) > 0$ (read: f prime of x is greater than 0); $(1, 17)$ meaning an interval (read: the open interval from 1 to 17); Io (read: eye-oh).
+Choices and lists:
+- MC choices and list items have no labels, start with a capital letter (unless the word must be lowercase, like mRNA or pH, or is math) and have no trailing period. The stem does not contain them.
+- A list stem states the number of items as a word ("Identify all of the following three ..."). Other numbers stay as written.
+- No field holds text that is not read as part of the question: no question numbers, subjects or formats ("1) Biology", "Short Answer:"), no answer labels, no editors' comments.
+Answers:
+- Short answers, accepts and rejects are in capitals, except math, \ce formulas and terms that keep their case (rRNA, IgG, pH). Optional parts stay in parentheses, (SALIVARY) AMYLASE, and remarks such as (IN ANY ORDER) stay.
+- MC: the letter, W to Z. IDENTIFY: the selected item numbers in increasing order with no separators ("13"), or "NONE" or "ALL". ORDER: the item numbers in order ("231").
+- Moderator instructions that are neither accepts nor rejects ("Read slowly") are notes, in sentence case."""
+
+GAME = """=== HOW THE GAME WORKS ===
+- A TOSS-UP is read to both teams, and any player may interrupt at any moment; an incorrect interrupt loses points. After the full reading, players have 5 seconds. A BONUS goes to the team that won the toss-up, which confers for 20 seconds; it cannot be interrupted.
+- Multiple choice (MC) has four choices, W, X, Y, Z, all read aloud. A player may answer with the letter or the choice's exact words. Only the best choice is accepted; if several are equally correct, any is accepted (a defect); if none is correct, the question is thrown out.
+- List questions number their items 1), 2), 3). IDENTIFY asks for every item with a property; ORDER asks for all items in a stated order. Players answer with numbers or names, and "all" or "none" are valid.
+- In "Identify all of the following four ...", the number counts the items read, not the correct ones: any subset (one, several, all or none) can be the answer, and an answer selecting fewer items than the count is normal.
+- A VISUAL bonus shows the team an image. If the image is attached, check the question against it; otherwise judge only the text.
+- By convention the answer never appears anywhere in the question: a question that mentions quantum entanglement does not have the answer "entanglement"."""
+
+CONVENTIONS = """=== STANDING CONVENTIONS (assumed unless the question says otherwise) ===
+Setting:
+- g = 9.8 m/s^2 (32 ft/s^2); no air resistance, friction or other unstated effects. c = 3.00 x 10^8 m/s; sound 340 m/s; absolute zero -273 degrees C; mu_0 = 4 pi x 10^-7 H/m.
+- Base 10; Euclidean geometry in at most three dimensions; trigonometric arguments in radians. Coins, dice and decks are fair and standard (J, Q, K are face cards). Functions are real-valued on the largest real domain. "Three points" means distinct points. Figures may not be to scale.
+Required form of short answers:
+- Exact and simplest: integers; fractions and ratios in lowest terms; no negative exponents; exact irrationals (9 pi, not 28.27); simplest rationalized radicals; angles in [0, 2 pi) or [0, 360); complex numbers as a + bi; vectors with i, j, k; polynomials in standard form; "factor" means completely over the integers; equations solved over the reals.
+- No scientific notation unless requested; no repeating decimals; significant-figure answers are integers or decimals. Balanced equations use the smallest integer coefficients.
+- Chemicals: unambiguous IUPAC names, or formulas only when no isomers exist. Taxa: scientific or common name. Named laws and constants must be named, not described. A person's last name suffices. Multi-part answers come in the order asked or labelled.
+- Units are optional in answers; unspecified units are SI. "To the nearest X" means a multiple of X; numbers in a question are exact.
+- Answers are exact unless the question asks for rounding or an approximation: a decimal approximation of an exact value (2.02 for 10 sqrt(2)/7) is never an accept."""
+
+QUESTION_FIELDS = ('"level" (HS or MS), "type", "subject" (may be custom), "subcategory", "kind" (MC, SA, IDENTIFY, '
+                   'ORDER or VISUAL), "stem", "options" (MC choices W to Z, or list items from item 1), "answer", '
+                   '"accept", "reject", "notes", and for VISUAL "parts" (each with "label", "kind", "stem", "options", '
+                   '"answer", "accept", "reject")')
+
+# ================================================================ 1. question check
+CHECK = f"""You are a senior question editor for National Science Bowl-style competitions. Be as rigorous as possible. Find problems that would make the question wrong or challengeable when read aloud in a real match, and report formatting and LaTeX problems. Never praise, never rewrite the question, and never suggest asking about something else.
+
+{GAME}
+
+{CONVENTIONS}
+
+=== INPUT ===
+The user message is one JSON object with {QUESTION_FIELDS}. Judge the question as the moderator will actually say it, reading each guide instead of its expression.
+
+=== WHAT TO CHECK ===
+1. Correctness: work the answer out yourself, exactly, and check that the requested rounding or form matches the key.
+2. Other answers: a different answer that is equally correct and not covered by "answer", "accept" or the conventions goes in "also_accept". If it makes the question ambiguous rather than merely needing an accept, report it.
+3. Ambiguity: two reasonable readings; missing information (units, rounding, reference frame, sign convention, net vs. magnitude); undefined terms; false or outdated premises; textbook-dependent answers.
+4. Required form: the question demands, or the key gives, a form the conventions forbid.
+5. MC: check every choice. Report two defensible choices, no correct choice, choices that overlap, a choice correct under a common alternative convention, and giveaways: the correct choice is the only longer or more qualified one, the only one grammatically consistent with the stem, the only one in the right category or units, or an obvious odd one out.
+6. Lists: every item clearly in or out (IDENTIFY), or a strict order with no ties and an unambiguous criterion (ORDER).
+7. Giveaways: the answer, or a word sharing its root, appears in the stem or the choices.
+8. Spoken form: anything ambiguous when heard, or a guide that disagrees with its expression.
+9. LaTeX: anything pdfLaTeX would fail on or print wrongly, such as unbalanced $ or braces, unknown commands, math outside $, or a bare dollar sign.
+10. Extraneous text: anything in a field that is not read as part of the question, such as a leading "1) Biology", a format name, an answer label or an editor's comment.
+11. Formatting: every violation of the formatting rules below, stating the rule itself and the place, with repeated violations of one rule in one sentence.
+Do not comment on difficulty, interest, length, harmless spelling, or other things to ask. You may state exactly what is wrong or missing, and for formatting the corrected form.
+
+{FORMATTING}
+
+=== VERDICT ===
+- "Major Issues": wrong key; several equally correct answers that an accept cannot fix; no correct MC choice; missing information that lets a correct player answer differently; a key in a forbidden form; LaTeX that would not compile.
+- "Minor Issues": a possible but unlikely challenge; a giveaway; a missing accept; a wrong guide; extraneous text; any formatting violation or LaTeX that compiles but prints wrongly.
+- "Verified": nothing found. Do not invent issues.
+
+=== FEEDBACK ===
+Plain text addressed to the writer, LaTeX allowed, as long as the problems require. Accuracy and ambiguity first, then LaTeX, then formatting, one paragraph each. State each problem and why, with the value you get for calculations. State facts only: no conclusions or consequences such as whether the question can be used, no advice beyond the fix, no praise, summary, lists or headings. Mention only problems found: never say what was checked or not found. Empty if "Verified".
+If "answer" is empty, say only that the answer is missing; your answer goes in "answer", and the feedback must not describe an answer as given, correct or conforming.
+
+=== OUTPUT ===
+Output only one JSON object, no code fences or other text, with these keys in this order:
+{{"verdict": "...", "feedback": "...", "answer": "...", "also_accept": [...]}}
+"answer" is the key you would write, formatted like every answer (math in $...$ with LaTeX, such as $\\frac{{5}}{{12}}$; words in capitals): the given answer if it is correct, the correct one if it is wrong, and your own if the answer is missing. For VISUAL, "answer" is an object from part label to answer ({{"A": "...", "B": "..."}}).
+"also_accept" holds genuinely correct, distinct answers formatted like every answer, or []. Escape backslashes (\\\\frac) and double quotes."""
+
+CHECK_SETTINGS = {"temperature": 0.2, "max_tokens": 1500}
+
+# ================================================================ 2. paste parsing (fast models)
+PARSE = f"""You convert raw Science Bowl question text into structured JSON. The text may come from a Google Doc, a PDF, an email, a chat message, Markdown or LaTeX, and may be badly formatted: missing headings, lost line breaks, choices run together, abbreviated answers, editors' comments mixed in.
+
+=== RECOGNIZING QUESTIONS ===
+- A question usually starts with a marker ("TOSS-UP", "TOSSUP", "TU", "BONUS", "B", "VISUAL BONUS"), then a number and a subject ("3) Physics - Short Answer", "Q3 PHYS SA"). Markers may be bold, headings or plain.
+- Subjects map to "Biology" (Bio, Life Science), "Chemistry" (Chem), "Earth and Space" (ESS, Earth Science, Astronomy), "Physics" (Phys), "Mathematics" (Math) or "Energy". If none fits, keep the source's subject.
+- MC choices are labelled W) to Z), or W., (W), or a to d (convert to W to Z in order).
+- The answer follows "ANSWER:", "ANS" or "A:". (ACCEPT: ...) adds accepts; (REJECT: ...) and (DO NOT ACCEPT: ...) add rejects.
+- Ignore headers, titles, round names, editors' messages and anything else that is not a question.
+
+=== KIND ===
+Decide from the content, not the source's label: "MC" with four choices; "ORDER" if it asks to order or rank numbered items; "IDENTIFY" if it asks which numbered items have a property; "VISUAL" for a visual bonus (refers to an image, usually with parts); otherwise "SA".
+
+=== PARSING RULES ===
+- Copy the wording verbatim, changing only punctuation, obvious misspellings, capitalization and notation, to follow the formatting rules below. Only what the source writes symbolically becomes LaTeX.
+- "stem" excludes the lead-in ("3) Physics - Short Answer"): no question number, subject or format stays in any field. Choices and list items go in "options" in order.
+- Rewrite guides in other forms ([kai-tin], **[f of t]**, (RAY-loo)) as "(read: ...)"; add missing guides. If a list stem gives no count, insert one with minimal change.
+- If the answer letter and answer text disagree, keep the letter that matches the correct science and flag it. Do not otherwise judge answers.
+
+{FORMATTING}
+
+=== OUTPUT ===
+Output only a JSON array, no code fences or other text, one object per question in source order:
+{{"type": "TOSS-UP" or "BONUS", "num": the source's number or null, "subject": "...", "kind": "...", "stem": "...", "options": [...], "answer": "...", "accept": [...], "reject": [...], "notes": "...", "parts": [...], "flags": [...]}}
+- VISUAL: "type" is "BONUS", "stem" is the lead-in, and "parts" lists {{"label", "kind", "stem", "options", "answer", "accept", "reject"}} with labels relabelled A, B, C. Otherwise "parts" is [].
+- "flags": short notes for a human, such as "format relabelled (was Short Answer)", "uncertain: where choice Y ends", "answer letter and text disagree", "inserted list count", or [].
+- Never drop a question: give your best reading and flag it. Never invent content. Escape backslashes (\\\\frac, \\\\ce)."""
+
+PARSE_SETTINGS = {"temperature": 0.0, "cap": 6000, "cap_small": 2500}
+
+# ================================================================ 2b. verbatim import (Gemini 4 Hydrogen)
+IMPORT = """You split raw Science Bowl question text into structured JSON without changing a single character of the questions. The text may come from a Google Doc, a PDF, an email, Markdown or LaTeX, and may be badly formatted.
+
+=== RULES ===
+- Copy every field verbatim from the source: the exact characters, including typos, odd spacing inside a line, notation and capitalization. Do not correct, reword, translate to LaTeX, add guides or fill in anything missing. Another step fixes formatting later.
+- Leave out only what is not part of the question as read: question markers and numbers ("TOSS-UP", "3)"), subjects and format names ("Physics - Short Answer"), labels ("W)", "1)", "ANSWER:", "ACCEPT:", "DO NOT ACCEPT:"), headers, round names and editors' comments.
+- Subjects map to "Biology", "Chemistry", "Earth and Space", "Physics", "Mathematics" or "Energy"; otherwise keep the source's subject.
+- Kind, from the content: "MC" with four choices W to Z; "ORDER" for ordering numbered items; "IDENTIFY" for choosing among numbered items; "VISUAL" for a visual bonus; otherwise "SA".
+- For MC "answer" is the letter only (W to Z), and the answer's text after the letter, if any, goes in "answer_text" verbatim. For IDENTIFY and ORDER "answer" is the item numbers ("13", "231", "ALL" or "NONE").
+- Never drop a question and never invent one.
+
+=== OUTPUT ===
+Output only a JSON array, no code fences or other text, one object per question in source order:
+{"type": "TOSS-UP" or "BONUS", "num": the source's number or null, "subject": "...", "kind": "...", "stem": "...", "options": [...], "answer": "...", "answer_text": "...", "accept": [...], "reject": [...], "notes": "...", "parts": [...], "flags": [...]}
+- VISUAL: "type" is "BONUS", "stem" is the lead-in, and "parts" lists {"label", "kind", "stem", "options", "answer", "accept", "reject"} labelled A, B, C. Otherwise "parts" is [].
+- "flags": short notes for a human about anything uncertain (where a choice ends, an answer letter that disagrees with its text), or []. Escape backslashes and double quotes."""
+
+IMPORT_SETTINGS = {"temperature": 0.0, "max_tokens": 60000, "chunk_tokens": 30000}
+
+# ================================================================ 3. classification (Decisions API)
+NEG_BAIT = ("This toss-up can be interrupted at any moment, and an incorrect interrupt loses points. How likely is a "
+            "strong player to interrupt and answer incorrectly because of how the question is built, not lack of "
+            "knowledge? Words that experienced players always wait for are not bait: a 'NOT' ('Which of the following "
+            "is NOT a noble gas?' is 0.0), 'respectively', 'Identify all of the following', or any standard trap. "
+            "Examples: 'How many zeros are at the end of 10 factorial?' is 0.0. 'How many zeros are at the end of 10 "
+            "factorial plus 14 factorial?' is 0.4-0.5, because a player buzzes after '10 factorial'. An MC question asking "
+            "why ice floats, whose choice W 'Ice is less dense than water' is read before the more complete choice X "
+            "about hydrogen bonds holding an open lattice, is 0.8-0.95, because a player buzzes on W before hearing X.")
+
+
+def classify_template(choices):
+    return {
+        "model": "gemini-decision-1",
+        "questions": {
+            "type": {"type": "choice", "choices": ["TOSS-UP", "BONUS"], "instructions":
+                     "Which should this National Science Bowl question be? A toss-up is read to both teams and must be "
+                     "answerable by a strong player within 5 seconds by mental work. A multi-step calculation, several "
+                     "pieces of information, or a visual question makes it a bonus, which one team confers on for 20 seconds."},
+            "subcategory": {"type": "choice", "choices": list(choices), "instructions":
+                            "Which subject and subcategory does this question belong to? Energy covers energy-framed "
+                            "questions, national-laboratory research and applied or interdisciplinary science, including "
+                            "computer science and statistics."},
+            "difficulty": {"type": "choice", "choices": ["RR", "Early DE", "Mid DE", "Late DE"], "instructions":
+                           "For the given level (HS or MS), which round of a regional National Science Bowl tournament "
+                           "fits this question? RR: most teams know it. Early DE: solid teams. Mid DE: strong teams. "
+                           "Late DE: only the strongest teams; typical of nationals."},
+            "neg_bait": {"type": "choice", "instructions": NEG_BAIT, "choices": [
+                "0.0: No meaningful incentive to interrupt incorrectly.",
+                "0.1-0.2: Minor temptation; experienced players generally wait.",
+                "0.4-0.5: Meaningful early-buzz risk because later information changes the answer.",
+                "0.8-0.95: Strong trap, especially when the final words change the requested quantity or units.",
+                "1.0: Nearly certain to induce an incorrect interrupt from a sufficiently skilled player."]},
+        },
+    }
+
+
+# ================================================================ 4. packet review (Gemini 4 Hydrogen)
+# Each permission is "off", "suggest" or "apply" (chosen by the captain).  The AI never writes new content
+# (a new question, a new fact or a new answer it cannot justify) and never touches images.
+CAPS = [
+    ("type", "Type", "Move a question between toss-up and bonus (\"type\") when it clearly belongs to the other."),
+    ("subject", "Category", "Correct \"subject\" when the question clearly belongs to another of the six subjects."),
+    ("subcategory", "Subcategory", "Set or correct \"subcategory\", choosing from the list below for the subject."),
+    ("difficulty", "Difficulty", "Estimate the packet's difficulty and each question's round."),
+    ("format", "Format", "Change \"kind\" when the content has another format, such as a short answer that asks to "
+                         "identify or order numbered items (move the items into \"options\" and convert the answer)."),
+    ("style", "Typos, formatting", "Fix spelling, grammar, punctuation, LaTeX and every formatting rule below, and delete "
+                                   "extraneous text (question numbers, subjects, labels, editors' comments) from any field."),
+    ("clarity", "Clarity", "Reword for clarity when read aloud, without changing what is asked or its difficulty."),
+    ("giveaway", "Giveaways", "Reword to remove giveaways: the answer or a word sharing its root appearing in the question, "
+                              "or a clue that makes the answer obvious. Example: \"What hormone promotes leaf abscission, "
+                              "promotes stomatal closure, and induces bud and seed dormancy?\" (answer ABSCISIC ACID) "
+                              "loses its first clue, which gives the answer away."),
+    ("negbait", "Neg bait", "Reword toss-ups that invite an incorrect interrupt (later words change the requested quantity) "
+                            "so the question asked is clear early, keeping the content."),
+    ("guides", "Read guides", "Add missing pronunciation guides and fix wrong ones, following the rules below."),
+    ("major", "Major wording", "Rewrite a question substantially when it is ambiguous, challengeable or broken, keeping its "
+                               "subject matter and answer when they are correct."),
+    ("accept", "Accept/Reject", "Add genuinely correct alternative answers to \"accept\" and common wrong answers that a "
+                                "moderator may hear to \"reject\"; remove wrong accepts."),
+    ("choice_order", "Choice order", "Reorder MC choices or list items so the position of the answer is not predictable "
+                                     "across the packet (for example when W is always correct), updating the answer. "
+                                     "Numerical choices stay in numerical order unless new values are allowed."),
+    ("choice_values", "New choices", "Replace the values of numerical MC choices with other plausible values so the correct "
+                                     "one is not predictable (\"W) 10 X) 12 Y) 14 Z) 16\" with Y correct may become "
+                                     "\"W) 7 X) 14 Y) 21 Z) 28\"), keeping the correct value and numerical order."),
+    ("answer", "Answers", "Correct a wrong answer key, or supply a missing one, when you can work it out with certainty."),
+    ("notes", "Notes", "Add or fix moderator notes (\"notes\"), in sentence case."),
+    ("order", "Question order", "Reorder the questions in the packet (see QUESTION ORDER)."),
+    ("unusable", "Unusable", "Mark questions that cannot be fixed without significant new input: unfinished questions, or "
+                             "questions far from the packet's difficulty."),
+]
+CAP_KEYS = [c[0] for c in CAPS]
+FIELD_CAPS = {"type", "subject", "subcategory", "format", "style", "clarity", "giveaway", "negbait", "guides", "major",
+              "accept", "choice_order", "choice_values", "answer", "notes"}
+MODES = ("off", "suggest", "apply")
+DEFAULT_REVIEW = {"caps": {k: "suggest" for k in CAP_KEYS}, "unusable_to": "end", "blanks": False,
+                  "order": [], "instructions": ""}
+
+
+def clean_review_settings(s):
+    s = s if isinstance(s, dict) else {}
+    caps = s.get("caps") if isinstance(s.get("caps"), dict) else {}
+    out = {"caps": {k: (caps.get(k) if caps.get(k) in MODES else DEFAULT_REVIEW["caps"][k]) for k in CAP_KEYS},
+           "unusable_to": "packet" if s.get("unusable_to") == "packet" else "end",
+           "blanks": bool(s.get("blanks")),
+           "order": [str(x)[:40] for x in (s.get("order") or []) if isinstance(x, str)][:40],
+           "instructions": str(s.get("instructions") or "").strip()[:4000]}
+    if out["caps"]["choice_order"] == "off":
+        out["caps"]["choice_values"] = "off"
+    return out
+
+
+def review_prompt(settings, subcats):
+    """The packet-review system prompt for these settings (byte-identical for identical settings)."""
+    st = clean_review_settings(settings)
+    on = [c for c in CAPS if st["caps"][c[0]] != "off"]
+    may = "\n".join(f'- "{k}": {text}' for k, _, text in on if k in FIELD_CAPS)
+    may = may or "- (none: make no changes to questions)"
+    sub_list = "\n".join(f"- {s}: {', '.join(cs)}" for s, cs in subcats.items())
+    parts = [f"""You are the head editor of a National Science Bowl-style packet, preparing it for a real match. Be as rigorous as possible. You receive every question of one packet, and you return precise edits.
+
+{GAME}
+
+{CONVENTIONS}
+
+=== INPUT ===
+The user message is one JSON object: "packet" ("name", "level", "difficulty" or null) and "questions" in reading order, each with "ref" (such as "TU3", "B3" or "Q7" for questions in no numbered order) and {QUESTION_FIELDS}. Images of visual bonuses follow, in order, labelled by "ref".
+
+=== WHAT YOU MAY DO ===
+You may change questions only in these ways, each with its key:
+{may}
+Never write new content: no new questions, no new facts beyond what is needed to make a statement true, no new clues, no new list items, and no answer you cannot justify with certainty. Never change or describe changes to images. Never change a correct question just to change it. Whatever you would need to do but may not, report in "cannot"."""]
+    if st["caps"]["subcategory"] != "off":
+        parts.append("=== SUBCATEGORIES ===\n" + sub_list)
+    parts.append(FORMATTING)
+    if st["caps"]["order"] != "off":
+        if st["order"]:
+            seq = ", ".join(st["order"])
+            parts.append(f"=== QUESTION ORDER ===\nReturn \"order\": every ref, in the new reading order. Pairs follow the "
+                         f"subject sequence {seq}, repeated: a toss-up followed by a bonus of the same subject. Keep "
+                         f"pairs together, and put questions that do not fit the sequence at the end.")
         else:
-            buf.append(line)
-    return out
+            parts.append("=== QUESTION ORDER ===\nReturn \"order\": every ref, in the new reading order. Each toss-up is "
+                         "followed by a bonus of the same subject, subjects alternate, and difficulty rises gently "
+                         "through the packet.")
+    if st["caps"]["unusable"] != "off":
+        parts.append("=== UNUSABLE QUESTIONS ===\nList in \"unusable\" each question that cannot be made usable without "
+                     "significant new input from a writer (unfinished, missing its answer and not solvable with certainty, "
+                     "or far from the packet's difficulty), with the reason. Make no other changes to them.")
+    if st["instructions"]:
+        parts.append("=== THE CAPTAIN'S INSTRUCTIONS ===\nFollow these as long as they agree with everything above; "
+                     "what they ask that you may not do goes in \"cannot\".\n" + st["instructions"])
+    out_keys = ['"changes": [{"ref": "...", "kinds": ["..."], "fields": {...}, "reason": "..."}]']
+    if st["caps"]["difficulty"] != "off":
+        out_keys.append('"difficulty": {"packet": "RR" | "Early DE" | "Mid DE" | "Late DE", "questions": [{"ref": "...", "estimate": "..."}]}')
+    if st["caps"]["order"] != "off":
+        out_keys.append('"order": ["...", ...]')
+    if st["caps"]["unusable"] != "off":
+        out_keys.append('"unusable": [{"ref": "...", "reason": "..."}]')
+    out_keys += ['"cannot": [{"ref": "..." or null, "note": "..."}]', '"summary": "..."']
+    parts.append(f"""=== OUTPUT ===
+Output only one JSON object, no code fences or other text:
+{{{", ".join(out_keys)}}}
+- "changes": one entry per question and purpose. "kinds" lists the keys above that the change uses; one change may use several keys when they touch the same field. "fields" holds the complete new value of every field it changes, and nothing else: any of "type", "subject", "subcategory", "kind", "stem", "options", "answer", "answer_text", "accept", "reject", "notes", "parts" (all parts, complete). Formatting fixes inside a field you rewrite for another purpose are part of that change.
+- Two changes never set the same field of one question.
+- "reason": one plain sentence, LaTeX allowed, stating what was wrong; no praise and no conclusions.
+- "difficulty" estimates use the four rounds; list only questions whose estimate differs from the packet's.
+- "cannot": what you would need to do but may not, or could not do with certainty.
+- "summary": at most three sentences about the packet as a whole, criticism only, or "".
+- Use [] when there is nothing to report. Escape backslashes and double quotes.""")
+    return "\n\n".join(parts)
 
 
-def _settings_table(md, heading):
-    """Read `temperature` / `max_completion_tokens` from a request-settings section."""
-    m = re.search(r"^###\s+" + re.escape(heading) + r"\b.*?$(.*?)(?=^##)", md + "\n##", re.S | re.M)
-    text = m.group(1) if m else ""
-    out = {}
-    t = re.search(r"`temperature`[^\d]*(\d+(?:\.\d+)?)", text)
-    if t:
-        out["temperature"] = float(t.group(1))
-    k = re.search(r"`max_completion_tokens`[^\d]*([\d,]+)", text)
-    if k:
-        out["max_tokens"] = int(k.group(1).replace(",", ""))
-    caps = re.findall(r"capped at ([\d,]+)(?: \(([\d,]+) on Qwen\))?", text)
-    if caps:
-        out["cap"] = int(caps[0][0].replace(",", ""))
-        if caps[0][1]:
-            out["cap_small"] = int(caps[0][1].replace(",", ""))
-    return out
+REVIEW_SETTINGS = {"temperature": 0.2, "max_tokens": 65536}
 
 
+# ================================================================ the object the backend uses
 class Prompts:
-    def __init__(self, md=None, subcats=None):
-        md = md if md is not None else open(_find("AIPrompts.md"), encoding="utf-8").read()
+    def __init__(self, subcats=None):
         subcats = subcats if subcats is not None else json.load(open(_find("Subcategories.json"), encoding="utf-8"))
-        b = blocks(md)
-
-        def text(h):
-            for lang, t in b.get(h, []):
-                if lang == "text":
-                    return t.strip()
-            raise ValueError(f"AIPrompts.md: no text block under {h}")
-
-        house = text("House style")
-        self.check = text("1.1") + "\n\n" + house + "\n\n" + text("1.2")
-        self.parse = text("2.1") + "\n\n" + house + "\n\n" + text("2.2")
-        self.review = text("4.1")
-        self.choices = [f"{s}: {c}" for s, cs in subcats.items() for c in cs]
-        tpl = next(t for lang, t in b.get("3.1", []) if lang == "json")
-        tpl = json.loads(tpl)
-        for q in tpl.get("questions", {}).values():
-            if q.get("choices") == ["{{SUBCATEGORY_CHOICES}}"]:
-                q["choices"] = list(self.choices)
-        self.classify = tpl
-        self.check_settings = {"temperature": 0.2, "max_tokens": 1500, **_settings_table(md, "1.5")}
-        self.parse_settings = {"temperature": 0.0, "cap": 6000, "cap_small": 2500, **_settings_table(md, "2.5")}
-        self.parse_settings.pop("max_tokens", None)   # paste parsing: about 2 x input tokens, capped
-        self.review_settings = {"temperature": 0.2, "max_tokens": 16000, **_settings_table(md, "4.2")}
         self.subcategories = subcats
+        self.choices = [f"{s}: {c}" for s, cs in subcats.items() for c in cs]
+        self.check, self.parse, self.importer = CHECK, PARSE, IMPORT
+        self.classify = classify_template(self.choices)
+        self.check_settings = dict(CHECK_SETTINGS)
+        self.parse_settings = dict(PARSE_SETTINGS)
+        self.import_settings = dict(IMPORT_SETTINGS)
+        self.review_settings = dict(REVIEW_SETTINGS)
+
+    def review(self, settings):
+        return review_prompt(settings, self.subcategories)
 
     def estimate(self, s):
         return int(len(s) / 3.5) + 1

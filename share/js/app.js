@@ -12,6 +12,7 @@ const routes = {
   people: () => import("./people.js").then((m) => m.peopleScreen),
   settings: () => import("./settings.js").then((m) => m.settingsScreen),
   admin: () => import("./admin.js").then((m) => m.adminScreen),
+  all: () => import("./admin.js").then((m) => m.allPacketsScreen),
 };
 
 const root = document.getElementById("app");
@@ -90,7 +91,7 @@ function shell(active) {
   const tab = (key, ic, label) => h("a.tab", { href: "#/" + key, "aria-current": active === key ? "page" : null, title: label },
     icon(ic), h("span.t", label));
   const tabs = me.admin
-    ? [tab("admin", "gauge-high", "Admin")]
+    ? [tab("admin", "gauge-high", "Admin"), tab("all", "layer-group", "Packets")]
     : [tab("packets", "layer-group", "Packets"), tab("search", "magnifying-glass", "Search"), tab("board", "trophy", "Leaderboard"),
       me.person.school_id ? tab("people", "users", "People") : null, tab("settings", "sliders", "Settings")];
   const who = me.admin ? h("span.pill", icon("user-shield"), "admin")
@@ -122,10 +123,10 @@ export async function route() {
   }
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   let key = parts[0] || (state.me.admin ? "admin" : "packets");
-  if (state.me.admin) key = "admin";
-  else if (key === "admin" || !routes[key]) key = "packets";
+  if (state.me.admin) { if (!["admin", "all", "p"].includes(key)) key = "admin"; }
+  else if (key === "admin" || key === "all" || !routes[key]) key = "packets";
   const screen = await routes[key]();
-  const panel = shell(key === "p" ? "packets" : key);
+  const panel = shell(key === "p" ? (state.me.admin ? "all" : "packets") : key);
   if (!state.me.admin && (state.justSignedIn || !localStorage.getItem("share.tutorialSeen"))) {
     state.justSignedIn = false;
     if (!localStorage.getItem("share.tutorialSeen")) openTutorial();

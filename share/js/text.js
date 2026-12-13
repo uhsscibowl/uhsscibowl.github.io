@@ -80,7 +80,7 @@ export function railWarnings(qs) {
 }
 
 // ---------------------------------------------------------------- canonical content
-export const FIELDS = ["type", "subject", "subcategory", "kind", "stem", "options", "answer", "answer_text", "accept", "reject", "notes", "image", "parts"];
+export const FIELDS = ["type", "subject", "subcategory", "kind", "stem", "options", "answer", "answer_text", "accept", "reject", "notes", "image", "parts", "dismissed"];
 export const CHECK_FIELDS = ["type", "kind", "stem", "options", "answer", "answer_text", "accept", "reject", "parts", "image"];
 const sortKeys = (v) => Array.isArray(v) ? v.map(sortKeys) : v && typeof v === "object"
   ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortKeys(v[k])])) : v;
@@ -177,10 +177,99 @@ function itemProblems(list, path, out) {
   });
 }
 
+// ---------------------------------------------------------------- dismissed suggestions
+// A suggestion someone dismissed is stored with the question as {k: what, s: the text it was about};
+// it comes back when that text changes a lot.
+const grams = (t) => { const x = ` ${(t || "").toLowerCase().replace(/\s+/g, " ").trim()} `; const g = new Set(); for (let i = 0; i < x.length - 2; i++) g.add(x.slice(i, i + 3)); return g; };
+export function similar(a, b) {
+  if ((a || "").trim() === (b || "").trim()) return 1;
+  const A = grams(a), B = grams(b);
+  let n = 0;
+  for (const g of A) if (B.has(g)) n++;
+  return n / Math.max(1, A.size + B.size - n);
+}
+export const isDismissed = (q, k, s) => (q.dismissed || []).some((d) => d.k === k && similar(d.s, s) >= 0.7);
+export function dismiss(q, k, s) {
+  q.dismissed = [...(q.dismissed || []).filter((d) => d.k !== k), { k, s: (s || "").slice(0, 400) }];
+}
+
+// ---------------------------------------------------------------- format and lead-in checks
+const SUBJ_WORDS = "biology|chemistry|earth and space|earth science|physics|mathematics|math|energy|bio|chem|phys|ess";
+// "1) Biology - Short Answer", "TOSS-UP 3. Physics", "Short Answer:" at the start of a field
+const LEAD = new RegExp(`^\\s*(?:(?:toss-?up|bonus|tu)\\s*)?(?:\\d{1,2}\\s*[.)]\\s*)?(?:(?:${SUBJ_WORDS})\\b\\s*(?:[-:]+\\s*)?)?(?:(?:short answer|multiple choice)\\b\\s*[-:]*\\s*)?`, "i");
+export function leadIn(s) {
+  const m = (s || "").match(LEAD);
+  if (!m || !m[0].trim()) return "";
+  const t = m[0].toLowerCase();
+  const hasNum = /\d\s*[.)]/.test(t), hasWord = new RegExp(`\\b(${SUBJ_WORDS}|short answer|multiple choice|toss-?up|bonus)\\b`).test(t);
+  return (hasNum && hasWord) || /short answer|multiple choice|toss-?up|bonus/.test(t) ? m[0] : "";
+}
+const ORDER_RE = /^\s*(order|place|rank|arrange|sort)\b|\bin (increasing|decreasing|ascending|descending) order\b|\bin order (of|from)\b/i;
+const IDENT_RE = /^\s*(identify|select)\b|\b(identify|select) all\b/i;
+const ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
+/** Numbered items written into a stem ("... 1) Euler 2) centrifugal" or "I. ... II. ..."): {stem, items} or null. */
+export function inlineItems(stem) {
+  const re = /(?:^|\s)(\d{1,2}|I{1,3}|IV|VI{0,3}|IX|X)[.)]\s+/g;
+  const marks = [...(stem || "").matchAll(re)];
+  if (marks.length < 2) return null;
+  const num = (x) => (/^\d+$/.test(x) ? Number(x) : ROMAN.indexOf(x) + 1);
+  if (num(marks[0][1]) !== 1 || marks.some((m, i) => num(m[1]) !== i + 1)) return null;
+  const items = marks.map((m, i) => stem.slice(m.index + m[0].length, i + 1 < marks.length ? marks[i + 1].index : stem.length).trim().replace(/[;,]$/, "").trim());
+  return { stem: stem.slice(0, marks[0].index).trim(), items };
+}
+const listAnswer = (a, order) => {
+  const t = (a || "").toUpperCase().replace(/\([^)]*\)/g, "");
+  if (/^\s*ALL\b/.test(t)) return "ALL";
+  if (/^\s*NONE\b/.test(t)) return "NONE";
+  const romans = t.match(/\b(I{1,3}|IV|VI{0,3}|IX|X)\b/g);
+  const d = romans && !/\d/.test(t) ? romans.map((r) => ROMAN.indexOf(r) + 1) : (t.match(/\d+/g) || []).map(Number);
+  return order ? d.join("") : [...new Set(d)].sort((x, y) => x - y).join("");
+};
+/** A short answer that is really an IDENTIFY or ORDER question (or one list kind that is the other). */
+function formatProblem(x, base, out) {
+  const stem = (x.stem || "").slice(leadIn(x.stem).length);
+  const order = ORDER_RE.test(stem), ident = IDENT_RE.test(stem);
+  if (x.kind === "SA") {
+    const inl = inlineItems(stem);
+    if (!order && !ident && !inl) return;
+    const kind = order ? "ORDER" : "IDENTIFY";
+    out.push({ text: kind === "ORDER" ? "Write as Order" : "Write as Identify", path: [...base, "kind"], k: "format:" + kind,
+      apply: (y) => {
+        y.stem = y.stem.slice(leadIn(y.stem).length);
+        const it = inlineItems(y.stem);
+        y.kind = kind;
+        if (it) { y.stem = it.stem; y.options = it.items; } else if (!y.options.length) y.options = ["", ""];
+        y.answer = listAnswer(y.answer, kind === "ORDER");
+        if (kind === "IDENTIFY") y.answer = !y.answer ? "NONE" : y.answer.length === y.options.length && y.options.length > 1 ? "ALL" : y.answer;
+        y.answer_text = "";
+      } });
+  } else if (x.kind === "IDENTIFY" && order && !ident) {
+    out.push({ text: "Write as Order", path: [...base, "kind"], k: "format:ORDER", apply: (y) => { y.kind = "ORDER"; } });
+  } else if (x.kind === "ORDER" && ident && !order) {
+    out.push({ text: "Write as Identify", path: [...base, "kind"], k: "format:IDENTIFY",
+      apply: (y) => { y.kind = "IDENTIFY"; y.answer = listAnswer(y.answer, false) || "NONE"; } });
+  }
+}
+
+// The answer never appears in the question (a strict check: whole words of five letters or more,
+// matched by their first six letters, so "abscisic" is found in "abscission").
+const STOP = new Set(("which these their there where following answer about would could other value number called known named " +
+  "order first second third three seven eight total given using after before during between under while being").split(" "));
+const words = (t) => readStripped(splitMath(t || "").filter((p) => !isMath(p)).join(" ")).toLowerCase().match(/[a-z]{5,}/g) || [];
+export function answerInQuestion(x) {
+  if (x.kind !== "SA" || !x.answer) return null;
+  const ans = words(x.answer.replace(/\([^)]*\)/g, " ")).filter((w) => !STOP.has(w));
+  if (!ans.length) return null;
+  const stemWords = new Set(words(x.stem).map((w) => w.slice(0, 6)));
+  return ans.find((w) => stemWords.has(w.slice(0, 6))) || null;
+}
+
 /**
- * Local checks for one question (or a visual part).  Each: {text, path: field path, at?: [start,end], fix?: value => value, dismiss?: key}.
+ * Local checks for one question (or a visual part).  Each: {text, path: field path, at?: [start,end], fix?: value => value,
+ * apply?: object => void (changes the question or part at path minus its last key), k: key for dismissing}.
+ * Suggestions dismissed on this question (q.dismissed) are left out.
  */
-export function lint(q, dismissed = new Set()) {
+export function lint(q) {
   const out = [];
   const textFields = [["stem"], ["notes"], ...q.options.map((_, i) => ["options", i]), ...q.parts.flatMap((p, i) =>
     [["parts", i, "stem"], ...p.options.map((_, j) => ["parts", i, "options", j])])];
@@ -196,14 +285,19 @@ export function lint(q, dismissed = new Set()) {
     for (const [a, b] of formulas(v)) out.push({ text: "Wrap chemical formula in \\ce", path, at: [a, b], fix: (s) => s.slice(0, a) + "$\\ce{" + s.slice(a, b) + "}$" + s.slice(b) });
     for (const u of unitHits(v)) out.push({ text: "Write units in words", path, at: u.at, fix: (s) => s.slice(0, u.at[0]) + u.num + " " + (u.num === "1" && u.word.endsWith("s") && u.word !== "kelvin" ? u.word.slice(0, -1) : u.word) + s.slice(u.at[1]) });
     for (const [a, b] of bareVariables(v)) {
-      const key = path.join(".") + ":" + v.slice(Math.max(0, a - 8), b + 8);
-      if (!dismissed.has(key)) out.push({ text: "Bare variable", path, at: [a, b], dismiss: key, fix: (s) => s.slice(0, a) + "$" + s.slice(a, b) + "$" + s.slice(b) });
+      out.push({ text: "Bare variable", path, at: [a, b], k: "Bare variable@" + path.join("."), s: v.slice(Math.max(0, a - 12), b + 12),
+        fix: (s) => s.slice(0, a) + "$" + s.slice(a, b) + "$" + s.slice(b) });
     }
+    const lead = path[path.length - 1] === "stem" || path.includes("options") ? leadIn(v) : "";
+    if (lead) out.push({ text: "Remove question number", path, at: [0, lead.length], fix: (s) => s.slice(leadIn(s).length) });
     for (const [, b] of guidesNeeded(v)) out.push({ text: "Add pronunciation guide", path, at: [b, b], guide: b });
   }
   const answerish = (path, v) => { if (v && lowerOutsideMath(readStripped(v))) out.push({ text: "Answers use capitals", path, fix: capWords }); };
   const kindChecks = (x, base) => {
     if (x.kind === "SA") answerish([...base, "answer"], x.answer);
+    formatProblem(x, base, out);
+    const given = answerInQuestion(x);
+    if (given) out.push({ text: "Answer appears in question", path: [...base, "stem"], k: "Answer appears in question@" + base.join(".") });
     x.accept.forEach((a, i) => answerish([...base, "accept", i], a));
     x.reject.forEach((a, i) => answerish([...base, "reject", i], a));
     if (x.kind === "MC") {
@@ -227,9 +321,16 @@ export function lint(q, dismissed = new Set()) {
     if (!q.image) out.push({ text: "No image", path: ["image"] });
     q.parts.forEach((p, i) => { kindChecks(p, ["parts", i]); if (!p.answer) out.push({ text: "No answer", path: ["parts", i, "answer"] }); });
   } else kindChecks(q, []);
-  // drop exact duplicates (same text and path)
+  // drop exact duplicates (same text and path) and what was dismissed on this question
   const seen = new Set();
-  return out.filter((x) => { const k = x.text + x.path.join("."); if (seen.has(k) && !x.at) return false; seen.add(k); return true; });
+  return out.filter((x) => {
+    const k = x.text + x.path.join(".");
+    if (seen.has(k) && !x.at) return false;
+    seen.add(k);
+    x.k = x.k || `${x.text}@${x.path.join(".")}`;
+    if (x.s === undefined) { const v = get(q, x.path); x.s = typeof v === "string" ? v : get(q, [...x.path.slice(0, x.path[0] === "parts" ? 2 : 0), "stem"]) || ""; }
+    return !isDismissed(q, x.k, x.s);
+  });
 }
 
 export function get(o, path) { return path.reduce((v, k) => (v == null ? v : v[k]), o); }
@@ -305,9 +406,36 @@ export function readPartial(text) {
   return out;
 }
 
+/**
+ * Sort questions into a subject sequence: pairs of a toss-up and a bonus of the same subject, the sequence repeated
+ * (or a random remaining subject each time).  A missing toss-up or bonus is skipped ("Math TU, Math B, Phys B, Chem TU, ...")
+ * unless `fill` makes a blank one with blank(type, subject); `drop` removes blank questions first.  Questions of
+ * subjects outside the sequence go at the end.
+ */
+export function sortQuestions(qs, { seq = SUBJECTS, random = false, fill = false, drop = false } = {}, blank = null) {
+  const list = drop ? qs.filter((q) => hasContent(q)) : [...qs];
+  const subjects = [...new Set(seq.length ? seq : SUBJECTS)];
+  const order = seq.length ? seq : SUBJECTS;
+  const pools = Object.fromEntries(subjects.map((s) => [s, { tu: [], b: [] }]));
+  const rest = [];
+  for (const q of list) { const p = pools[q.subject]; if (p) (q.type === "TOSS-UP" ? p.tu : p.b).push(q); else rest.push(q); }
+  const has = (s) => pools[s].tu.length || pools[s].b.length;
+  const out = [];
+  for (let i = 0, guard = 0; subjects.some(has) && guard < 100000; i++, guard++) {
+    const live = subjects.filter(has);
+    const s = random ? live[Math.floor(Math.random() * live.length)] : order[i % order.length];
+    if (!has(s)) continue;
+    const tu = pools[s].tu.shift() || (fill && blank ? blank("TOSS-UP", s) : null);
+    const b = pools[s].b.shift() || (fill && blank ? blank("BONUS", s) : null);
+    if (tu) out.push(tu);
+    if (b) out.push(b);
+  }
+  return [...out, ...rest];
+}
+
 export function emptyQuestion(type, subject) {
   return { id: newId(), type, subject: subject || "Biology", subcategory: "", kind: "SA", stem: "", options: [], answer: "", answer_text: "",
-    accept: [], reject: [], notes: "", image: null, parts: [], version: null };
+    accept: [], reject: [], notes: "", image: null, parts: [], dismissed: [], version: null };
 }
 export function newId() {
   const a = "abcdefghijklmnopqrstuvwxyz0123456789", b = crypto.getRandomValues(new Uint8Array(8));

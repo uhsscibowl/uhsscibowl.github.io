@@ -1,7 +1,7 @@
 // Export dialog (spec §10): CSV / TeX / PDF, pairing warnings, one-off overrides of the export defaults.
 import { api, fetchFile } from "./api.js";
 import { state } from "./app.js";
-import { btn, clear, copyText, dialog, download, fail, h, icon, seg, toast } from "./dom.js";
+import { btn, clear, copyText, dialog, download, fail, h, hint, icon, seg, toast } from "./dom.js";
 import { settingsControls } from "./settings.js";
 
 // Pairing problems are listed under "Invalid packet order"; counts (unchecked, major issues, empty,
@@ -44,11 +44,11 @@ export async function exportDialog(packets, unsaved = false, opts = {}) {
     warnBox,
     settingsBox,
     h("div.actions", prompt, h("span.grow"), btn("btn icon", "xmark", null, "Cancel", () => d.close()), go));
-  const gear = btn("btn icon", "gear", null, "Settings", () => { settingsBox.hidden = !settingsBox.hidden; });
+  const gear = hint(btn("btn icon", "gear", null, "Settings", () => { settingsBox.hidden = !settingsBox.hidden; }), "export-settings");
   gear.hidden = format === "csv";
   d.querySelector(".row").append(gear);
   clear(settingsBox, settingsControls({ ...state.me.prefs }, (k, v) => (overrides[k] = v)),
-    h("div.row", { style: { justifyContent: "flex-end", marginTop: "6px" } }, btn("btn sm", "thumbtack", "Set as default", "Set as default", async () => {
+    state.me.admin ? null : h("div.row", { style: { justifyContent: "flex-end", marginTop: "6px" } }, btn("btn sm", "thumbtack", "Set as default", "Set as default", async () => {
       try { const r = await api.put("/api/me/prefs", { prefs: { ...state.me.prefs, ...overrides } }); state.me.prefs = r.prefs; toast("Saved", "ok", 1200); }
       catch (e) { fail(e); }
     })));
@@ -61,7 +61,7 @@ export async function exportDialog(packets, unsaved = false, opts = {}) {
 /** The packets' problems (pairing order, unchecked, major issues, empty, long lists) into `box`, with a
  *  spinner until they load.  Resolves to the number of packets with problems.  Used before downloading and publishing. */
 export async function fillProblems(box, packets) {
-  clear(box, h("span.bigspin.sm", h("i.fa-solid.fa-spinner")));
+  clear(box, h("span.bigspin.sm.problems-spin", h("i.fa-solid.fa-spinner")));
   try {
     const { warnings } = await api.post("/api/export/check", { packet_ids: packets.map((p) => p.id) });
     const rows = warnings.map((pw) => {

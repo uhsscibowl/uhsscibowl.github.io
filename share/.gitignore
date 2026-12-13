@@ -4,3 +4,4 @@ backend/roundshare-data/
 backend/**/__pycache__/
 backend/.pytest_cache/
 roundshare-dev.sqlite
+backend/keys.env

@@ -2,7 +2,7 @@
 // (schools and people come from the real database), writing is refused and the control shakes red.
 import { demo } from "./api.js";
 import { state } from "./app.js";
-import { clear, h, lastPressed, shake } from "./dom.js";
+import { clear, demoRefused, h, lastPressed } from "./dom.js";
 import { Editor } from "./editor.js";
 
 const UNI = 990001, WAY = 990002, TIM = 990011, YRC = 990012;
@@ -142,7 +142,7 @@ export function enter() {
       discord: v.captain ? "timothyc." : null, grade: v.captain ? "12" : "11" } };
   demo.on++;
   demo.handle = handle;
-  demo.refuse = () => { if (lastPressed && lastPressed.closest) shake(lastPressed.closest("button, a, .toggle, label") || lastPressed); };
+  demo.refuse = () => demoRefused(lastPressed?.closest ? lastPressed.closest("button, a, .toggle, label") || lastPressed : null);
   return () => { demo.on--; if (!demo.on) { demo.handle = null; demo.refuse = null; } state.me = real; };
 }
 
@@ -150,7 +150,7 @@ export function enter() {
 export async function mountAll(root) {
   root.addEventListener("click", (e) => {
     const a = e.target.closest(".demo a[href^='#']");
-    if (a) { e.preventDefault(); shake(a); }
+    if (a) { e.preventDefault(); demoRefused(a); }
   }, true);
   for (const el of root.querySelectorAll("[data-demo]")) {
     const kind = el.dataset.demo;

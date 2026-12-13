@@ -30,7 +30,22 @@ def fake_ai():
                         "House style: write \"20-meter-tall\".", "answer": "$\\frac{10\\sqrt{2}}{7}$", "also_accept": []})
     thoughts = "The rock falls 20 meters from rest, so t = sqrt(2h/g) = sqrt(40/9.8), which is not 2 exactly. " * 3
 
-    def call(model, m, system, user, image=None, temperature=0.2, max_tokens=1500, on_text=None, on_thought=None):
+    def review_reply(user):
+        """A canned packet review: tidy the first question, suggest a rewording of the second, rate the packet."""
+        qs = json.loads(user)["questions"]
+        changes = []
+        if qs:
+            changes.append({"ref": qs[0]["ref"], "kinds": ["style"], "fields": {"stem": qs[0]["stem"].rstrip(" ?") + "?"},
+                            "reason": "The question should end with a question mark."})
+        if len(qs) > 1:
+            changes.append({"ref": qs[1]["ref"], "kinds": ["clarity"], "fields": {"stem": "In one sentence: " + qs[1]["stem"]},
+                            "reason": "The question is clearer when it says what is asked first."})
+        return json.dumps({"changes": changes, "difficulty": {"packet": "Mid DE", "questions": []},
+                           "cannot": [{"ref": None, "note": "Images were not checked."}], "summary": "Mostly clean."})
+
+    def call(model, m, system, user, image=None, temperature=0.2, max_tokens=1500, on_text=None, on_thought=None, key=0):
+        if system.startswith("You are the head editor"):
+            return review_reply(user), 9000, None
         for i in range(0, len(thoughts), 20):
             time.sleep(0.03)
             if on_thought:

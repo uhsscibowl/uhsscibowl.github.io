@@ -1,14 +1,69 @@
 // The packet editor (spec §5): top bar, question rail, question card, saving and the AI check.
 import { api, fetchFile, imageBlob, imageURL, stream } from "./api.js";
 import { directory, setLeaveGuard, state } from "./app.js";
-import { ask, btn, clear, closePop, confirm, copyText, debounce, dialog, download, errText, fail, h, icon, picker, placePop, popover, seg, shake, sortable, toast, toggle } from "./dom.js";
+import { ask, btn, clear, closePop, confirm, copyText, debounce, demoRefused, dialog, download, errText, fail, h, hint, icon, picker, placePop, popover, seg, shake, sortable, toast, toggle } from "./dom.js";
 import { uploadImage } from "./images.js";
 import {
-  CHECK_FIELDS, LETTERS, SHORT, SUBJECTS, canon, composeAnswer, convertText, emptyPart, emptyQuestion, get, hasContent, label, lint,
-  numbers, previewHTML, railWarnings, readPartial, renderText, set,
+  CHECK_FIELDS, LETTERS, SHORT, SUBJECTS, canon, composeAnswer, convertText, dismiss, emptyPart, emptyQuestion, get, hasContent, isDismissed, label, lint,
+  numbers, previewHTML, railWarnings, readPartial, renderText, set, sortQuestions,
 } from "./text.js";
 
 const DIFFS = ["RR", "Early DE", "Mid DE", "Late DE"];
+// packet review: what the AI may change (labels at most two words), as in backend/roundshare/prompts.py CAPS
+export const CAPS = [["type", "Type", "right-left"], ["subject", "Category", "shapes"], ["subcategory", "Subcategory", "tag"],
+  ["difficulty", "Difficulty", "gauge"], ["format", "Format", "list-check"], ["style", "Typos, formatting", "spell-check"],
+  ["clarity", "Clarity", "glasses"], ["giveaway", "Giveaways", "eye-slash"], ["negbait", "Neg bait", "hand"],
+  ["guides", "Read guides", "volume-high"], ["major", "Major wording", "pen-fancy"], ["accept", "Accept/Reject", "circle-check"],
+  ["choice_order", "Choice order", "shuffle"], ["choice_values", "New choices", "dice"], ["answer", "Answers", "key"],
+  ["notes", "Notes", "note-sticky"], ["order", "Question order", "arrow-down-1-9"], ["unusable", "Unusable", "ban"]];
+const CAP_LABEL = Object.fromEntries(CAPS.map(([k, l]) => [k, l]));
+const CAP_ICON = Object.fromEntries(CAPS.map(([k, , i]) => [k, i]));
+const FIELD_LABEL = { stem: "Question", options: "Choices", answer: "Answer", answer_text: "Answer text", accept: "Accept", reject: "Reject",
+  notes: "Notes", type: "Type", subject: "Subject", subcategory: "Subcategory", kind: "Format", parts: "Parts" };
+
+/** The last packet-review choices of this browser (every kind of change on Suggest at first). */
+export function reviewSettings() {
+  const saved = JSON.parse(localStorage.getItem("share.review") || "null") || {};
+  return { caps: Object.fromEntries(CAPS.map(([k]) => [k, saved.caps?.[k] || "suggest"])), unusable_to: saved.unusable_to || "end",
+    blanks: !!saved.blanks, order: saved.order || [...SUBJECTS], instructions: saved.instructions || "" };
+}
+
+/** Packet-review choices: a row per kind of change (Off / Suggest / Apply), and the captain's own instructions.
+ *  The element has .all (set every row), .value() and .remember(). */
+export function reviewControls(st) {
+  const MODES = [{ value: "off", icon: "ban", title: "Off" }, { value: "suggest", icon: "lightbulb", title: "Suggest" }, { value: "apply", icon: "bolt", title: "Apply" }];
+  const rows = h("div.caps");
+  const draw = () => clear(rows, CAPS.map(([k, label, ic]) => {
+    const off = k === "choice_values" && st.caps.choice_order === "off";
+    const extra = k === "order" && st.caps.order !== "off" ? subjectStrip(st.order, (v) => (st.order = v))
+      : k === "unusable" && st.caps.unusable !== "off" ? h("span.row",
+        seg([{ value: "end", icon: "arrow-down", title: "Move to end" }, { value: "packet", icon: "folder-plus", title: "New packet" }], st.unusable_to, (v) => (st.unusable_to = v), "sm"),
+        toggle(null, "square-plus", st.blanks, (v) => (st.blanks = v), "Fill gaps with blanks")) : null;
+    return h("div.caprow" + (off ? ".off" : ""), h("span.capname", icon(ic), label),
+      seg(MODES.map((m) => ({ ...m, disabled: off })), off ? "off" : st.caps[k], (v) => { st.caps[k] = v; if (k === "choice_order" || k === "order" || k === "unusable") draw(); }, "sm"), extra);
+  }));
+  draw();
+  const custom = h("textarea.box", { rows: 3, placeholder: "Custom instructions", value: st.instructions, style: { width: "100%" }, oninput: (e) => (st.instructions = e.target.value) });
+  const el = h("div.col", rows, custom);
+  el.all = seg(MODES, null, (v) => { CAPS.forEach(([k]) => (st.caps[k] = v)); el.all.set(null); draw(); }, "sm");
+  el.value = () => ({ ...st, caps: { ...st.caps, choice_values: st.caps.choice_order === "off" ? "off" : st.caps.choice_values } });
+  el.remember = () => localStorage.setItem("share.review", JSON.stringify(st));
+  return el;
+}
+
+/** A row of subject pills to drag into order, remove, or add to (a packet's subject sequence). */
+export function subjectStrip(list, onChange) {
+  const box = h("div.row");
+  const draw = () => {
+    const strip = h("div.strip", list.map((x, i) => h("span.pill", { "data-s": x }, SHORT[x] || x,
+      h("button.btn.flat.sm", { type: "button", title: "Remove", onclick: () => { list.splice(i, 1); onChange(list); draw(); } }, icon("xmark")))));
+    clear(box, strip, h("select.box", { title: "Add", onchange: (e) => { if (e.target.value) { list.push(e.target.value); onChange(list); draw(); } } },
+      h("option", { value: "" }, "+"), SUBJECTS.map((x) => h("option", { value: x }, SHORT[x]))));
+    sortable(strip, { draggable: ".pill", onEnd: () => { list.splice(0, list.length, ...[...strip.querySelectorAll(".pill")].map((p) => p.dataset.s)); onChange(list); } });
+  };
+  draw();
+  return box;
+}
 const VERDICT = { Verified: ["verified", "✓", "ok"], "Minor Issues": ["minor", "!", "warn"], "Major Issues": ["major", "!!", "bad"] };
 const KIND_OPTS = [
   { value: "SA", label: "SA", title: "Short Answer" }, { value: "MC", label: "MC", title: "Multiple Choice" },
@@ -24,7 +79,7 @@ export async function editorScreen(panel, args) {
 export class Editor {
   constructor(panel, pid, focusId) {
     this.panel = panel; this.pid = pid; this.focusId = focusId;
-    this.sel = new Set(); this.cur = null; this.preview = false; this.dismissed = new Set(); this.removedFlag = new Set();
+    this.sel = new Set(); this.cur = null; this.preview = false; this.removedFlag = new Set();
     this.force = new Set(); this.streams = {};
     this.onKey = this.onKey.bind(this);
     this.beforeUnload = (e) => { if (this.dirty()) { e.preventDefault(); e.returnValue = ""; } };
@@ -93,24 +148,29 @@ export class Editor {
     const diff = m
       ? seg([{ value: null, label: "–", title: "No difficulty" }, ...DIFFS.map((d) => ({ value: d, label: d }))], p.difficulty, (v) => this.patch({ difficulty: v }), "sm")
       : (p.difficulty ? h("span.pill.sm", p.difficulty) : null);
-    const printT = m ? toggle(null, "eye", p.print_difficulty, (v) => this.patch({ print_difficulty: v }), "Show difficulty") : null;
+    const dump = p.kind === "dump";
+    if (dump) name.readOnly = true;
     const tags = h("span.row", p.tags.map((t) => h("span.pill.sm.tint", "#" + t)));
     const review = this.reviewButton();
+    const pending = this.pendingIds().length;
     const items = [
-      btn("btn icon flat", "arrow-left", null, "Packets", (e) => { if (this.demo) shake(e.currentTarget); else location.hash = "#/packets"; }),
-      name, diff, printT, tags,
+      btn("btn icon flat", "arrow-left", null, "Packets", (e) => { if (this.demo) demoRefused(e.currentTarget); else location.hash = state.me.admin ? "#/all" : "#/packets"; }),
+      dump ? h("span.pill", icon("box-archive")) : null,
+      name, dump ? null : diff, tags,
       m ? btn("btn icon", "hashtag", null, "Tags", (e) => this.tagsPop(e.currentTarget)) : null,
       h("span.sep"),
-      m && !p.community ? btn("btn icon", "user-group", null, "Share", () => this.shareDialog()) : null,
-      m ? btn("btn icon" + (p.published_at ? " purple" : ""), "bullhorn", null, p.published_at ? "Audience" : "Publish", () => this.publishDialog()) : null,
+      m && !p.community && !dump ? btn("btn icon", "user-group", null, "Share", () => this.shareDialog()) : null,
+      m && !dump ? btn("btn icon" + (p.published_at ? " purple" : ""), "bullhorn", null, p.published_at ? "Audience" : "Publish", () => this.publishDialog()) : null,
       m && p.published_at ? btn("btn icon", "lock-open", null, "Unpublish", () => this.unpublish()) : null,
       p.published_at ? h("span.pill.sm", { title: "Published" }, icon("lock"), publishedOn(p)) : null,
       p.published_at && p.contacts.length ? h("span.pill.sm", { title: "Discord" }, icon("comment"), p.contacts.join(", ")) : null,
       review,
-      m && !p.community ? btn("btn icon", "clone", null, "Duplicate template", () => this.template()) : null,
+      pending ? hint(btn("btn icon purple" + (this.walk ? " solid" : ""), "forward", String(pending), "Go through all AI suggestions", () => this.toggleWalk()), "walk") : null,
+      this.editable && m && !dump ? hint(btn("btn icon", "arrow-down-wide-short", null, "Sort", () => this.sortDialog()), "sort") : null,
+      m && !p.community && !dump ? btn("btn icon", "clone", null, "Duplicate template", () => this.template()) : null,
       this.editable ? btn("btn icon", "file-import", null, "Import", async () => (await import("./importer.js")).importDialog({ packetId: p.id, onDone: () => this.reloadAll() })) : null,
       btn("btn icon", "download", null, "Export", async () => (await import("./exportdlg.js")).exportDialog([p], this.dirty())),
-      m && !p.published_at ? btn("btn icon", "trash", null, "Delete packet", () => this.deletePacket()) : null,
+      m && !p.published_at && !dump ? btn("btn icon", "trash", null, "Delete packet", () => this.deletePacket()) : null,
       h("span.grow"),
       this.editable ? this.unsaved : null,
       this.editable ? this.saveBtn : null,
@@ -120,11 +180,12 @@ export class Editor {
 
   reviewButton() {
     const p = this.p, me = state.me;
-    if (!(me.person.role === "captain" && me.person.school_id && (p.can_manage || p.is_editor))) return null;
+    if (!(me.person?.role === "captain" && me.person.school_id && (p.can_manage || p.is_editor)) || p.published_at) return null;
     const running = p.review?.status === "running";
     const st = me.review;
-    const title = running ? "Packet review" : st === "mine" ? "One review per day" : st === "site" ? "Reviews resume at midnight" : "Packet review";
-    return btn("btn icon", running ? "spinner" : "list-check", null, title, () => this.startReview(), { "aria-disabled": String(!!st || running), disabled: !!st || running });
+    const title = running ? "Packet review" : st === "site" ? "Reviews resume at midnight" : st === "mine" ? "AI budget resets at midnight" : "Packet review";
+    return hint(btn("btn icon", running ? "spinner" : "list-check", running ? null : st ? null : String(me.reviews_left ?? ""), title, () => this.reviewDialog(),
+      { "aria-disabled": String(!!st || running), disabled: !!st || running }), "review");
   }
 
   async patch(body) {
@@ -139,20 +200,39 @@ export class Editor {
 
   // ------------------------------------------------------------------ rail
   railBox() {
+    const dump = this.p.kind === "dump";
     const foot = this.editable ? h("div.foot",
       btn("btn sm", null, "+TU", "Add toss-up", () => this.add(["TOSS-UP"])),
       btn("btn sm", null, "+B", "Add bonus", () => this.add(["BONUS"])),
-      btn("btn sm", null, "+TU/B", "Add pair", () => this.add(["TOSS-UP", "BONUS"])),
+      dump ? null : btn("btn sm", null, "+TU/B", "Add pair", () => this.add(["TOSS-UP", "BONUS"])),
       h("span.grow"),
       btn("btn sm icon", "right-left", null, "Move", (e) => this.movePop(e.currentTarget)),
+      dump || this.p.community || !this.p.id ? null : btn("btn sm icon", "box-archive", null, "Move to Dump", () => this.toDump()),
       btn("btn sm icon", "trash", null, "Delete", () => this.deleteSelected())) : null;
     return h("div.rail", this.rail, foot);
+  }
+
+  /** Out of this packet into the school's Dump packet (kept, unordered). */
+  async toDump() {
+    const ids = this.selection();
+    if (!ids.length) return;
+    const qs = ids.map((id) => this.qs.find((q) => q.id === id));
+    if (qs.some((q) => this.isDirty(q))) { toast("Save first", "warn"); return; }
+    try {
+      await api.post("/api/questions/dump", { ids });
+      this.qs = this.qs.filter((q) => !ids.includes(q.id));
+      this.loadedOrder = this.qs.filter((q) => q.version != null).map((q) => q.id).join(",");
+      this.sel.clear();
+      if (ids.includes(this.cur)) this.cur = this.qs[0]?.id || null;
+      toast("Moved to Dump", "ok");
+      this.drawRail(); this.drawCard(); this.status();
+    } catch (e) { fail(e); }
   }
 
   drawerBox() {
     if (!this.editable) return null;
     this.drawer = h("div.drawer", { hidden: true });
-    this.drawerToggle = btn("btn sm", "box-archive", "Move", "Move", () => this.showDrawer(this.drawer.hidden));
+    this.drawerToggle = btn("btn sm", "layer-group", "Move", "Move", () => this.showDrawer(this.drawer.hidden));
     return h("div", { style: { marginTop: "8px" } }, this.drawerToggle, this.drawer);
   }
 
@@ -173,7 +253,7 @@ export class Editor {
     this.drawer.dataset.filled = "1";
     clear(this.drawer, targets.map((t) => {
       const zone = h("ul.target", { "data-id": t.id, title: t.school_name }, t.name);
-      sortable(zone, { group: { name: "q", pull: false, put: true }, onAdd: (ev) => { ev.item.remove(); this.moveTo(t.id, [ev.item.dataset.id], t.name); } });
+      sortable(zone, { group: { name: "q", pull: false, put: true }, onAdd: (ev) => { ev.item.remove(); this.moveTo(t.id, this.dragIds(ev.item.dataset.id), t.name); } });
       return zone;
     }));
   }
@@ -204,17 +284,26 @@ export class Editor {
     document.addEventListener("mousemove", this.dragMove, true);
   }
 
+  /** The questions a drag carries: the whole selection if the dragged one is in it (shift- or ctrl-click). */
+  dragIds(id) {
+    return this.sel.has(id) && this.sel.size > 1 ? this.qs.filter((q) => this.sel.has(q.id)).map((q) => q.id) : [id];
+  }
+
   drawRail() {
-    const warn = railWarnings(this.qs.filter((q) => q.stem.trim() || true));
+    const dump = this.p.kind === "dump";
+    // a Dump packet has no order: toss-ups, then bonuses, each by subject
+    if (dump) this.qs.sort((a, b) => (a.type === b.type ? 0 : a.type === "TOSS-UP" ? -1 : 1) || a.subject.localeCompare(b.subject));
+    const warn = dump ? {} : railWarnings(this.qs);
     const nums = numbers(this.qs);
+    const pend = new Set(this.pendingIds());
     if (!this.qs.length) { clear(this.rail, h("li.empty-rail", { style: { display: "block" } }, "No questions yet")); return; }
     clear(this.rail, this.qs.map((q, i) => {
       const badge = this.badge(q);
       return h("li" + (q.type === "BONUS" ? ".bonus" : "") + (q.id === this.cur ? ".on" : "") + (this.sel.has(q.id) ? ".sel" : "") + (warn[i] ? ".warn-above" : ""),
         { "data-id": q.id, title: warn[i] || null, onclick: (e) => this.pick(q.id, e) },
-        h("span.pill.sm." + (q.type === "TOSS-UP" ? "tu" : "b"), q.type === "TOSS-UP" ? "TU" : "B"),
-        h("span.num", nums[i]),
-        q.stem.trim() ? h("span.snip", q.stem.replace(/\$[^$]*\$/g, "…").slice(0, 60)) : h("span.snip.empty"),
+        h("span.pill.sm." + (q.type === "TOSS-UP" ? "tu" : "b"), q.type === "TOSS-UP" ? "TU" : q.kind === "VISUAL" ? "VB" : "B"),
+        h("span.num", dump ? SHORT[q.subject] || "" : nums[i]),
+        q.stem.trim() ? h("span.snip", pend.has(q.id) ? icon("bolt") : null, q.stem.replace(/\$[^$]*\$/g, "…").slice(0, 60)) : h("span.snip.empty"),
         badge,
         q._conflict || q._locked ? h("span", { title: "Problem", style: { color: "var(--red)" } }, icon("circle-exclamation"))
           : this.isDirty(q) ? h("span.dot", { title: "Unsaved" }) : h("span"));
@@ -226,7 +315,16 @@ export class Editor {
         onEnd: (ev) => {
           this.dragWatch(false);
           if (ev.to !== this.rail) return;
-          const ids = [...this.rail.children].map((li) => li.dataset.id).filter(Boolean);
+          if (this.p.kind === "dump") { this.drawRail(); return; }
+          let ids = [...this.rail.children].map((li) => li.dataset.id).filter(Boolean);
+          const moving = this.dragIds(ev.item.dataset.id);
+          if (moving.length > 1) {   // the rest of the selection follows the dragged question, in order
+            const others = moving.filter((x) => x !== ev.item.dataset.id);
+            ids = ids.filter((x) => !others.includes(x));
+            const at = ids.indexOf(ev.item.dataset.id);
+            const before = moving.slice(0, moving.indexOf(ev.item.dataset.id)), after = moving.slice(moving.indexOf(ev.item.dataset.id) + 1);
+            ids.splice(at, 1, ...before, ev.item.dataset.id, ...after);
+          }
           this.qs = ids.map((id) => this.qs.find((q) => q.id === id));
           this.drawRail(); this.status();
         },
@@ -238,8 +336,20 @@ export class Editor {
     if (this.streams[q.id] || q.checking) return h("span.badge.spin", { title: "Checking" }, icon("spinner"));
     if (unfinished(q)) return h("span.badge.major", { title: "Unfinished" }, "–");
     if (!q.check || !q.check.verdict || this.stale(q)) return h("span.badge", { title: "Unchecked" });
+    if (q.check.override) return h("span.badge.verified", { title: "Override" });
     const [cls, mark] = VERDICT[q.check.verdict];
-    return h("span.badge." + cls, { title: q.check.verdict }, mark);
+    const can = q.check.verdict !== "Verified" && this.editable && !this.isDirty(q) && q.version != null;
+    return h("span.badge." + cls + (can ? ".click" : ""), { title: q.check.verdict, onclick: can ? (e) => { e.stopPropagation(); this.override(q); } : null }, mark);
+  }
+
+  /** Turn a checked question green even though the AI found issues (green without the check mark). */
+  async override(q) {
+    if (!(await confirm("Override AI result?"))) return;
+    try {
+      await api.post(`/api/questions/${q.id}/override`);
+      q.check = { ...q.check, override: true };
+      this.drawRail(); if (q.id === this.cur) this.drawAI(q);
+    } catch (e) { fail(e); }
   }
 
   pick(id, e) {
@@ -512,21 +622,51 @@ export class Editor {
     return null;
   }
 
+  /** A choice or list item: one line that wraps (and grows) instead of running out of the box. */
+  itemBox(value, onEnter) {
+    const ta = h("textarea.box.itembox", { rows: 1, value, onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); onEnter?.(e); } } });
+    const grow = () => { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + 2 + "px"; };
+    ta.addEventListener("input", grow);
+    requestAnimationFrame(grow);
+    return ta;
+  }
+
   mcArea(x, base) {
     while (x.options.length < 4) x.options.push("");
-    const name = "mc-" + this.cur + base.join("-");
-    const pillEl = h("button.pill", { type: "button", title: "Answer text", onclick: async () => {
-      const v = await ask(null, composeAnswer(x), x.answer_text);
-      if (v !== null) { x.answer_text = convertText(v).text.trim(); this.changed(); pillEl.replaceChildren(icon("check"), h("span", { html: renderText(composeAnswer(x) || "–") })); }
-    } }, icon("check"), h("span", { html: renderText(composeAnswer(x) || "–") }));
-    const rows = LETTERS.map((L, i) => h("div.item",
-      h("span"), h("span.lab", L),
-      this.bindText(h("input.box", { type: "text", value: x.options[i] }), x, ["options", i], () => {
-        if (x.answer === L) x.answer_text = "";
-        pillEl.replaceChildren(icon("check"), h("span", { html: renderText(composeAnswer(x) || "–") }));
-      }, base),
-      h("input", { type: "radio", name, checked: x.answer === L, title: "Correct", onchange: () => { x.answer = L; x.answer_text = ""; this.changed(); pillEl.replaceChildren(icon("check"), h("span", { html: renderText(composeAnswer(x) || "–") })); } })));
-    return h("div.col", h("div.items", rows), h("div.row", pillEl));
+    const box = h("div.col");
+    const draw = () => {
+      const name = "mc-" + this.cur + base.join("-") + "-" + Math.random().toString(36).slice(2, 6);
+      const pillEl = h("button.pill", { type: "button", title: "Answer text", onclick: async () => {
+        const v = await ask(null, composeAnswer(x), x.answer_text);
+        if (v !== null) { x.answer_text = convertText(v).text.trim(); this.changed(); pillEl.replaceChildren(icon("check"), h("span", { html: renderText(composeAnswer(x) || "–") })); }
+      } }, icon("check"), h("span", { html: renderText(composeAnswer(x) || "–") }));
+      const rows = LETTERS.map((L, i) => h("div.item", { "data-i": i },
+        h("span.handle", { title: "Drag" }, icon("grip-vertical")), h("span.lab", L),
+        this.bindText(this.itemBox(x.options[i]), x, ["options", i], () => {
+          if (x.answer === L) x.answer_text = "";
+          pillEl.replaceChildren(icon("check"), h("span", { html: renderText(composeAnswer(x) || "–") }));
+        }, base),
+        h("input", { type: "radio", name, checked: x.answer === L, title: "Correct", onchange: () => { x.answer = L; x.answer_text = ""; this.changed(); pillEl.replaceChildren(icon("check"), h("span", { html: renderText(composeAnswer(x) || "–") })); } })));
+      const items = h("div.items.sortitems", rows);
+      clear(box, items, h("div.row", pillEl));
+      // drag a choice to reorder: the answer letter follows its choice
+      sortable(items, { handle: ".handle", onEnd: (ev) => {
+        if (ev.oldIndex === ev.newIndex) return;
+        const perm = [0, 1, 2, 3];
+        const [m] = perm.splice(ev.oldIndex, 1);
+        perm.splice(ev.newIndex, 0, m);
+        const ans = LETTERS.indexOf(x.answer);
+        x.options = perm.map((o) => x.options[o]);
+        if (ans >= 0) {
+          const L = LETTERS[perm.indexOf(ans)];
+          x.answer_text = (x.answer_text || "").replace(/^[WXYZ]\)/, L + ")");
+          x.answer = L;
+        }
+        this.changed(true); draw();
+      } });
+    };
+    draw();
+    return box;
   }
 
   listArea(x, base, order) {
@@ -538,15 +678,12 @@ export class Editor {
       const setTicks = (t) => { x.answer = t.size === 0 ? "NONE" : t.size === n ? "ALL" : [...t].sort((a, b) => a - b).join(""); };
       const items = h("div.items.sortitems", x.options.map((o, i) => h("div.item", { "data-i": i },
         h("span.handle", { title: "Drag" }, icon("grip-vertical")), h("span.lab", i + 1),
-        this.bindText(h("input.box", { type: "text", value: o, onkeydown: (e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            x.options.splice(i + 1, 0, "");
-            x.answer = remap(x.answer, (k) => (k > i + 1 ? k + 1 : k), order, x.options.length);
-            this.changed(true); draw();
-            box.querySelectorAll(".item input[type=text]")[i + 1]?.focus();
-          }
-        } }), x, ["options", i], () => strip && drawStrip(), base),
+        this.bindText(this.itemBox(o, () => {
+          x.options.splice(i + 1, 0, "");
+          x.answer = remap(x.answer, (k) => (k > i + 1 ? k + 1 : k), order, x.options.length);
+          this.changed(true); draw();
+          box.querySelectorAll(".item textarea")[i + 1]?.focus();
+        }), x, ["options", i], () => strip && drawStrip(), base),
         order ? btn("btn flat sm icon", "xmark", null, "Remove", () => remove(i))
           : h("span.row", h("input", { type: "checkbox", checked: ticks.has(i + 1), title: "Correct", onchange: (e) => {
             e.target.checked ? ticks.add(i + 1) : ticks.delete(i + 1); setTicks(ticks); this.changed(); pill.textContent = x.answer;
@@ -556,7 +693,7 @@ export class Editor {
         x.answer = remap(x.answer, (k) => (k === i + 1 ? null : k > i + 1 ? k - 1 : k), order, x.options.length);
         this.changed(true); draw();
       };
-      const add = btn("btn icon", "plus", null, "Add item", () => { x.options.push(""); this.changed(); draw(); box.querySelectorAll(".item input[type=text]")[x.options.length - 1]?.focus(); });
+      const add = btn("btn icon", "plus", null, "Add item", () => { x.options.push(""); this.changed(); draw(); box.querySelectorAll(".item textarea")[x.options.length - 1]?.focus(); });
       const pill = h("span.pill.ok", { title: "Answer" }, x.answer || "–");
       let strip = null, digits = null;
       const drawStrip = () => {
@@ -731,9 +868,10 @@ export class Editor {
   }
 
   moreMenu(anchor, q) {
-    const cap = state.me.person.role === "captain" && this.p.authors;
+    const cap = state.me.person?.role === "captain" && this.p.authors;
     popover(anchor, h("div.menu",
-      h("button", { type: "button", onclick: () => { closePop(); this.copyTex(q); } }, icon("copy"), "Copy TeX"),
+      h("button", { type: "button", onclick: () => { closePop(); this.copyTex(q, "plain"); } }, icon("file-lines"), "Copy plain TeX"),
+      h("button", { type: "button", onclick: () => { closePop(); this.copyTex(q); } }, icon("copy"), "Copy fancy TeX"),
       h("button", { type: "button", onclick: async () => { closePop(); try { const r = await api.post("/api/questions/snippet", { question: q }); await navigator.clipboard.writeText(r.csv); toast("Copied", "ok"); } catch (e) { fail(e); } } },
         icon("table"), "Copy CSV row"),
       h("button", { type: "button", onclick: async () => { closePop(); try { await copyText((await api.post("/api/prompt", { kind: "check", question: q, level: this.p.level })).text); } catch (e) { fail(e); } } },
@@ -748,8 +886,9 @@ export class Editor {
     }));
   }
 
-  async copyTex(q) {
-    try { const r = await api.post("/api/questions/snippet", { question: q }); await navigator.clipboard.writeText(r.tex); toast("Copied", "ok"); } catch (e) { fail(e); }
+  async copyTex(q, kind = "tex") {
+    const num = numbers(this.qs)[this.qs.indexOf(q)] || 1;
+    try { const r = await api.post("/api/questions/snippet", { question: q, num }); await navigator.clipboard.writeText(r[kind]); toast("Copied", "ok"); } catch (e) { fail(e); }
   }
 
   async unsavedCSV() {
@@ -809,10 +948,14 @@ export class Editor {
     const row = this.rail.querySelector(`li[data-id="${q.id}"]`);
     if (row) { this.drawRail(); }
     if (this.lintBox && state.me.prefs?.lint !== false) {
-      const items = lint(q, this.dismissed);
-      const pill = (it) => h("span.pill.warn", { onclick: () => this.applyLint(q, it), title: it.fix ? "Fix" : null },
-        it.fix ? icon("bolt") : it.guide !== undefined ? icon("volume-high") : null, it.text,
-        it.dismiss ? h("button.btn.flat.sm", { type: "button", title: "Dismiss", onclick: (e) => { e.stopPropagation(); this.dismissed.add(it.dismiss); this.refresh(); } }, "×") : null);
+      const items = lint(q);
+      const ro = !this.editable || q._locked;
+      const pill = (it) => {
+        const p = h("span.pill.warn" + (it.fix || it.apply ? ".fixpill" : ""), { onclick: () => this.applyLint(q, it), title: it.fix || it.apply ? "Fix" : null },
+          it.fix || it.apply ? icon("bolt") : it.guide !== undefined ? icon("volume-high") : null, it.text,
+          ro ? null : h("button.btn.flat.sm", { type: "button", title: "Dismiss", onclick: (e) => { e.stopPropagation(); dismiss(q, it.k, it.s); this.changed(true); } }, "×"));
+        return it.fix || it.apply ? hint(p, "bolt") : p;
+      };
       // a visual bonus's part problems are shown inside that part
       const partBoxes = [...this.cardEl.querySelectorAll(".partlint")];
       partBoxes.forEach((b) => clear(b, items.filter((it) => it.path[0] === "parts" && String(it.path[1]) === b.dataset.part).map(pill)));
@@ -826,6 +969,8 @@ export class Editor {
   }
 
   applyLint(q, it) {
+    if (!this.editable || q._locked) return;
+    if (it.apply) { it.apply(it.path.length > 1 ? get(q, it.path.slice(0, -1)) : q); this.changed(true); this.drawCard(); return; }
     const el = this.cardEl.querySelector(`[data-path='${JSON.stringify(it.path)}']`);
     if (it.guide !== undefined && el) {
       el.focus(); el.setSelectionRange(it.guide, it.guide); this.insert(el, " (read: )", 8); return;
@@ -862,7 +1007,7 @@ export class Editor {
     const pos = this.positions();
     const send = this.qs.filter((q) => this.isDirty(q) || pos.get(q.id) !== q.position);
     const payload = send.map((q) => {
-      const o = Object.fromEntries(["id", "version", "type", "subject", "subcategory", "kind", "stem", "options", "answer", "answer_text", "accept", "reject", "notes", "image", "parts"].map((k) => [k, q[k]]));
+      const o = Object.fromEntries(["id", "version", "type", "subject", "subcategory", "kind", "stem", "options", "answer", "answer_text", "accept", "reject", "notes", "image", "parts", "dismissed"].map((k) => [k, q[k]]));
       o.position = pos.get(q.id);
       if (q._restore) o.restore = q._restore;
       return o;
@@ -919,7 +1064,7 @@ export class Editor {
   checkButton(q) {
     this.checkBtn = h("button.btn.purple.check-btn", { type: "button", onclick: () => { this.startCheck(q); } });
     this.updateCheckButton(q);
-    return this.checkBtn;
+    return q.version != null && hasContent(q) && !q.check ? hint(this.checkBtn, "check") : this.checkBtn;
   }
 
   updateCheckButton(q) {
@@ -978,11 +1123,14 @@ export class Editor {
     const v = c?.verdict && VERDICT[c.verdict];
     const fb = (c?.feedback || "").split(/\n\s*\n/).filter(Boolean).map((para) => h("p", { html: renderText(para) }));
     const pills = [];
-    const fix = (title, onclick, ...body) => h("button.pill.sm.review", { type: "button", title, onclick }, icon("bolt"), ...body);
+    const ro = !this.editable || q._locked;
+    // a suggestion can be dismissed for this question (it comes back if the question changes a lot)
+    const fix = (title, k, onclick, ...body) => isDismissed(q, k, q.stem) ? null : hint(h("span.pill.sm.review.fixpill", { title, onclick: ro ? null : onclick },
+      icon("bolt"), ...body, ro ? null : h("button.btn.flat.sm", { type: "button", title: "Dismiss", onclick: (e) => { e.stopPropagation(); dismiss(q, k, q.stem); this.changed(true); this.drawAI(q); } }, "×")), "bolt");
     if (cls && !live) {
-      if (cls.type && cls.type !== q.type && q.kind !== "VISUAL") pills.push(fix("Type", () => { q.type = cls.type; this.changed(true); this.drawCard(); }, `${q.type} → ${cls.type}`));
-      if (cls.subject && cls.subject !== q.subject) pills.push(fix("Subject", () => { q.subject = cls.subject; this.changed(true); this.drawCard(); }, `${SHORT[q.subject] || q.subject} → ${SHORT[cls.subject] || cls.subject}`));
-      if (cls.subcategory && cls.subcategory !== q.subcategory) pills.push(fix("Subcategory", () => { q.subcategory = cls.subcategory; this.changed(); this.drawCard(); }, cls.subcategory));
+      if (cls.type && cls.type !== q.type && q.kind !== "VISUAL") pills.push(fix("Type", "ai:type:" + cls.type, () => { q.type = cls.type; this.changed(true); this.drawCard(); }, `${q.type} → ${cls.type}`));
+      if (cls.subject && cls.subject !== q.subject) pills.push(fix("Subject", "ai:subject:" + cls.subject, () => { q.subject = cls.subject; this.changed(true); this.drawCard(); }, `${SHORT[q.subject] || q.subject} → ${SHORT[cls.subject] || cls.subject}`));
+      if (cls.subcategory && cls.subcategory !== q.subcategory) pills.push(fix("Subcategory", "ai:subcategory:" + cls.subcategory, () => { q.subcategory = cls.subcategory; this.changed(); this.drawCard(); }, cls.subcategory));
     }
     // the answer the check would write (fills a missing answer, or replaces a wrong one)
     const sug = !live && c?.suggested;
@@ -993,73 +1141,182 @@ export class Editor {
       this.changed(true); this.drawCard();
     };
     const answerPills = !sug ? [] : typeof sug === "string"
-      ? (sug !== q.answer ? [fix("Answer", () => setAnswer(q, sug), h("span", { html: renderText(sug) }))] : [])
-      : Object.entries(sug).map(([L, a]) => { const part = q.parts.find((x) => x.label === L); return part && part.answer !== a ? fix("Answer", () => setAnswer(part, a), `${L}: `, h("span", { html: renderText(a) })) : null; }).filter(Boolean);
-    const also = (c?.also_accept || []).filter((a) => !q.accept.includes(a)).map((a) => h("button.pill.sm.ok", { type: "button", title: "Accept", onclick: () => { q.accept.push(a); this.changed(); this.drawCard(); } }, "+ ", h("span", { html: renderText(a) })));
+      ? (sug !== q.answer ? [fix("Answer", "ai:answer:" + sug, () => setAnswer(q, sug), h("span", { html: renderText(sug) }))] : [])
+      : Object.entries(sug).map(([L, a]) => { const part = q.parts.find((x) => x.label === L); return part && part.answer !== a ? fix("Answer", `ai:answer:${L}:${a}`, () => setAnswer(part, a), `${L}: `, h("span", { html: renderText(a) })) : null; }).filter(Boolean);
+    const also = (c?.also_accept || []).filter((a) => !q.accept.includes(a) && !isDismissed(q, "ai:accept:" + a, q.stem)).map((a) => h("span.pill.sm.ok", { title: "Accept", onclick: ro ? null : () => { q.accept.push(a); this.changed(); this.drawCard(); } },
+      "+ ", h("span", { html: renderText(a) }), ro ? null : h("button.btn.flat.sm", { type: "button", title: "Dismiss", onclick: (e) => { e.stopPropagation(); dismiss(q, "ai:accept:" + a, q.stem); this.changed(true); this.drawAI(q); } }, "×")));
     const thoughts = c?.thoughts || "";
     const thoughtBox = thoughts && this.showThoughts ? h("div.thoughts", thoughts) : null;
     const copy = c?.verdict ? btn("btn icon flat sm", "copy", null, "Copy", () => copyText([c.verdict, c.feedback,
       c.also_accept?.length ? "+ " + c.also_accept.join("; ") : ""].filter(Boolean).join("\n\n"))) : null;
+    const canOverride = !live && c?.verdict && c.verdict !== "Verified" && !c.override && !this.stale(q) && this.editable && !this.isDirty(q);
+    const verdict = v ? (c.override ? h("span.pill.ok", { title: c.verdict }, icon("circle")) : h("span.pill." + v[2] + (canOverride ? ".click" : ""),
+      { title: canOverride ? "Override" : null, onclick: canOverride ? () => this.override(q) : null }, c.verdict)) : null;
+    // the model pill opens the exact prompt that was sent
+    const model = c?.model ? (c.prompt && !live ? hint(h("button.pill.sm.ghost.mono", { type: "button", title: "Prompt", onclick: () => this.showPrompt(`/api/questions/${q.id}/prompt`) },
+      c.model.replace(/^.*\//, ""), " ", icon("robot")), "model") : h("span.pill.sm.ghost.mono", { title: "Model" }, c.model.replace(/^.*\//, ""))) : null;
     clear(this.aiBox, h("div.ai" + (!live && this.stale(q) ? ".stale" : ""),
-      h("div.row", v ? h("span.pill." + v[2], c.verdict) : live ? h("span.pill.sm", h("i.fa-solid.fa-spinner.spinning")) : null, pills,
+      h("div.row", verdict || (live ? h("span.pill.sm", h("i.fa-solid.fa-spinner.spinning")) : null), pills,
         h("span.grow"),
-        thoughts ? btn("btn icon flat sm" + (this.showThoughts ? " on" : ""), "brain", null, "Reasoning", () => { this.showThoughts = !this.showThoughts; this.drawAI(q); }) : null,
-        copy,
-        c?.model ? h("span.pill.sm.ghost.mono", { title: "Model" }, c.model.replace(/^.*\//, "")) : null),
+        thoughts ? hint(btn("btn icon flat sm" + (this.showThoughts ? " on" : ""), "brain", null, "Reasoning", () => { this.showThoughts = !this.showThoughts; this.drawAI(q); }), "brain") : null,
+        copy, model),
       thoughtBox,
       fb.length ? h("div.fb", fb) : null,
       answerPills.length || also.length ? h("div.row", answerPills, also) : null));
     if (thoughtBox && live) thoughtBox.scrollTop = thoughtBox.scrollHeight;
   }
 
-  // ------------------------------------------------------------------ review
+  /** A prompt the site sent (from a model pill), with a copy button. */
+  async showPrompt(path) {
+    try {
+      const { text } = await api.get(path);
+      const d = dialog({ class: "wide" }, h("div.row", h("h2", { style: { margin: 0 } }, icon("robot")), h("span.grow"),
+        btn("btn icon", "copy", null, "Copy", () => copyText(text)), btn("btn icon flat", "xmark", null, "Close", () => d.close())),
+      h("pre.prompt", text));
+    } catch (e) { fail(e); }
+  }
+
+  // ------------------------------------------------------------------ packet review
+  /** The packet's latest review, if it has the current format (suggestions, packet items, applied changes). */
+  rv() { const r = this.p.review; return r?.status === "done" && r.result?.version === 2 ? r : null; }
+
+  /** Questions with suggestions nobody has accepted or rejected yet, in packet order. */
+  pendingIds() {
+    const r = this.rv();
+    if (!r) return [];
+    const ids = new Set(r.result.suggestions.filter((x) => x.status === "pending").map((x) => x.qid));
+    return (this.qs || []).filter((q) => ids.has(q.id)).map((q) => q.id);
+  }
+
   drawReview() {
     const r = this.p.review;
-    if (!r) { clear(this.reviewBox); return; }
-    if (r.status === "running") { clear(this.reviewBox, h("div.reviewpanel", h("div.row", icon("spinner"), "Packet review"))); return; }
-    if (r.status === "failed" || !r.result) { clear(this.reviewBox, h("div.reviewpanel", h("span.pill.bad", "Review failed"))); return; }
-    const res = r.result, refs = res._refs || {};
-    const refPill = (ref) => h("button.pill.sm.review", { type: "button", onclick: () => this.jump(refs[ref]) }, ref);
-    const line = (ic, ...k) => h("div.line", icon(ic), ...k);
-    clear(this.reviewBox, h("div.reviewpanel" + (r.stale ? ".stale" : ""),
+    if (!r || r.hidden) { clear(this.reviewBox); return; }
+    if (r.status === "running") { clear(this.reviewBox, h("div.reviewpanel", h("div.row", h("i.fa-solid.fa-spinner.spinning"), "Packet review"))); return; }
+    if (r.status === "failed") { clear(this.reviewBox, h("div.reviewpanel", h("span.pill.bad", "Review failed"))); return; }
+    const res = this.rv()?.result;
+    if (!res) { clear(this.reviewBox); return; }
+    const refOf = Object.fromEntries(Object.entries(res.refs || {}).map(([ref, id]) => [id, ref]));
+    const refPill = (qid) => h("button.pill.sm.review", { type: "button", onclick: () => this.pick(qid) }, refOf[qid] || "?");
+    const pending = res.suggestions.filter((x) => x.status === "pending").length;
+    const decideBtns = (it) => it.status !== "pending" || !this.editable ? h("span.pill.sm" + (it.status === "rejected" ? ".ghost" : ".tint"), icon(it.status === "rejected" ? "xmark" : "check"))
+      : h("span.row", btn("btn icon sm", "xmark", null, "Reject", () => this.decide(it, false)), btn("btn icon sm solid", "check", null, "Accept", () => this.decide(it, true)));
+    const packetRow = (it) => {
+      if (it.kind === "difficulty") return h("div.line", icon("gauge"), h("span.pill.sm", it.value), h("span.grow"), decideBtns(it));
+      if (it.kind === "order") return h("div.line", icon("arrow-down-1-9"), h("span", "Question order"), h("span.grow"), decideBtns(it));
+      if (it.kind === "unusable") return h("div.line", icon("ban"), h("span.col", { style: { gap: ".2rem" } }, it.qids.map((id) => h("span.row", refPill(id), h("span", { html: renderText(it.reasons?.[id] || "") })))),
+        h("span.grow"), h("span.pill.sm.ghost", { title: it.to === "packet" ? "New packet" : "Move to end" }, icon(it.to === "packet" ? "folder-plus" : "arrow-down")), decideBtns(it));
+      return null;
+    };
+    const originals = Object.keys(res.originals || {}).length;
+    clear(this.reviewBox, h("div.reviewpanel",
+      h("div.row", icon("list-check"),
+        res.applied.length ? h("span.pill.sm.tint", { title: "Applied" }, icon("bolt"), " ", res.applied.length) : null,
+        h("span.pill.sm" + (pending ? ".review" : ".ghost"), { title: "Suggestions" }, icon("lightbulb"), " ", pending),
+        h("span.grow"),
+        originals ? btn("btn sm", "download", "Download original", "Download original", async () => {
+          try { const { blob, name } = await fetchFile(`/api/reviews/${r.id}/originals`, undefined, "GET"); download(blob, name); } catch (e) { fail(e); }
+        }) : null,
+        res.model ? h("button.pill.sm.ghost.mono", { type: "button", title: "Prompt", onclick: () => this.showPrompt(`/api/reviews/${r.id}/prompt`) }, res.model, " ", icon("robot")) : null,
+        btn("btn icon flat sm", "xmark", null, "Close", () => { r.hidden = true; this.drawReview(); })),
       res.summary ? h("div", { html: renderText(res.summary) }) : null,
-      (res.duplicates || []).map((d) => line("clone", (d.refs || []).map(refPill), h("span", { html: renderText(d.note || "") }))),
-      (res.giveaways || []).map((g) => line("eye", refPill(g.ref), "→", g.reveals ? refPill(g.reveals) : null, h("span", { html: renderText(g.note || "") }))),
-      res.difficulty ? line("gauge", h("span.pill.sm", res.difficulty.packet || "–"),
-        (res.difficulty.outliers || []).map((o) => h("span.row", refPill(o.ref), h("span.pill.sm", o.estimate || ""), h("span", { html: renderText(o.note || "") })))) : null,
-      (res.questions || []).map((q) => line("triangle-exclamation", refPill(q.ref), h("span", { html: renderText(q.note || "") })))));
+      res.packet.map(packetRow),
+      (res.cannot || []).map((c) => h("div.line", icon("hand"), c.ref && res.refs?.[c.ref] ? refPill(res.refs[c.ref]) : null, h("span", { html: renderText(c.note || "") })))));
   }
 
+  /** The review's pending suggestions for this question, each with a before/after view, and the changes it made. */
   reviewPills(q) {
-    const r = this.p.review;
-    if (!r?.result) return null;
-    const res = r.result, refs = res._refs || {};
-    const mine = Object.keys(refs).filter((k) => refs[k].q === q.id);
-    if (!mine.length) return null;
-    const notes = [];
-    for (const d of res.duplicates || []) if ((d.refs || []).some((x) => mine.includes(x))) notes.push(["clone", d.note]);
-    for (const g of res.giveaways || []) if (mine.includes(g.ref) || mine.includes(g.reveals)) notes.push(["eye", g.note]);
-    for (const o of res.difficulty?.outliers || []) if (mine.includes(o.ref)) notes.push(["gauge", `${o.estimate || ""} ${o.note || ""}`]);
-    for (const x of res.questions || []) if (mine.includes(x.ref)) notes.push(["triangle-exclamation", x.note]);
-    if (!notes.length) return null;
-    return h("div.row" + (r.stale ? ".stale" : ""), { style: r.stale ? { opacity: ".5" } : null },
-      notes.map(([ic, n]) => h("span.pill.sm.review", { style: { whiteSpace: "normal" } }, icon(ic), h("span", { html: renderText(n || "") }))));
+    const r = this.rv();
+    if (!r) return null;
+    const mine = r.result.suggestions.filter((x) => x.qid === q.id && x.status === "pending");
+    const done = r.result.applied.filter((x) => x.qid === q.id);
+    if (!mine.length && !done.length) return null;
+    return h("div.col.suggestions",
+      mine.map((sg) => this.suggestionBox(sg)),
+      done.length ? h("div.row", done.map((a) => h("span.pill.sm.tint", { title: a.reason }, icon("bolt"), " ", a.kinds.map((k) => CAP_LABEL[k] || k).join(", ")))) : null);
   }
 
-  jump(ref) {
-    if (!ref) return;
-    if (ref.p === this.p.id) { this.pick(ref.q); return; }
-    location.hash = `#/p/${ref.p}/q/${ref.q}`;
+  suggestionBox(sg) {
+    const show = (k, v) => {
+      if (Array.isArray(v) && k === "parts") return h("div.col", v.map((p) => h("div", { html: `<b>${p.label})</b> ` + renderText(p.stem) + (p.answer ? ` → ${renderText(p.answer)}` : "") })));
+      if (Array.isArray(v)) return h("div", v.length ? v.map((x, i) => h("div", { html: (k === "options" ? `<b>${i + 1}.</b> ` : "") + renderText(x) })) : "–");
+      return h("div", { html: renderText(String(v ?? "")) || "–" });
+    };
+    return h("div.suggestion",
+      h("div.row", sg.kinds.map((k) => h("span.pill.sm.review", icon(CAP_ICON[k] || "lightbulb"), " ", CAP_LABEL[k] || k)), h("span.grow"),
+        this.editable ? btn("btn icon sm", "xmark", null, "Reject", () => this.decide(sg, false)) : null,
+        this.editable ? btn("btn icon sm solid", "check", null, "Accept", () => this.decide(sg, true)) : null),
+      sg.reason ? h("div.soft", { html: renderText(sg.reason) }) : null,
+      Object.keys(sg.fields).map((k) => h("div.diff", h("span.label", FIELD_LABEL[k] || k), h("div.before", show(k, sg.before[k])), h("div.after", show(k, sg.fields[k])))));
   }
 
-  async startReview() {
+  /** Accept or reject a suggestion (anyone who can edit the packet); the changed questions reload from the server. */
+  async decide(it, accept) {
+    const q = it.qid ? this.qs.find((x) => x.id === it.qid) : null;
+    if ((q && this.isDirty(q)) || (!it.qid && accept && this.dirty())) { toast("Save first", "warn"); return; }
     try {
-      await api.post(`/api/packets/${this.p.id}/review`);
-      this.p.review = { status: "running" };
-      state.me.review = "mine";
-      this.draw();
-      this.pollReview();
-    } catch (e) { fail(e); }
+      const r = await api.post(`/api/reviews/${this.p.review.id}/suggestions/${it.id}`, { accept });
+      this.p.review.result = r.result;
+      if (accept && it.qid) await this.refetch([it.qid]);
+      else if (accept) { await this.load(); return; }
+    } catch (e) {
+      if (e.code === "stale" && q) await this.refetch([q.id]);
+      fail(e);
+    }
+    this.topbarRefresh(); this.drawReview(); this.drawRail(); this.drawCard();
+    if (this.walk) this.nextPending();
+  }
+
+  /** Replace some questions with their saved versions. */
+  async refetch(ids) {
+    const p = await api.get(`/api/packets/${this.p.id}`);
+    for (const id of ids) {
+      const fresh = p.questions.find((x) => x.id === id), i = this.qs.findIndex((x) => x.id === id);
+      if (fresh && i >= 0) this.qs[i] = this.local(fresh);
+    }
+    this.p.review = p.review || this.p.review;
+  }
+
+  toggleWalk() {
+    this.walk = !this.walk;
+    this.topbarRefresh();
+    if (this.walk) this.nextPending(true);
+  }
+
+  /** "Go through all AI suggestions": the next question with a pending suggestion. */
+  nextPending(fromHere) {
+    const ids = this.pendingIds();
+    if (!ids.length) { this.walk = false; this.topbarRefresh(); return; }
+    const order = this.qs.map((q) => q.id), at = order.indexOf(this.cur);
+    const next = (fromHere && ids.includes(this.cur)) ? this.cur : ids.find((id) => order.indexOf(id) > at) || ids[0];
+    this.pick(next);
+    this.cardEl?.querySelector(".suggestions")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+
+  /** The review's choices (Off, Suggest or Apply for each kind of change), then start it. */
+  reviewDialog() {
+    const st = reviewSettings();
+    const ctl = reviewControls(st);
+    const d = dialog({ class: "wide" },
+      h("div.row", h("h2", { style: { margin: 0 } }, icon("list-check")), h("span.grow"), ctl.all),
+      ctl,
+      h("div.actions",
+        btn("btn icon", "robot", null, "AI prompt", async () => {
+          try { await copyText((await api.post("/api/prompt", { kind: "review", packet_id: this.p.id, settings: ctl.value() })).text); } catch (e) { fail(e); }
+        }),
+        h("span.grow"),
+        btn("btn icon", "xmark", null, "Cancel", () => d.close()),
+        btn("btn solid", "list-check", state.me.reviews_left != null ? String(state.me.reviews_left) : null, "Packet review", async () => {
+          ctl.remember();
+          try {
+            await api.post(`/api/packets/${this.p.id}/review`, { settings: ctl.value() });
+            d.close();
+            this.p.review = { status: "running" };
+            if (state.me.reviews_left) state.me.reviews_left--;
+            this.draw();
+            this.pollReview();
+          } catch (e) { fail(e); }
+        })));
+    return d;
   }
 
   pollReview() {
@@ -1068,10 +1325,38 @@ export class Editor {
       if (!document.body.contains(this.panel) || location.hash.indexOf(`/p/${this.p.id}`) < 0) return;
       try {
         const p = await api.get(`/api/packets/${this.p.id}`);
+        if (p.review?.status === "running") { this.pollReview(); return; }
+        // the review may have changed questions: take the saved versions of every question without local edits
         this.p.review = p.review;
-        if (p.review?.status === "running") this.pollReview(); else { this.drawReview(); this.drawCard(); this.topbarRefresh(); }
+        Object.assign(this.p, { difficulty: p.difficulty });
+        const dirty = new Set(this.qs.filter((q) => this.isDirty(q)).map((q) => q.id));
+        const keep = this.qs.filter((q) => dirty.has(q.id));
+        this.qs = p.questions.map((q) => keep.find((k) => k.id === q.id) || this.local(q));
+        this.loadedOrder = p.questions.map((q) => q.id).join(",");
+        if (!this.qs.some((q) => q.id === this.cur)) this.cur = this.qs[0]?.id || null;
+        this.draw();
       } catch { this.pollReview(); }
     }, 8000);
+  }
+
+  /** Sort the packet into a subject sequence (no AI): toss-up and bonus pairs, optionally filling gaps with blanks. */
+  sortDialog() {
+    const saved = JSON.parse(localStorage.getItem("share.sort") || "null") || {};
+    const s = { seq: saved.seq || [...SUBJECTS], random: !!saved.random, fill: !!saved.fill, drop: !!saved.drop };
+    const d = dialog(h("h2", icon("arrow-down-wide-short")),
+      h("div.col",
+        seg([{ value: false, icon: "arrow-right-long", title: "Sequence" }, { value: true, icon: "shuffle", title: "Random" }], s.random, (v) => (s.random = v), "sm"),
+        subjectStrip(s.seq, (v) => (s.seq = v)),
+        h("div.row", toggle(null, "square-plus", s.fill, (v) => (s.fill = v), "Fill gaps with blanks"),
+          toggle(null, "eraser", s.drop, (v) => (s.drop = v), "Delete blank questions"))),
+      h("div.actions", btn("btn icon", "xmark", null, "Cancel", () => d.close()),
+        btn("btn solid icon", "check", null, "Sort", () => {
+          localStorage.setItem("share.sort", JSON.stringify(s));
+          this.qs = sortQuestions(this.qs, s, (type, subject) => { const q = emptyQuestion(type, subject); q._orig = null; q._checked = null; q.contributors = []; return q; });
+          if (!this.qs.some((q) => q.id === this.cur)) this.cur = this.qs[0]?.id || null;
+          d.close();
+          this.drawRail(); this.drawCard(); this.status();
+        })));
   }
 
   topbarRefresh() { const t = this.panel.querySelector(".topbar"); if (t) t.replaceWith(this.topbar()); this.status(); }

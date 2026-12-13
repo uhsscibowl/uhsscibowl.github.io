@@ -67,7 +67,8 @@ export async function packetsScreen(panel) {
       body = seasons.map((s) => [h("div.season", s.replace("-", "–")), h("div.shelf", cards(list.filter((p) => p.season === s)
         .sort((a, b) => (b.published_at || "").localeCompare(a.published_at || ""))))]);
     } else {
-      const sorted = list.sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || ""));
+      // the school's Dump packet comes first
+      const sorted = list.sort((a, b) => (b.kind === "dump") - (a.kind === "dump") || (b.updated_at || "").localeCompare(a.updated_at || ""));
       body = h("div.shelf", tab === "own" && captain ? [addCard(), importCard()] : null, cards(sorted));
     }
     clear(shelf, body);
@@ -76,9 +77,9 @@ export async function packetsScreen(panel) {
   const card = (p) => {
     const box = h("input.pick", { type: "checkbox", title: "Select", checked: picked.has(p.id), onclick: (e) => e.stopPropagation(),
       onchange: (e) => { e.target.checked ? picked.add(p.id) : picked.delete(p.id); drawBulk(); } });
-    return h("a.card" + (picked.has(p.id) ? ".picked" : ""), { href: `#/p/${p.id}` },
-      box,
-      h("div.name", p.name),
+    return h("a.card" + (picked.has(p.id) ? ".picked" : "") + (p.kind === "dump" ? ".dump" : ""), { href: `#/p/${p.id}` },
+      p.kind === "dump" ? null : box,
+      h("div.name", p.kind === "dump" ? icon("box-archive") : null, p.kind === "dump" ? " " : null, p.name),
       h("div.soft", { style: { fontSize: ".85rem" } }, p.school_name),
       h("div.meta",
         p.difficulty ? h("span.pill.sm", p.difficulty) : null,
@@ -109,7 +110,7 @@ async function exportNow(ps, format) {
 }
 
 export function createDialog() {
-  const s = { name: "", difficulty: null, print: false, n: "24", mode: "sequence", seq: [...SUBJECTS], pick: new Set(SUBJECTS) };
+  const s = { name: "", difficulty: null, n: "24", mode: "sequence", seq: [...SUBJECTS], pick: new Set(SUBJECTS) };
   const name = h("input.box", { placeholder: "Name", style: { width: "100%" }, oninput: (e) => (s.name = e.target.value) });
   const seqBox = h("div.row");
   const drawSeq = () => {
@@ -127,8 +128,7 @@ export function createDialog() {
     h("div.col",
       name,
       h("div.row",
-        seg([{ value: null, label: "–", title: "None" }, ...DIFFS.map((x) => ({ value: x, label: x }))], null, (v) => (s.difficulty = v), "sm"),
-        toggle(null, "eye", false, (v) => (s.print = v), "Show difficulty")),
+        seg([{ value: null, label: "–", title: "None" }, ...DIFFS.map((x) => ({ value: x, label: x }))], null, (v) => (s.difficulty = v), "sm")),
       h("div.row", { style: { marginTop: ".5rem" } },
         h("label.row", h("input.box.mono", { type: "number", min: 0, value: "24", title: "Pairs", style: { width: "6em" }, oninput: (e) => (s.n = e.target.value) }), h("span.soft", "Pairs")),
         seg([{ value: "sequence", icon: "arrow-right-long", title: "Sequence" }, { value: "random", icon: "shuffle", title: "Random" }], "sequence",
@@ -139,7 +139,7 @@ export function createDialog() {
         try {
           const subjects = s.mode === "sequence" ? s.seq : [...s.pick];
           if (!s.name.trim()) { err.hidden = false; err.textContent = "Name needed"; return; }
-          const r = await api.post("/api/packets", { name: s.name, difficulty: s.difficulty, print_difficulty: s.print,
+          const r = await api.post("/api/packets", { name: s.name, difficulty: s.difficulty,
             preload: { n: Number(s.n) || 0, mode: s.mode, subjects } });
           d.close();
           location.hash = `#/p/${r.id}`;

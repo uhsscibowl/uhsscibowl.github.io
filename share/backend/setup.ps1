@@ -9,6 +9,8 @@
 # usual Modal login (~/.modal.toml) is not read or changed.  Pass -UseCurrentModal to use
 # the account you are already signed in to instead.
 #
+# Keys are read from shareackend\keys.env if it exists (never committed; one KEY=value per line:
+# TURSO_PLATFORM_TOKEN, GROQ_API_KEY, GEMINI_API_KEY_1 ... GEMINI_API_KEY_10, one per Google project).
 # It asks only for what it cannot find:
 #   - a Turso Platform API token  (turso.tech -> Settings -> API Tokens -> Create)
 #   - a Google AI Studio API key  (aistudio.google.com -> Get API key)
@@ -34,6 +36,13 @@ function Ask-Secret($prompt) {
   $s = Read-Host -AsSecureString $prompt
   $b = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)
   try { [Runtime.InteropServices.Marshal]::PtrToStringBSTR($b) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($b) }
+}
+
+$KeysFile = Join-Path $Backend "keys.env"
+if (Test-Path $KeysFile) {
+  foreach ($line in Get-Content $KeysFile) {
+    if ($line -match '^\s*([A-Za-z0-9_]+)\s*=\s*(.*?)\s*$') { Set-Item -Path "Env:$($Matches[1])" -Value $Matches[2] }
+  }
 }
 
 # ------------------------------------------------------------------ 1. tools and Modal login
@@ -105,14 +114,17 @@ else {
   $hostname = $db.Hostname
   $dbToken = (Invoke-RestMethod -Method Post -Headers $H "$T/organizations/$org/databases/$Database/auth/tokens?expiration=never&authorization=full-access").jwt
 
-  $gemini = $env:GEMINI_API_KEY; if (-not $gemini) { $gemini = Ask-Secret "Google AI Studio API key" }
+  # every Google key (one per project: the free limits are per project)
+  $geminiArgs = @(Get-ChildItem Env: | Where-Object { $_.Name -match '^GEMINI_API_KEY(_\d+)?$' -and $_.Value } |
+    ForEach-Object { "$($_.Name)=$($_.Value)" })
+  if (-not $geminiArgs) { $geminiArgs = @("GEMINI_API_KEY=" + (Ask-Secret "Google AI Studio API key")) }
   $groq   = $env:GROQ_API_KEY;   if (-not $groq)   { $groq   = Ask-Secret "Groq API key" }
 
   python -m modal secret create roundshare --force `
     "TURSO_DATABASE_URL=libsql://$hostname" "TURSO_AUTH_TOKEN=$dbToken" "TURSO_DATABASE_NAME=$Database" `
     "TURSO_ORG=$org" "TURSO_PLATFORM_TOKEN=$tursoToken" `
-    "GEMINI_API_KEY=$gemini" "GROQ_API_KEY=$groq" "ROUNDSHARE_ORIGINS=$Origins" | Out-Null
-  Done "roundshare secret created"
+    @geminiArgs "GROQ_API_KEY=$groq" "ROUNDSHARE_ORIGINS=$Origins" | Out-Null
+  Done "roundshare secret created ($($geminiArgs.Count) Google key(s))"
 }
 
 # ------------------------------------------------------------------ 3. deploy, migrate, admin code

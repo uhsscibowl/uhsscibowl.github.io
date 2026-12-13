@@ -46,10 +46,19 @@ def test_tex_round_trip_lossless():
 def test_prompts_assemble_and_fit():
     p = prompts.get()
     assert "=== FORMATTING RULES ===" in p.check and "=== VERDICT ===" in p.check
+    assert "house style" not in (p.check + p.parse).lower() and "an incorrect interrupt" in p.check
     assert "=== FORMATTING RULES ===" in p.parse and p.parse.rstrip().endswith("(\\\\frac, \\\\ce).")
+    assert "$\\frac{3}{16}$" in p.check and "$\\frac{5}{12}$" in p.check
     assert "Energy: Computing" in p.classify["questions"]["subcategory"]["choices"]
+    assert "0.8-0.95" in p.classify["questions"]["neg_bait"]["instructions"]
     ok, total = p.check_fits()
     assert ok, total
+    # the review prompt follows the captain's choices
+    full = p.review({"caps": {k: "apply" for k in prompts.CAP_KEYS}, "order": ["Biology", "Physics"]})
+    light = p.review({"caps": {k: "off" for k in prompts.CAP_KEYS}})
+    assert "QUESTION ORDER" in full and "Biology, Physics" in full and "SUBCATEGORIES" in full
+    assert "QUESTION ORDER" not in light and "make no changes" in light and "giveaways" not in light.lower()
+    assert p.review({}) == p.review({})
 
 
 # ------------------------------------------------------------ question objects
@@ -140,7 +149,7 @@ def client(tmp_path):
     set_db(db)
     migrate(db)
     admin = auth.ensure_admin_code(db)
-    api.jobs["precompile"] = lambda pid: None
+    api.jobs["precompile"] = lambda pid, person_id=None: None
     c = TestClient(api.app)
     c.admin = admin
     return c
@@ -277,6 +286,66 @@ def test_import_and_move(client):
     assert c.put("/api/admin/settings", json={"ai_model_review": ["gemini-4-hydrogen"]}, headers=H(c.admin)).status_code == 200
 
 
+def test_dump_override_snippets_admin(client, monkeypatch):
+    from roundshare import api, storage
+    c = client
+    sid = c.post("/api/admin/schools", json={"name": "S"}, headers=H(c.admin)).json()["id"]
+    cap = c.post("/api/admin/captains", json={"school_id": sid, "username": "cap", "discord": "cap"},
+                 headers=H(c.admin)).json()["code"]
+    a = c.post("/api/packets", json={"name": "A", "preload": {"n": 2, "subjects": ["Biology"]}}, headers=H(cap)).json()["id"]
+    assert c.post("/api/packets", json={"name": "dump"}, headers=H(cap)).status_code == 409
+    pk = c.get("/api/packets", headers=H(cap)).json()["packets"]
+    dump = next(p for p in pk if p["kind"] == "dump")
+    assert dump["name"] == "Dump" and len([p for p in pk if p["kind"] == "dump"]) == 1
+    assert c.patch(f"/api/packets/{dump['id']}", json={"name": "X"}, headers=H(cap)).status_code == 409
+    assert c.delete(f"/api/packets/{dump['id']}", headers=H(cap)).status_code == 409
+    assert c.put(f"/api/packets/{dump['id']}/publish", json={}, headers=H(cap)).status_code == 409
+    qs = c.get(f"/api/packets/{a}", headers=H(cap)).json()["questions"]
+    assert c.post("/api/questions/dump", json={"ids": [qs[0]["id"]]}, headers=H(cap)).status_code == 200
+    assert [q["id"] for q in c.get(f"/api/packets/{dump['id']}", headers=H(cap)).json()["questions"]] == [qs[0]["id"]]
+    # dismissed suggestions are saved with the question
+    q = dict(qs[1], stem="What is x?", answer="Y", dismissed=[{"k": "Bare variable@stem", "s": "What is x?"}])
+    c.post(f"/api/packets/{a}/save", json={"questions": [q]}, headers=H(cap))
+    back = c.get(f"/api/packets/{a}", headers=H(cap)).json()["questions"][0]
+    assert back["dismissed"] == [{"k": "Bare variable@stem", "s": "What is x?"}]
+    # override needs a current check
+    assert c.post(f"/api/questions/{q['id']}/override", headers=H(cap)).status_code == 409
+    from roundshare.db import get_db
+    from roundshare.questions import check_hash, from_row
+    db = get_db()
+    row = db.one("SELECT * FROM questions WHERE id = ?", q["id"])
+    db.run("UPDATE questions SET checked_at = 'x', check_verdict = 'Major Issues', check_hash = ? WHERE id = ?",
+           check_hash(from_row(row)), q["id"])
+    assert c.post(f"/api/questions/{q['id']}/override", headers=H(cap)).status_code == 200
+    chk = c.get(f"/api/packets/{a}", headers=H(cap)).json()["questions"][0]["check"]
+    assert chk["override"] and not chk["stale"]
+    # plain and fancy TeX
+    sn = c.post("/api/questions/snippet", json={"question": back, "num": 4}, headers=H(cap)).json()
+    assert sn["plain"].startswith("{\\centering\\textbf{BONUS}\\par}") and "4) Biology --- \\textit{Short Answer}" in sn["plain"]
+    assert sn["tex"].startswith("\\Bonus") and "{4}" in sn["tex"]
+    # the admin sees every packet
+    ids = {p["id"] for p in c.get("/api/packets", headers=H(c.admin)).json()["packets"]}
+    assert a in ids and dump["id"] in ids
+    assert c.get(f"/api/packets/{a}", headers=H(c.admin)).json()["can_edit"] is False
+    # published packets download their snapshot
+    storage.write(f"pdf/{a}/snapshot.pdf", b"%PDF-snapshot")
+    c.put(f"/api/packets/{a}/publish", json={"audience": "everyone"}, headers=H(cap))
+    db.run("UPDATE packets SET snapshot = ? WHERE id = ?", f"pdf/{a}/snapshot.pdf", a)
+    r = c.post("/api/export", json={"packet_ids": [a], "format": "pdf"}, headers=H(cap))
+    assert r.status_code == 200 and r.content == b"%PDF-snapshot"
+    # import after a given question, into a new packet
+    rows = [{"q": {"type": "TOSS-UP", "subject": "Physics", "kind": "SA", "stem": "New?", "answer": "A"}}]
+    b = c.post("/api/packets", json={"name": "B", "preload": {"n": 2, "subjects": ["Biology"]}}, headers=H(cap)).json()["id"]
+    bq = c.get(f"/api/packets/{b}", headers=H(cap)).json()["questions"]
+    c.post("/api/import/commit", json={"packet_id": b, "rows": rows, "after": bq[0]["id"]}, headers=H(cap))
+    assert c.get(f"/api/packets/{b}", headers=H(cap)).json()["questions"][1]["stem"] == "New?"
+    c.post("/api/import/commit", json={"packet_id": b, "rows": rows, "after": ""}, headers=H(cap))
+    assert c.get(f"/api/packets/{b}", headers=H(cap)).json()["questions"][0]["stem"] == "New?"
+    made = c.post("/api/import/commit", json={"new_packet": {"name": "Fresh", "difficulty": "RR"}, "rows": rows},
+                  headers=H(cap)).json()["packets"][0]
+    assert c.get(f"/api/packets/{made}", headers=H(cap)).json()["difficulty"] == "RR"
+
+
 # ------------------------------------------------------------ PDF (inside the Modal image)
 @pytest.mark.skipif(not TEX, reason="needs TeX Live (runs in the Modal image)")
 def test_pdf_compile_one_packet(tmp_path):
@@ -287,7 +356,7 @@ def test_pdf_compile_one_packet(tmp_path):
     pkt = {"id": 1, "name": "Example Tournament 2027", "level": "HS", "school_name": "Example High", "school_slug": "example",
            "first_published_at": None, "published_at": None, "difficulty": "Mid DE", "print_difficulty": 1,
            "contacts": ["kieran.x", "anna_1"], "questions": [importer.row_to_question(r)[0] for r in rows]}
-    out = exporter.compile_pdfs(db, [pkt], exporter.clean_settings({}))
+    out = exporter.compile_pdfs(db, [pkt], exporter.clean_settings({"difficulty": True}))
     assert out[1][:4] == b"%PDF"
 
 

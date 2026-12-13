@@ -30,7 +30,7 @@ def main(packet: str, out: str = str(HERE.parent / "img" / "tutorial" / "pdf.png
     pkt = {"id": 1, "name": p["name"], "level": "HS", "school_name": "University", "school_slug": "university",
            "first_published_at": "2026-11-20T18:00:00Z", "published_at": None, "difficulty": p.get("difficulty"),
            "print_difficulty": 1, "contacts": ["timothyc."], "questions": [q for q in p["questions"] if q["stem"]]}
-    z = exporter.tex_zip(db, [pkt], exporter.clean_settings({"date": True}))
+    z = exporter.tex_zip(db, [pkt], exporter.clean_settings({"date": True, "difficulty": True}))
     pdf = compile_tex_zip.remote(z)
     import pymupdf
     doc = pymupdf.open(stream=pdf, filetype="pdf")

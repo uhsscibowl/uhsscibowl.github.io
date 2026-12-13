@@ -17,17 +17,19 @@ share/
 ├── backend/                                       Modal app (Python)
 │   ├── app.py          Modal functions: web (FastAPI), tex_compile, check_job, review_job, precompile_job, nightly
 │   ├── roundshare/     api.py (routes), access.py (permissions), db.py (Turso over HTTP / SQLite locally),
-│   │                   questions.py, importer.py, exporter.py, ai.py, prompts.py, guards.py, storage.py,
-│   │                   maintenance.py, search.py, migrations/ (numbered SQL, applied by CI)
+│   │                   questions.py, importer.py, exporter.py, ai.py, prompts.py (every AI prompt, built in code),
+│   │                   guards.py, storage.py, maintenance.py, search.py, migrations/ (numbered SQL, applied by CI)
 │   ├── ScienceBowl.py, ScienceBowl.cls   CSV <-> TeX converter and LaTeX class (owner-supplied; edit with care)
 │   ├── manage.py, ci.py, diag.py, dev.py, setup.ps1, modal.ps1
+│   ├── keys.env        the owner's keys (gitignored): TURSO_PLATFORM_TOKEN, GROQ_API_KEY, GEMINI_API_KEY_1..10, MODAL_PROFILE
 │   └── tests/
-└── docs/   AIPrompts.md and Subcategories.json (loaded at deploy), Commands.md
+└── docs/   Subcategories.json (loaded at deploy), Commands.md
 ```
 
 * **Turso** (libSQL) holds all text. **Modal** runs the API and jobs; a Modal Volume holds images,
   cached PDFs and nightly SQL backups; a modal.Dict holds AI pacing and check streams.
-  **Google AI Studio** and **Groq** run the AI. Everything stays on free tiers (Modal: $30 credit
+  **Google AI Studio** and **Groq** run the AI. Google limits are per project: the backend takes every
+  `GEMINI_API_KEY_n` (one key per project) and counts pacing and daily use per model and key (`model#n`). Everything stays on free tiers (Modal: $30 credit
   with a $30 workspace budget). The backend refuses work at 95% of each allowance (admin settings).
 * Two Modal images: a slim one for the API and jobs (fast cold starts) and a TeX Live 2024 one
   (Debian trixie) used only by `tex_compile`. The web container stays warm 20 minutes after a request.
@@ -71,15 +73,30 @@ share/
   tags, access, audience) saves immediately.
 * Characters: only printable ASCII, tab, newline and accented Latin letters; curly quotes, dashes,
   ×, ±, °, Greek… are converted (Python `questions.convert_text`, JS `text.convertText`, kept in step).
-* House style lives in `docs/AIPrompts.md` (House style section) and the local checks in `js/text.js`.
+* House style lives in `backend/roundshare/prompts.py` (FORMATTING) and the local checks in `js/text.js`. The owner
+  doesn't edit prompts: they ask for changes in chat. Every AI call stores its exact prompt (`ai_prompts`); the model
+  pill on a check (and on a review) shows it.
+* Dismissed suggestions (lint pills, AI pills) are saved with the question (`dismissed: [{k, s}]`) and come back when
+  the text they were about changes a lot (`text.isDismissed`).
+* Each active school has a **Dump** packet (`packets.kind = 'dump'`, made on first use): questions taken out of
+  packets (the archive button under the rail), shown toss-ups then bonuses by subject; never renamed, shared, published or deleted.
 * AI check: Groq models first (fast, streamed), Gemma on Google as fallback (it thinks silently for about
   a minute before answering). Gemini Decision 1 classifies type, subject, subcategory, difficulty and neg bait.
-  Budgets: one check per person per minute, daily tokens per person and site-wide. Packet review uses
-  Gemini 4 Hydrogen, one per captain per day, 20 site-wide.
+  Budgets: one check per person per minute, daily tokens per person and site-wide. A check can be overridden
+  (green, no check mark) by anyone who can edit it.
+* Packet review (Gemini 4 Hydrogen): the captain sets each kind of change (prompts.CAPS) to off, suggest or apply,
+  plus their own instructions; the prompt is built from those choices. "Apply" edits are written at once (originals
+  kept in the review, downloadable as CSV); suggestions wait for anyone with edit access to accept or reject them.
+  The AI never writes new content or touches images. AI import (captains) also uses Hydrogen: it copies questions
+  verbatim and fields not found in the source get the "Text changed" flag. Ten Hydrogen uses per captain per day
+  (reviews + imports), site-wide 20 per Google key.
 * Export: CSV (standard columns + author, difficulty, neg_bait, check), TeX ZIP (`Main.tex` + class +
   `Packets/*.tex` + images), PDF (compiled in the TeX image, cached on the Volume for published packets).
   PDF options: logo, info text, font (10), size, paper, toss-up and bonus colors, color on/off, Discord names,
-  IDs, date (`\PacketDate`). The ZIP download is the TeX project (uploads to Overleaf as is).
+  IDs, date (`\PacketDate`), difficulty. The ZIP download is the TeX project (uploads to Overleaf as is). Publishing
+  makes a PDF snapshot with the publisher's settings (`packets.snapshot`); viewers download it unless they change a
+  setting for that download. Copy plain TeX (standard LaTeX) and Copy fancy TeX (the class's commands) per question.
+* The admin sees every packet read-only (Packets tab), for troubleshooting.
 
 ## UI rules (from the owner)
 
@@ -95,7 +112,10 @@ share/
   for use in any AI chat; the import box accepts that chat's JSON reply.
 * Every button with an async action turns purple with a spinner and blocks the page until it finishes
   (`busy()` in `js/dom.js`); refused client-side input shakes the button red (`shake()`).
-* The tutorial (`tutorial.md`) is the one place where long text is expected; the owner edits it.
+* First-time hints: `hint(el, key)` (dom.js) makes a control pulse until it is clicked once (`share.seen.<key>`): the
+  bolt pills, the check button, the model pill, reasoning, packet review, go-through-suggestions, sort, export settings.
+* The tutorial (`tutorial.md`) is the one place where long text is expected; the owner edits it. Demo panels carry a
+  DEMO pill; anything refused there shakes and shows "Not available in demo mode" (`demoRefused`).
   `<div data-demo="editor" data-q="3">` (also `signin`, `shelf`, `search` with `data-query`, `board`,
   `settings`, `people`) mounts the real screen with the sample packet from `js/demo.js` (ctimothy,
   captain at University, Discord `timothyc.`; yrc, student at Wayzata). While the tutorial is open,
@@ -116,7 +136,11 @@ share/
 `Add pronunciation guide` · `Number of items doesn't match question text` · `Answers use capitals` ·
 `Write units in words` · `Unsupported character removed` · `Couldn't parse` · `Daily tokens per student` ·
 `Daily tokens site-wide` · `Copy CSV row` · `Moved to {packet}` · `Set as default` · `Reset to default` ·
-`Remove from school` · `Captain reviews used` · `Save before checking`.
+`Remove from school` · `Captain reviews used` · `Save before checking` · `Not available in demo mode` · `Copy plain TeX` ·
+`Copy fancy TeX` · `Go through all AI suggestions` · `Override AI result?` · `Answer appears in question` ·
+`Write as Identify` · `Write as Order` · `Remove question number` · `Move to Dump` · `Insert at start` ·
+`Fill gaps with blanks` · `Delete blank questions` · `Move to end` · `New packet` · `Custom instructions` ·
+`Made on this site?` · `No questions match` · `Download original` · `Typos, formatting`.
 
 ## Working on it
 

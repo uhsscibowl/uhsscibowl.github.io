@@ -8,6 +8,9 @@
 * Viewing: unpublished packets are visible to editors and managers.  A published packet is
   visible to its audience (everyone, or the chosen schools and people) and to its managers.
 * Published packets are archived: nobody edits their content.
+* The admin sees every packet, read-only (troubleshooting).
+* Each active school has one Dump packet (kind 'dump'): an unordered heap of questions taken out of packets,
+  edited by the school's members; it cannot be renamed, shared, published or deleted.
 
 Everything a request needs is loaded in one database round trip.
 """
@@ -61,8 +64,10 @@ class Perms:
             else:
                 editor = community or self._hit(ed, me.id, me.school_id)
                 manage = (not community and me.captain and me.school_id == p["school_id"] and me.id in self.managers(p))
-            if p["published_at"]:
-                view = manage or p["audience"] == "everyone" or (not me.admin and self._hit(aud, me.id, me.school_id))
+            if me.admin:
+                view = True              # the admin sees every packet (read-only), for troubleshooting
+            elif p["published_at"]:
+                view = manage or p["audience"] == "everyone" or self._hit(aud, me.id, me.school_id)
             else:
                 view = editor or manage
             p.update(community=community, can_view=bool(view), can_edit=bool(editor and not p["published_at"] and not me.admin),

@@ -14,14 +14,14 @@ import ScienceBowl as SB  # noqa: E402
 
 from . import storage  # noqa: E402
 from .db import jload  # noqa: E402
-from .questions import check_info, compose, from_row, numbers, pairing_warnings  # noqa: E402
+from .questions import check_info, compose, compose_answer, from_row, numbers, pairing_warnings  # noqa: E402
 from .util import ApiError, canon, iso, now, parse_iso, season_end_year, sha256, slugify  # noqa: E402
 
 BACKEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXTRA = ["author", "difficulty", "neg_bait", "check"]
 FONTS = [f"{fam}{n}" for fam in ("serif", "sans") for n in range(1, 6)]
 DEFAULT_SETTINGS = dict(logo=None, discord=True, toptext="", font="serif1", size=11, paper="white",
-                        greyscale=False, ids=False, date=False, color1="674EA7", color2="0B5394")
+                        greyscale=False, ids=False, date=False, difficulty=False, color1="674EA7", color2="0B5394")
 hooks = {"compile": None}   # app.py: run LaTeX in the TeX image (tex_compile.remote)
 
 
@@ -31,7 +31,7 @@ def clean_settings(s):
     s["size"] = 12 if str(s["size"]) == "12" else 11
     s["paper"] = "cream" if s["paper"] == "cream" else "white"
     s["toptext"] = str(s["toptext"] or "").replace("\n", " ")[:300]
-    for k in ("discord", "greyscale", "ids", "date"):
+    for k in ("discord", "greyscale", "ids", "date", "difficulty"):
         s[k] = bool(s[k])
     s["logo"] = s["logo"] if isinstance(s["logo"], int) else None
     for k in ("color1", "color2"):
@@ -120,6 +120,8 @@ def warnings_for(pkts):
     out = []
     for p in pkts:
         w = pairing_warnings(p["questions"])
+        if p.get("kind") == "dump":     # a Dump packet has no order
+            w = [x for x in w if x["code"] not in ("tu_tu", "b_b", "subject")]
         many = sum(1 for q in p["questions"] if q["kind"] in ("IDENTIFY", "ORDER") and len(q["options"]) > 9)
         many += sum(1 for q in p["questions"] for pt in q["parts"]
                     if pt["kind"] in ("IDENTIFY", "ORDER") and len(pt["options"]) > 9)
@@ -138,11 +140,11 @@ def csv_bytes(rows):
     return buf.getvalue().encode("utf-8")
 
 
-def question_snippets(q, packet=None):
-    """Copy TeX / Copy CSV row for one question."""
+def question_snippets(q, packet=None, num="1"):
+    """Copy fancy TeX (the class's commands) / Copy CSV row for one question."""
     question, w, x, y, z, answer, accept, reject = compose(q)
     row = dict.fromkeys(SB.COLUMNS, "")
-    row.update(id=q.get("id", ""), num="1", type=q["type"], subject=q["subject"],
+    row.update(id=q.get("id", ""), num=num, type=q["type"], subject=q["subject"],
                format="Multiple Choice" if q["kind"] == "MC" else "Short Answer", question=question, w=w, x=x, y=y,
                z=z, answer=answer, accept=accept, reject=reject, notes=q["notes"], subcategory=q["subcategory"],
                image="vb/image.png" if q["kind"] == "VISUAL" else "")
@@ -151,6 +153,42 @@ def question_snippets(q, packet=None):
     buf = io.StringIO()
     csv.DictWriter(buf, fieldnames=SB.COLUMNS, lineterminator="\n").writerow(row)
     return SB.question_tex(row), buf.getvalue().rstrip("\n")
+
+
+def plain_tex(q, num="1"):
+    """Copy plain TeX: the question in standard LaTeX (needs only amsmath and mhchem), for any document."""
+    import re
+
+    def t(x):
+        x = SB.tex_text(x or "")
+        return re.sub(r"\\Read\{((?:[^{}]|\{[^{}]*\})*)\}", r"\\textit{(read: \1)}", x)
+
+    fmt = lambda k: "Multiple Choice" if k == "MC" else "Short Answer"
+    head = "VISUAL BONUS" if q["kind"] == "VISUAL" else q["type"]
+    out = [r"{\centering\textbf{" + head + r"}\par}"]
+
+    def body(x, lead):
+        lines = [lead + r" --- \textit{" + fmt(x["kind"]) + r"} \quad " + t(x["stem"]) + r"\par"]
+        if x["kind"] == "MC":
+            lines += [f"{L}) " + t(o) + r"\par" for L, o in zip("WXYZ", x["options"])]
+        elif x["kind"] in ("IDENTIFY", "ORDER"):
+            lines += [f"{i}) " + t(o) + r"\par" for i, o in enumerate(x["options"], 1)]
+        lines.append(r"\medskip ANSWER: " + t(compose_answer(x)) + r"\par")
+        if x["accept"]:
+            lines.append("(ACCEPT: " + t("; ".join(x["accept"])) + r")\par")
+        if x["reject"]:
+            lines.append("(DO NOT ACCEPT: " + t("; ".join(x["reject"])) + r")\par")
+        return lines
+
+    if q["kind"] == "VISUAL":
+        out.append(f"{num}) {q['subject']}" + r" --- \textit{Visual} \quad " + t(q["stem"]) + r"\par")
+        for p in q["parts"]:
+            out += body(p, f"{p['label']})")
+    else:
+        out += body(q, f"{num}) {q['subject']}")
+    if q.get("notes"):
+        out.append(r"\textit{NOTE: " + t(q["notes"]) + r"}\par")
+    return "\n".join(out)
 
 
 # ------------------------------------------------------------ TeX
@@ -188,7 +226,8 @@ def write_project(db, folder, pkts, s):
     std = [{k: r[k] for k in SB.COLUMNS} for r in rows]
     titles = {rnd: p["school_name"] for rnd, p in rounds.items()}
     contacts = {rnd: p["contacts"] for rnd, p in rounds.items() if p["contacts"]}
-    diffs = {rnd: p["difficulty"] for rnd, p in rounds.items() if p.get("difficulty") and p.get("print_difficulty")}
+    # the packet's difficulty prints when the PDF setting "Show difficulty" is on
+    diffs = {rnd: p["difficulty"] for rnd, p in rounds.items() if p.get("difficulty") and s.get("difficulty")}
     old_err, sys.stderr = sys.stderr, io.StringIO()
     try:
         SB.csv2tex(std, os.path.join(folder, "Packets"), [], titles=titles, contacts=contacts, difficulties=diffs)

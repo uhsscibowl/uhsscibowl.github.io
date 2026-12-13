@@ -63,7 +63,7 @@ def convert_text(s):
 
 # ------------------------------------------------------------ the object
 EMPTY = dict(type="TOSS-UP", subject="Biology", subcategory="", kind="SA", stem="", options=[], answer="",
-             answer_text="", accept=[], reject=[], notes="", image=None, parts=[])
+             answer_text="", accept=[], reject=[], notes="", image=None, parts=[], dismissed=[])
 
 
 def _str(v, field):
@@ -103,6 +103,15 @@ def clean_part(p, i, rm):
                 reject=rm.l(_strs(p.get("reject"), "parts")))
 
 
+def clean_dismissed(v):
+    """Suggestions someone dismissed on this question: [{"k": what, "s": the text it was about}]."""
+    out = []
+    for d in v if isinstance(v, list) else []:
+        if isinstance(d, dict) and isinstance(d.get("k"), str) and d["k"]:
+            out.append({"k": d["k"][:200], "s": str(d.get("s") or "")[:400]})
+    return out[:200]
+
+
 def clean(q, rm=None):
     """Validate a question object from the browser or an import; returns (clean dict, removed count)."""
     rm = rm or Removed()
@@ -117,7 +126,8 @@ def clean(q, rm=None):
                kind=kind, stem=rm.t(_str(q.get("stem"), "stem")), options=rm.l(_strs(q.get("options"), "options")),
                answer=rm.t(_str(q.get("answer"), "answer")).strip(), answer_text=rm.t(_str(q.get("answer_text"), "answer_text")),
                accept=rm.l(_strs(q.get("accept"), "accept")), reject=rm.l(_strs(q.get("reject"), "reject")),
-               notes=rm.t(_str(q.get("notes"), "notes")), image=q.get("image"), parts=[])
+               notes=rm.t(_str(q.get("notes"), "notes")), image=q.get("image"), parts=[],
+               dismissed=clean_dismissed(q.get("dismissed")))
     if kind == "VISUAL":
         out["type"] = "BONUS"
         parts = q.get("parts") or []
@@ -146,7 +156,7 @@ def has_content(q):
 
 CHECK_FIELDS = ("type", "kind", "stem", "options", "answer", "answer_text", "accept", "reject", "parts", "image")
 ALL_FIELDS = ("type", "subject", "subcategory", "kind", "stem", "options", "answer", "answer_text", "accept",
-              "reject", "notes", "image", "parts")
+              "reject", "notes", "image", "parts", "dismissed")
 
 
 def check_hash(q):
@@ -162,7 +172,7 @@ def from_row(r):
     q = dict(id=r["id"], type=r["type"], subject=r["subject"], subcategory=r["subcategory"], kind=r["kind"],
              stem=r["stem"], options=jload(r["options"], []), answer=r["answer"], answer_text=r["answer_text"],
              accept=jload(r["accept"], []), reject=jload(r["reject"], []), notes=r["notes"], image=r["image_id"],
-             parts=jload(r["parts"], []))
+             parts=jload(r["parts"], []), dismissed=jload(r.get("dismissed"), []) or [])
     return q
 
 
@@ -170,7 +180,7 @@ def to_cols(q):
     return dict(type=q["type"], subject=q["subject"], subcategory=q["subcategory"], kind=q["kind"], stem=q["stem"],
                 options=jdump(q["options"]), answer=q["answer"], answer_text=q["answer_text"],
                 accept=jdump(q["accept"]), reject=jdump(q["reject"]), notes=q["notes"], image_id=q["image"],
-                parts=jdump(q["parts"]))
+                parts=jdump(q["parts"]), dismissed=jdump(q.get("dismissed") or []))
 
 
 def check_info(r):
@@ -178,12 +188,14 @@ def check_info(r):
     if not r.get("checked_at"):
         return None
     q = from_row(r)
+    h = check_hash(q)
     return dict(verdict=r["check_verdict"], feedback=r["check_feedback"] or "", type=r["check_type"],
                 subject=r["check_subject"], subcategory=r["check_subcategory"],
                 also_accept=jload(r["check_also_accept"], []), neg_bait=r["check_neg_bait"],
-                difficulty=r["check_difficulty"], at=r["checked_at"], stale=r["check_hash"] != check_hash(q),
+                difficulty=r["check_difficulty"], at=r["checked_at"], stale=r["check_hash"] != h,
                 model=r.get("check_model"), thoughts=r.get("check_thoughts") or "",
-                suggested=jload(r.get("check_answer"), None))
+                suggested=jload(r.get("check_answer"), None), prompt=bool(r.get("check_prompt")),
+                override=bool(r.get("check_override")) and r.get("check_override") == h)
 
 
 # ------------------------------------------------------------ numbering and pairing
@@ -221,7 +233,8 @@ def pairing_warnings(qs):
             out.append({"code": "subject", "labels": [lab, label(nxt, nums[i + 1])]})
     if empty:
         out.append({"code": "empty", "count": len(empty)})
-    major = sum(1 for q in live if (q.get("check") or {}).get("verdict") == "Major Issues" and not q["check"]["stale"])
+    major = sum(1 for q in live if (q.get("check") or {}).get("verdict") == "Major Issues" and not q["check"]["stale"]
+                and not q["check"].get("override"))
     unchecked = sum(1 for q in live if not q.get("check") or q["check"]["stale"])
     if major:
         out.append({"code": "major", "count": major})

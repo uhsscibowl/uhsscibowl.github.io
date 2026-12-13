@@ -65,8 +65,8 @@ export const api = {
 };
 
 /** POST that downloads a file; returns {blob, name}. */
-export async function fetchFile(path, body) {
-  const r = await api.raw("POST", path, body);
+export async function fetchFile(path, body, method = "POST") {
+  const r = await api.raw(method, path, method === "GET" ? undefined : body);
   const cd = r.headers.get("content-disposition") || "";
   const name = (cd.match(/filename="([^"]+)"/) || [])[1] || "download";
   return { blob: await r.blob(), name };
