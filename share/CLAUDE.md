@@ -78,7 +78,7 @@ share/
   pill on a check (and on a review) shows it.
 * Dismissed suggestions (lint pills, AI pills) are saved with the question (`dismissed: [{k, s}]`) and come back when
   the text they were about changes a lot (`text.isDismissed`).
-* Each active school has a **Dump** packet (`packets.kind = 'dump'`, made on first use): questions taken out of
+* Each active school has a **Dump** packet (`packets.kind = 'dump'`, made with the school): questions taken out of
   packets (the archive button under the rail), shown toss-ups then bonuses by subject; never renamed, shared, published or deleted.
 * AI check: Groq models first (fast, streamed), Gemma on Google as fallback (it thinks silently for about
   a minute before answering). Gemini Decision 1 classifies type, subject, subcategory, difficulty and neg bait.
@@ -102,8 +102,9 @@ share/
 ## UI rules (from the owner)
 
 * Theme colors #674ea7 (purple) and #0b5394 (blue); Bricolage Grotesque and JetBrains Mono; rounded
-  corners and pills; no gradients, glass or decorative animation (a loading spinner and the red shake
-  of a refused button are fine). American English.
+  corners and pills; no gradients, glass or decorative animation (a loading spinner, the pulse of a running check and the red
+  shake of a refused button are fine). Links are never underlined; external links carry the up-right arrow icon.
+  Names with a school read "ctimothy (University)", never with a middle dot. American English.
 * **As little text as possible.** Any visible string longer than two words must be approved by the owner:
   the approved strings are listed below. Ask the owner in chat before shipping a new one (there is no
   pending list), then add it below once approved.
@@ -145,7 +146,8 @@ share/
 `No questions match` · `Download original` · `Typos, formatting` · `Existing packet` ·
 `Create packet per round (AI)` · `Create blank question` · `Differing format?` · `AI will parse` · `Will parse automatically` ·
 `AI feedback, customizable` · `Will copy verbatim` · `Apply (without asking)` · `AI Options` · `PDF or other file?` · `Copy prompt` ·
-`Copy prompt to parse using external AI` · `Gemini 4 Hydrogen calls left today` · `Blank question`.
+`Copy prompt to parse using external AI` · `Gemini 4 Hydrogen calls left today` · `Blank question` ·
+`End questions with periods`.
 
 ## Working on it
 

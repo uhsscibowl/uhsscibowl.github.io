@@ -230,7 +230,12 @@ export function placePop() {
   openPop.style.top = `${top}px`;
   openPop.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - w - 12))}px`;
 }
-function outside(e) { if (openPop && !openPop.contains(e.target)) closePop(); }
+// a click outside closes the popover; a click on its own anchor closes it too, instead of opening it again
+function outside(e) {
+  if (!openPop || openPop.contains(e.target)) return;
+  if (popAnchor && popAnchor.contains(e.target)) { e.stopPropagation(); e.preventDefault(); }
+  closePop();
+}
 // Escape closes an open popover only, not the dialog underneath it
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && openPop) { e.preventDefault(); e.stopPropagation(); closePop(); } }, true);
 export function closePop() {

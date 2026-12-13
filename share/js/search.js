@@ -69,6 +69,6 @@ function result(r) {
     h("div.row", h("span.pill.sm." + (r.type === "TOSS-UP" ? "tu" : "b"), r.type === "TOSS-UP" ? "TU" : "B"),
       h("span.pill.sm", r.subject), r.subcategory ? h("span.pill.sm.tint", r.subcategory) : null, badge, h("span.grow"),
       r.author_name ? h("span.pill.sm", icon("pen-nib"), r.author_name) : null,
-      h("a.pill.sm", { href: `#/p/${r.packet_id}/q/${r.id}`, title: r.can_edit ? "Edit" : "Open" }, icon(r.can_edit ? "pen" : "eye"), r.packet_name, h("span.soft", "· " + r.school_name))),
+      h("a.pill.sm", { href: `#/p/${r.packet_id}/q/${r.id}`, title: r.can_edit ? "Edit" : "Open" }, icon(r.can_edit ? "pen" : "eye"), r.packet_name, h("span.soft", `(${r.school_name})`))),
     h("div", { html: previewHTML(r) }));
 }

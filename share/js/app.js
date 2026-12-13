@@ -96,7 +96,7 @@ function shell(active) {
       me.person.school_id ? tab("people", "users", "People") : null, tab("settings", "sliders", "Settings")];
   const who = me.admin ? h("span.pill", icon("user-shield"), "admin")
     : h("span.pill", me.person.role === "captain" ? icon("star") : icon("user"), me.person.username,
-      me.person.school_name ? h("span.soft", "· " + me.person.school_name) : null);
+      me.person.school_name ? h("span.soft", `(${me.person.school_name})`) : null);
   const panel = h("main.panel");
   clear(root, h("div.shell",
     me.banner ? h("div.banner", icon("hard-drive"), "Storage almost full") : null,

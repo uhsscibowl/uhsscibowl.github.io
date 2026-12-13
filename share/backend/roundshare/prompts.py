@@ -70,7 +70,7 @@ QUESTION_FIELDS = ('"level" (HS or MS), "type", "subject" (may be custom), "subc
                    '"answer", "accept", "reject")')
 
 # ================================================================ 1. question check
-CHECK = f"""You are a senior question editor for National Science Bowl-style competitions. Be as rigorous as possible. Find problems that would make the question wrong or challengeable when read aloud in a real match, and report formatting and LaTeX problems. Never praise, never rewrite the question, and never suggest asking about something else.
+CHECK = f"""You are a senior question editor for National Science Bowl-style competitions. Be as rigorous as possible. Find problems that would make the question wrong or challengeable when read aloud in a real match, and report spelling, grammar, punctuation, formatting and LaTeX problems: no error is too small to point out. Never praise, never rewrite the question, and never suggest asking about something else.
 
 {GAME}
 
@@ -90,18 +90,19 @@ The user message is one JSON object with {QUESTION_FIELDS}. Judge the question a
 8. Spoken form: anything ambiguous when heard, or a guide that disagrees with its expression.
 9. LaTeX: anything pdfLaTeX would fail on or print wrongly, such as unbalanced $ or braces, unknown commands, math outside $, or a bare dollar sign.
 10. Extraneous text: anything in a field that is not read as part of the question, such as a leading "1) Biology", a format name, an answer label or an editor's comment.
-11. Formatting: every violation of the formatting rules below, stating the rule itself and the place, with repeated violations of one rule in one sentence.
-Do not comment on difficulty, interest, length, harmless spelling, or other things to ask. You may state exactly what is wrong or missing, and for formatting the corrected form.
+11. Spelling, grammar and punctuation: every misspelled word (scientific names and terms included), and every grammar or punctuation error.
+12. Formatting: every violation of the formatting rules below, with repeated violations of one rule in one sentence.
+Do not comment on difficulty, interest, length, or other things to ask. You may state exactly what is wrong or missing, and for formatting the corrected form.
 
 {FORMATTING}
 
 === VERDICT ===
 - "Major Issues": wrong key; several equally correct answers that an accept cannot fix; no correct MC choice; missing information that lets a correct player answer differently; a key in a forbidden form; LaTeX that would not compile.
-- "Minor Issues": a possible but unlikely challenge; a giveaway; a missing accept; a wrong guide; extraneous text; any formatting violation or LaTeX that compiles but prints wrongly.
-- "Verified": nothing found. Do not invent issues.
+- "Minor Issues": a possible but unlikely challenge; a giveaway; a missing accept; a wrong guide; extraneous text; LaTeX that compiles but prints wrongly.
+- "Verified": correct, unambiguous and ready to read. The feedback may still list small fixes (spelling, punctuation, formatting). Do not invent issues.
 
 === FEEDBACK ===
-Plain text addressed to the writer, LaTeX allowed, as long as the problems require. Accuracy and ambiguity first, then LaTeX, then formatting, one paragraph each. State each problem and why, with the value you get for calculations. State facts only: no conclusions or consequences such as whether the question can be used, no advice beyond the fix, no praise, summary, lists or headings. Mention only problems found: never say what was checked or not found. Empty if "Verified".
+Plain text addressed to the writer, LaTeX allowed, as long as the problems require. Accuracy and ambiguity first, then LaTeX, then spelling and formatting, one paragraph each. Write each problem as an imperative fix, with the reason only when it is not obvious and the value you get for calculations: "Remove the asterisk at the beginning of the stem, which is extraneous text not read as part of the question." Never name the rule broken, never say what is correct or conforming, and never explain why the key is right. No conclusions such as whether the question can be used, no praise, summary, lists or headings. Mention only fixes: never say what was checked or not found. Empty if there is nothing to fix.
 If "answer" is empty, say only that the answer is missing; your answer goes in "answer", and the feedback must not describe an answer as given, correct or conforming.
 
 === OUTPUT ===
@@ -162,14 +163,30 @@ Output only a JSON array, no code fences or other text, one object per question 
 IMPORT_SETTINGS = {"temperature": 0.0, "max_tokens": 60000, "chunk_tokens": 30000}
 
 # ================================================================ 3. classification (Decisions API)
-NEG_BAIT = ("This toss-up can be interrupted at any moment, and an incorrect interrupt loses points. How likely is a "
-            "strong player to interrupt and answer incorrectly because of how the question is built, not lack of "
-            "knowledge? Words that experienced players always wait for are not bait: a 'NOT' ('Which of the following "
-            "is NOT a noble gas?' is 0.0), 'respectively', 'Identify all of the following', or any standard trap. "
-            "Examples: 'How many zeros are at the end of 10 factorial?' is 0.0. 'How many zeros are at the end of 10 "
-            "factorial plus 14 factorial?' is 0.4-0.5, because a player buzzes after '10 factorial'. An MC question asking "
-            "why ice floats, whose choice W 'Ice is less dense than water' is read before the more complete choice X "
-            "about hydrogen bonds holding an open lattice, is 0.8-0.95, because a player buzzes on W before hearing X.")
+NEG_BAIT = ("This toss-up is read aloud and can be interrupted at any word; an incorrect interrupt loses points. How likely "
+            "is a strong player to interrupt and answer incorrectly because of how the question is built, not lack of "
+            "knowledge? A strong player buzzes as soon as the words so far seem to form a complete question with one "
+            "answer. Bait is a point where they do, and a later word (a qualifier, an operation, a unit, a rounding, a "
+            "'second' or 'except', a better MC choice) changes the answer. Most questions are 0.0. Not bait: words "
+            "experienced players always wait for ('NOT', 'EXCEPT' near the start, 'respectively', 'Identify all of the "
+            "following'); a qualifier that does not change the answer; a fragment that is not yet a question; a "
+            "calculation that needs every number anyway. Examples:\n"
+            "0.0: 'Which of the following is NOT a noble gas?' 'What is the chemical symbol for sodium?' 'What is the "
+            "most abundant gas in Earth's atmosphere by volume?' (nitrogen either way). 'How many zeros are at the end "
+            "of 10 factorial?'\n"
+            "0.1-0.2: 'What is the second most abundant element in Earth's crust?' (the twist comes early). 'Giving "
+            "your answer in joules, what is the kinetic energy of a 2-kilogram mass moving at 3 meters per second?' "
+            "(units first). 'What is the SI unit of force, named for an English physicist?'\n"
+            "0.4-0.5: 'How many zeros are at the end of 10 factorial plus 14 factorial?' (buzz after '10 factorial'). "
+            "'What is the derivative of x squared, evaluated at x equals 3?' (buzz with 2x). 'What is the pH "
+            "of pure water at 50 degrees Celsius?' (buzz with 7)\n"
+            "0.8-0.95: an MC question asking why ice floats, whose choice W 'Ice is less dense than water' comes before "
+            "the more complete choice X about hydrogen bonds holding an open lattice. 'How long does a rock dropped "
+            "from 20 meters take to land, in milliseconds?' 'What is the speed of light in vacuum, in kilometers per "
+            "hour?' (the final words change the requested quantity or units).\n"
+            "1.0: 'What is the most abundant element in the universe by mass, other than hydrogen?' 'What is the "
+            "atomic number of carbon, minus the atomic number of helium?' (the question seems complete, and the end "
+            "reverses it).")
 
 
 def classify_template(choices):

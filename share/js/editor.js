@@ -332,7 +332,7 @@ export class Editor {
   }
 
   badge(q) {
-    if (this.streams[q.id] || q.checking) return h("span.badge.spin", { title: "Checking" }, icon("spinner"));
+    if (this.streams[q.id] || q.checking) return h("span.badge.spin", { title: "Checking" });
     if (unfinished(q)) return h("span.badge.major", { title: "Unfinished" }, "–");
     if (!q.check || !q.check.verdict || this.stale(q)) return h("span.badge", { title: "Unchecked" });
     if (q.check.override) return h("span.badge.verified", { title: "Override" });
@@ -384,7 +384,7 @@ export class Editor {
     if (!ids.length) return;
     if (ids.some((id) => this.isDirty(this.qs.find((q) => q.id === id)))) { toast("Save first", "warn"); return; }
     const { packets } = await api.get("/api/packets");
-    const targets = packets.filter((x) => x.can_edit && x.id !== this.p.id).map((x) => ({ key: x.id, label: `${x.name} · ${x.school_name}`, icon: "layer-group" }));
+    const targets = packets.filter((x) => x.can_edit && x.id !== this.p.id).map((x) => ({ key: x.id, label: `${x.name} (${x.school_name})`, icon: "layer-group" }));
     popover(anchor, picker("Packet", () => targets, (o) => { closePop(); this.moveTo(o.key, ids, o.label); }));
   }
 
@@ -591,7 +591,7 @@ export class Editor {
     inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } if (e.key === "Escape") closePop(); });
     popover(anchor, h("div.col.texpop",
       h("div.row", { style: { flexWrap: "nowrap" } }, inp, h("a.btn.icon.flat", { href: chem ? "https://mhchem.github.io/MathJax-mhchem/" : "https://katex.org/docs/supported.html",
-        target: "_blank", rel: "noopener", title: chem ? "mhchem" : "KaTeX" }, icon("circle-info")),
+        target: "_blank", rel: "noopener", title: chem ? "mhchem" : "KaTeX" }, icon("arrow-up-right-from-square")),
       btn("btn icon solid", "check", null, "Insert", go)), prev));
     draw();
     setTimeout(() => inp.focus(), 0);
@@ -1155,7 +1155,7 @@ export class Editor {
     const model = c?.model ? (c.prompt && !live ? hint(h("button.pill.sm.ghost.mono", { type: "button", title: "Prompt", onclick: () => this.showPrompt(`/api/questions/${q.id}/prompt`) },
       c.model.replace(/^.*\//, ""), " ", icon("robot")), "model") : h("span.pill.sm.ghost.mono", { title: "Model" }, c.model.replace(/^.*\//, ""))) : null;
     clear(this.aiBox, h("div.ai" + (!live && this.stale(q) ? ".stale" : ""),
-      h("div.row", verdict || (live ? h("span.pill.sm", h("i.fa-solid.fa-spinner.spinning")) : null), pills,
+      h("div.row", verdict || (live ? h("span.pill.sm.purple", { title: "Checking" }, h("span.pulse")) : null), pills,
         h("span.grow"),
         thoughts ? hint(btn("btn icon flat sm" + (this.showThoughts ? " on" : ""), "brain", null, "Reasoning", () => { this.showThoughts = !this.showThoughts; this.drawAI(q); }), "brain") : null,
         copy, model),
@@ -1342,16 +1342,19 @@ export class Editor {
   sortDialog() {
     const saved = JSON.parse(localStorage.getItem("share.sort") || "null") || {};
     const s = { seq: saved.seq || [...SUBJECTS], random: !!saved.random, fill: !!saved.fill, drop: !!saved.drop };
+    // random order draws from every subject, so the sequence is hidden
+    const strip = subjectStrip(s.seq, (v) => (s.seq = v));
+    strip.hidden = s.random;
     const d = dialog(h("h2", icon("arrow-down-wide-short")),
       h("div.col",
-        seg([{ value: false, icon: "arrow-right-long", title: "Sequence" }, { value: true, icon: "shuffle", title: "Random" }], s.random, (v) => (s.random = v), "sm"),
-        subjectStrip(s.seq, (v) => (s.seq = v)),
+        seg([{ value: false, icon: "arrow-right-long", title: "Sequence" }, { value: true, icon: "shuffle", title: "Random" }], s.random, (v) => { s.random = v; strip.hidden = v; }, "sm"),
+        strip,
         h("div.row", toggle(null, "square-plus", s.fill, (v) => (s.fill = v), "Fill gaps with blanks"),
           toggle(null, "eraser", s.drop, (v) => (s.drop = v), "Delete blank questions"))),
       h("div.actions", btn("btn icon", "xmark", null, "Cancel", () => d.close()),
         btn("btn solid icon", "check", null, "Sort", () => {
           localStorage.setItem("share.sort", JSON.stringify(s));
-          this.qs = sortQuestions(this.qs, s, (type, subject) => { const q = emptyQuestion(type, subject); q._orig = null; q._checked = null; q.contributors = []; return q; });
+          this.qs = sortQuestions(this.qs, s.random ? { ...s, seq: [...SUBJECTS] } : s, (type, subject) => { const q = emptyQuestion(type, subject); q._orig = null; q._checked = null; q.contributors = []; return q; });
           if (!this.qs.some((q) => q.id === this.cur)) this.cur = this.qs[0]?.id || null;
           d.close();
           this.drawRail(); this.drawCard(); this.status();

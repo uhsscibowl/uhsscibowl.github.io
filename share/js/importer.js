@@ -117,7 +117,7 @@ function sourceStep(body, { packetId, perRound }, next) {
         } catch { /* keep the end */ }
       };
       const pick = h("select.box", { title: "Packet", onchange: (e) => { st.packet = Number(e.target.value); st.after = null; drawDest(); } },
-        targets.map((p) => h("option", { value: p.id, selected: p.id === st.packet }, `${p.name} · ${p.school_name}`)));
+        targets.map((p) => h("option", { value: p.id, selected: p.id === st.packet }, `${p.name} (${p.school_name})`)));
       clear(destBox, h("div.row", pick, after));
       fill();
     } else if (st.dest === "new") {
@@ -133,10 +133,11 @@ function sourceStep(body, { packetId, perRound }, next) {
   (v) => { st.dest = v; drawDest(); drawSources(); drawReview(); });
   drawDest();
 
-  // order
+  // order (random order draws from every subject, so the sequence is hidden)
+  const strip = subjectStrip(st.seq, (v) => (st.seq = v));
   const orderBox = h("div.col", { hidden: !st.sort },
-    seg([{ value: false, icon: "arrow-right-long", title: "Sequence" }, { value: true, icon: "shuffle", title: "Random" }], st.random, (v) => (st.random = v), "sm"),
-    subjectStrip(st.seq, (v) => (st.seq = v)),
+    seg([{ value: false, icon: "arrow-right-long", title: "Sequence" }, { value: true, icon: "shuffle", title: "Random" }], st.random, (v) => { st.random = v; strip.hidden = v; }, "sm"),
+    strip,
     toggle(null, "square-plus", st.fill, (v) => (st.fill = v), "Fill gaps with blanks"));
   const order = h("div.row",
     toggle(null, "arrow-down-wide-short", st.sort, (v) => { st.sort = v; orderBox.hidden = !v; }, "Sort"),
@@ -236,7 +237,7 @@ class StagingEditor extends Editor {
     if (st.drop) qs = qs.filter((q) => q._keep || q.stem.trim() || q.answer.trim());
     if (st.sort) {
       const blank = (type, subject) => { const q = emptyQuestion(type, subject); q._flags = []; q._raw = ""; q._row = {}; q._orig = canon(q); q._checked = null; q.contributors = []; return q; };
-      qs = sortQuestions(qs, { seq: st.seq, random: st.random, fill: st.fill, drop: false }, blank);
+      qs = sortQuestions(qs, { seq: st.random ? [...SUBJECTS] : st.seq, random: st.random, fill: st.fill, drop: false }, blank);
     }
     this.qs = qs;
     this.cur = this.qs[0]?.id || null;

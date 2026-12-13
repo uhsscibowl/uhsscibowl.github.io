@@ -1652,6 +1652,7 @@ def add_school(request: Request, data: dict = Body(default={})):
     while db.one("SELECT 1 FROM schools WHERE slug = ?", slug):
         slug, k = f"{slugify(name, 27)}-{k}", k + 1
     sid = db.run("INSERT INTO schools (name, slug, level, created_at) VALUES (?, ?, ?, ?)", name, slug, level, iso()).rowid
+    ensure_dump(db, sid)
     return {"id": sid}
 
 
@@ -1672,6 +1673,8 @@ def patch_school(sid: int, request: Request, data: dict = Body(default={})):
         if not data["active"] and db.one("SELECT 1 FROM people WHERE school_id = ? AND deleted_at IS NULL", sid):
             raise ApiError(409, "has_people")
         db.run("UPDATE schools SET active = ? WHERE id = ?", 1 if data["active"] else 0, sid)
+        if data["active"]:
+            ensure_dump(db, sid)
     return {"ok": True}
 
 

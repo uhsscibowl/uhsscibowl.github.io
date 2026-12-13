@@ -296,6 +296,12 @@ export function lint(q) {
   const kindChecks = (x, base) => {
     if (x.kind === "SA") answerish([...base, "answer"], x.answer);
     formatProblem(x, base, out);
+    // every question ends with a period or question mark, Identify and Order statements too
+    const st = (x.stem || "").trimEnd();
+    if (st && !/[.?!]["')\]]*$/.test(st)) {
+      out.push({ text: "End questions with periods", path: [...base, "stem"], at: [st.length, st.length],
+        fix: (s) => s.trimEnd().replace(/[:;,]$/, "") + "." });
+    }
     const given = answerInQuestion(x);
     if (given) out.push({ text: "Answer appears in question", path: [...base, "stem"], k: "Answer appears in question@" + base.join(".") });
     x.accept.forEach((a, i) => answerish([...base, "accept", i], a));

@@ -17,6 +17,7 @@ html { height: 100%; }
 body { margin: 0; min-height: 100%; background: var(--paper); color: var(--ink); font: 1rem/1.45 var(--display); }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
+a { text-decoration: none; }
 :focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
 .mono { font-family: var(--mono); }
 .grow { flex: 1; }
@@ -33,7 +34,7 @@ button { cursor: pointer; }
 .btn:disabled, .btn[aria-disabled="true"] { opacity: .45; cursor: not-allowed; background: var(--white); }
 .btn.solid { background: var(--blue); color: var(--white); }
 .btn.solid:hover { background: #0a4a85; }
-.btn.purple { background: var(--purple); color: var(--white); }
+.btn.purple, .pill.purple { background: var(--purple); border-color: var(--purple); color: var(--white); }
 .btn.icon { padding: .3em .55em; }
 .btn.flat { border-color: transparent; background: transparent; }
 .btn.flat:hover { background: var(--grey-tint); }
@@ -137,7 +138,10 @@ input.box::placeholder, textarea.box::placeholder { color: var(--grey); }
 .badge.verified { background: var(--green); border-color: var(--green); color: var(--white); }
 .badge.minor { background: var(--amber); border-color: var(--amber); color: var(--white); }
 .badge.major { background: var(--red); border-color: var(--red); color: var(--white); }
-.badge.spin { border-style: dotted; border-color: var(--purple); }
+/* checking: the circle pulses in place (nothing moves) */
+.badge.spin { border-color: var(--purple); background: var(--purple); animation: pulse 1.1s ease-in-out infinite; }
+.pulse { display: inline-block; width: .7em; height: .7em; border-radius: 50%; background: currentColor; animation: pulse 1.1s ease-in-out infinite; }
+@keyframes pulse { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
 .drawer { border: var(--line); border-radius: var(--r); background: var(--well); padding: 8px; margin-top: 10px; display: grid; gap: 6px; }
 .drawer .target { border: 2px dashed var(--ink-soft); border-radius: 10px; padding: .35em .6em; background: var(--white); font-weight: 650; font-size: .9rem; min-height: 2.2em; }
 .drawer .target.over, .drawer .target .sortable-ghost { background: var(--blue-tint); }
@@ -288,9 +292,10 @@ dialog .col + .col { margin-top: 2px; }
 .extras { gap: 2px; }
 .extras .btn.accept i { color: var(--green); }
 .extras .btn.reject i { color: var(--red); }
-.rail li { grid-template-columns: 3em 2.1em 1fr auto auto; }
-.rail li > .pill:first-child { justify-self: start; }
-.rail li.bonus > .pill:first-child { margin-left: 1.1em; }
+/* TU / B / VB pills share a right edge (a bonus sits indented under its toss-up), with the number right after */
+.rail li { grid-template-columns: 2.7em 1.9em 1fr auto auto; column-gap: .3rem; }
+.rail li > .pill:first-child { justify-self: end; }
+.rail li .num { text-align: left; }
 .check-btn { display: inline-flex; align-items: center; gap: .4em; }
 .check-btn > span { display: inline-flex; }
 .ring { display: block; }
@@ -310,8 +315,9 @@ dialog.tutorial-dialog[open] { display: flex; }
 .tutorial :is(p, li, td) > i[class*="fa-"] { color: var(--purple); }
 .tutorial { padding: 0 clamp(16px, 4vw, 48px); line-height: 1.6; max-width: 1120px; margin: 0 auto; }
 .tutorial h1 { font-size: 2.2rem; margin: 0 0 .4em; letter-spacing: -.02em; }
-.tutorial h2 { margin: 1.6em 0 .4em; padding-top: .6em; border-top: 2px dashed var(--grey-tint); }
-.tutorial h3 { margin: 1.2em 0 .3em; }
+.tutorial h2:not(.demo-panel *) { margin: 1.6em 0 .4em; padding-top: .6em; border-top: 2px dashed var(--grey-tint); }
+/* the tutorial's own headings; the demo screens keep their usual ones */
+.tutorial h3:not(.demo-panel *) { margin: 1.2em 0 .3em; }
 .tutorial p > img, .tutorial > img { display: block; max-width: 100%; border: var(--line); border-radius: var(--r); margin: .8em 0; }
 .tutorial code { font-family: var(--mono); background: var(--well); border-radius: 6px; padding: .05em .35em; font-size: .9em; }
 .tutorial blockquote { margin: 1em 0; padding: .6em 1em; border-left: 6px solid var(--purple); background: var(--purple-tint); border-radius: 0 var(--r) var(--r) 0; }
@@ -431,7 +437,8 @@ dialog.wide { max-width: min(980px, 96vw); width: min(980px, 96vw); }
 .importstep { gap: 12px; }
 table.board th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
 table.board th.on { color: var(--purple); }
-table.board th .arrow { margin-left: .25em; }
+table.board th .arrow { margin-left: .25em; display: inline-block; width: .7em; }
+table.board th .arrow.off { visibility: hidden; }   /* every column keeps the arrow's room, so sorting never changes widths */
 table.people thead th { height: 2.75rem; padding-top: 0; padding-bottom: 0; vertical-align: middle; }
 table.people .bulk { flex-wrap: nowrap; }
 table.people .bulk select.box, table.people .bulk .btn { padding-top: 0; padding-bottom: 0; }

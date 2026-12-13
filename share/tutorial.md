@@ -182,7 +182,9 @@ The <i class="fa-solid fa-plus"></i> card on your school's shelf makes a packet.
 
 You can also give it your own instructions, like "make the physics bonuses harder" or "split this into two packets of ten rounds". Whatever it can't do, it says so.
 
-Suggestions appear on each question with the old and new text side by side. Anyone who can edit the packet can accept (<i class="fa-solid fa-check"></i>) or reject (<i class="fa-solid fa-xmark"></i>) them, and <i class="fa-solid fa-forward"></i> goes through all of them one after another. Each captain gets ten reviews a day (AI imports count too).
+Suggestions appear on each question with the old and new text side by side. Anyone who can edit the packet can accept (<i class="fa-solid fa-check"></i>) or reject (<i class="fa-solid fa-xmark"></i>) them, and <i class="fa-solid fa-forward"></i> goes through all of them one after another: it jumps to the next question with a suggestion each time you accept or reject one. Try it on the sample review below. Each captain gets ten reviews a day (AI imports count too).
+
+<div data-demo="editor" data-q="4" data-review="1"></div>
 
 ### Other tools
 

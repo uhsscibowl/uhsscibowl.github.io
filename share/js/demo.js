@@ -118,18 +118,50 @@ function handle(method, path, body) {
       ? { school: { id: UNI, name: "University" }, people: [{ id: TIM, username: "ctimothy", role: "captain", grade: "12", discord: "timothyc.", school_id: UNI }], deleted: [] }
       : { school: { id: WAY, name: "Wayzata" }, people: [{ id: YRC, username: "yrc", role: "student", grade: "11", school_id: WAY }] };
   }
+  const dec = p.match(/^\/api\/reviews\/990201\/suggestions\/(\d+)$/);
+  if (method === "POST" && dec && review) {
+    const it = [...review.result.suggestions, ...review.result.packet].find((x) => String(x.id) === dec[1]);
+    if (it) it.status = body?.accept ? "accepted" : "rejected";
+    return { result: review.result };
+  }
   if (method === "GET" && p === "/api/budget") return { budget: { left: 0.8, reason: null, wait: 0, visual: true }, review: null };
   return undefined;
 }
 
+// A finished packet review on the sample packet (data-review): two suggestions and a difficulty, to go through with ⏩.
+const RID = 990201;
+function sampleReview() {
+  const qs = QUESTIONS();
+  const leach = qs[3], rocks = qs[9];
+  return { id: RID, status: "done", result: { version: 2, model: "gemini-4-hydrogen", applied: [], originals: {}, cannot: [],
+    summary: "Two questions can be tightened; the packet suits early double elimination.",
+    refs: Object.fromEntries(qs.map((q, i) => [(q.type === "TOSS-UP" ? "TU" : "B") + (Math.floor(i / 2) + 1), q.id])),
+    packet: [{ id: 900, kind: "difficulty", value: "Early DE", status: "pending" }],
+    suggestions: [
+      { id: 1, qid: leach.id, kinds: ["clarity"], status: "pending", reason: "Say what is asked before the explanation.",
+        before: { stem: leach.stem }, fields: { stem: "What process, in which heavy rainfall washes minerals into deeper soil horizons, leaves tropical rainforest soils nutrient-poor despite their high productivity?" } },
+      { id: 2, qid: rocks.id, kinds: ["style"], status: "pending", reason: "Shorter, and the rate question reads more clearly aloud.",
+        before: { stem: rocks.stem }, fields: { stem: rocks.stem.replace("how many hours will it take for both of them to put out", "how many hours will it take them, working together, to set up") } }] } };
+}
+let review = null;
+
 class DemoEditor extends Editor {
-  constructor(panel, focus) { super(panel, PID, focus); this.demo = true; }
+  constructor(panel, focus, withReview = false) { super(panel, PID, focus); this.demo = true; this.withReview = withReview; }
   async load() {
     this.p = packet();
+    if (this.withReview) { if (!this.reviewMade) { review = sampleReview(); this.reviewMade = true; } this.p.review = review; }
     this.qs = this.p.questions.map((q) => this.local(q));
     this.loadedOrder = this.qs.map((q) => q.id).join(",");
     this.cur = this.focusId || this.qs[0].id;
     this.draw();
+  }
+  // an accepted demo suggestion changes only this panel's copy
+  async refetch(ids) {
+    for (const id of ids) {
+      const i = this.qs.findIndex((x) => x.id === id);
+      const fields = Object.assign({}, ...review.result.suggestions.filter((x) => x.qid === id && x.status === "accepted").map((x) => x.fields));
+      if (i >= 0) this.qs[i] = this.local({ ...this.qs[i], ...fields });
+    }
   }
 }
 
@@ -159,7 +191,7 @@ export async function mountAll(root) {
     try {
       if (kind === "signin") clear(box, h("div.cells", [...Array(10)].map((_, i) => h("input.cell", { maxlength: 1, value: "Ab3xY9qT"[i] || "", "aria-label": "Code" }))));
       else if (kind === "shelf") await (await import("./packets.js")).packetsScreen(box);
-      else if (kind === "editor") await new DemoEditor(box, el.dataset.q ? "demo" + el.dataset.q.padStart(4, "0") : null).load();
+      else if (kind === "editor") await new DemoEditor(box, el.dataset.q ? "demo" + el.dataset.q.padStart(4, "0") : null, !!el.dataset.review).load();
       else if (kind === "search") {
         await (await import("./search.js")).searchScreen(box);
         const inp = box.querySelector(".searchbar input");

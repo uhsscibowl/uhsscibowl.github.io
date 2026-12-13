@@ -20,7 +20,7 @@ export async function leaderboardScreen(panel) {
     const th = (k, label, title, cls = ".n") => h("th" + cls + ".sortable" + (by === k ? ".on" : ""), { title, onclick: () => {
       if (by === k) desc = !desc; else { by = k; desc = k !== "username"; }
       render();
-    } }, label, by === k ? h("span.arrow", icon(desc ? "caret-down" : "caret-up")) : null);
+    } }, label, h("span.arrow" + (by === k ? "" : ".off"), icon(by === k && !desc ? "caret-up" : "caret-down")));
     clear(table, h("table.grid.board",
       h("thead", h("tr", h("th", "#"), th("username", "", "Username", ""), r.columns.map((c) => th(c, SHORT[c] || c, c)), th("total", "Σ", "Total"))),
       h("tbody", rows.map((row, i) => h("tr" + (row.username === me ? ".me" : ""),
