@@ -36,6 +36,8 @@ def test_check_streams_and_saves(db, monkeypatch):
 
     def fake_call(model, m, system, user, image=None, temperature=0.2, max_tokens=1500, on_text=None, on_thought=None, key=0):
         calls.append(model)
+        if system.startswith("You check the answer key"):   # the second opinion: this one finds the key right
+            return json.dumps({"key_correct": model.endswith("20b"), "answer": "2", "work": "t = sqrt(40/9.8)"}), 500, None
         if on_thought:
             on_thought("Fall time t = sqrt(2h/g).")
         if model == "openai/gpt-oss-120b":
@@ -56,13 +58,16 @@ def test_check_streams_and_saves(db, monkeypatch):
     assert row["check_model"] == "openai/gpt-oss-20b" and row["check_thoughts"].startswith("Fall time")
     assert json.loads(row["check_answer"]) == "$\\frac{10\\sqrt{2}}{7}$"
     assert row["check_type"] == "BONUS" and row["check_subcategory"] == "Mechanics" and row["check_neg_bait"] == 0.15
-    assert ai.person_usage(db, 1)["tokens"] == 3400
+    # the key was called wrong, so two other models solved it: one agreed with the key (a dispute, the claim stands)
+    dispute = json.loads(row["check_dispute"])
+    assert [d["key_correct"] for d in dispute] == [False, True] or [d["key_correct"] for d in dispute] == [True, False]
+    assert ai.person_usage(db, 1)["tokens"] == 3400 + 500 * len(dispute)
     assert shared.get(ai.check_state_key("q1aaaaaa"))["done"]
 
 
 def test_bad_json_retries_once(db, monkeypatch):
     replies = iter(["not json at all", REPLY])
-    monkeypatch.setattr(ai, "call", lambda *a, **k: (next(replies), 1000, None))
+    monkeypatch.setattr(ai, "call", lambda *a, **k: (next(replies), 1000, None) if not a[2].startswith("You check") else ('{"key_correct": false}', 0, None))
     monkeypatch.setattr(ai, "classify", lambda *a: None)
     st = ai.run_check("q1aaaaaa", 1, "job")
     assert st["verdict"] == "Major Issues"

@@ -17,7 +17,7 @@ html { height: 100%; }
 body { margin: 0; min-height: 100%; background: var(--paper); color: var(--ink); font: 1rem/1.45 var(--display); }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
-a { text-decoration: none; }
+a { text-decoration: none; color: inherit; }
 :focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
 .mono { font-family: var(--mono); }
 .grow { flex: 1; }
@@ -448,3 +448,37 @@ table.people .bulk select.box, table.people .bulk .btn { padding-top: 0; padding
 .seg > button { background: var(--white); }
 .seg > button[aria-pressed="true"] { background: var(--ink); }
 .seg > button:disabled { opacity: 1; color: #c9c4d3; }
+.row.colors.off { opacity: .35; pointer-events: none; }
+/* tooltips: a small ink pill (dom.js) */
+.tip { position: fixed; z-index: 1000; pointer-events: none; background: var(--ink); color: var(--white); border-radius: 999px;
+  padding: .25em .8em; font: 650 .8rem/1.35 var(--display); max-width: min(360px, 90vw); white-space: normal; text-align: center; }
+.codebox.sm { font-size: .9rem; letter-spacing: .08em; padding: .15em .5em; border-radius: 999px; }
+.source { display: grid; grid-template-columns: 1fr; gap: 6px; }
+.source .head { gap: .5rem; flex-wrap: nowrap; }
+.col > .toggle, .col > .row > .toggle { align-self: flex-start; }
+.badge { position: relative; }
+.badge.dirty > .dot { width: .5em; height: .5em; }
+.badge.dirty.marked > .dot { position: absolute; right: -3px; bottom: -3px; border: 1.5px solid var(--white); }
+/* dragging several questions: one stack with a count */
+.rail li.drag-hidden { display: none; }
+.rail li.drag-stack .snip { visibility: hidden; }
+.rail li .pill.stack { grid-column: 3; grid-row: 1; justify-self: start; background: var(--purple); border-color: var(--purple); color: var(--white); }
+/* the AI box's first row keeps one height whether or not the model pill has arrived; its tools sit evenly */
+.ai > .row:first-child { min-height: 2.1rem; align-items: center; }
+.ai .aitools { display: inline-flex; align-items: center; gap: 6px; }
+.ai .aitools .pill { padding-top: .12em; padding-bottom: .12em; line-height: 1.2; }
+.pulse.ai { color: var(--purple); margin: 0 .15em; }
+.btn .pulse.ai { color: currentColor; }
+/* long answers, choices and suggestions wrap instead of running out of their box */
+.pill.wrap { white-space: normal; overflow-wrap: anywhere; text-align: left; max-width: 100%; }
+.diff { grid-template-columns: 7em minmax(0, 1fr) minmax(0, 1fr); }
+.diff > div, .suggestion, .reviewpanel { overflow-wrap: anywhere; min-width: 0; }
+/* fractions inside pills and diffs: smaller, so a line keeps its height */
+.pill .katex .mfrac, .diff .katex .mfrac { font-size: .78em; }
+.pill .katex { line-height: 1; }
+.reviewpanel .line { align-items: center; }
+/* word-level review diffs: only the changed words are marked */
+.diff .before.words { text-decoration: none; }
+.diff .before.words del { text-decoration: line-through; color: var(--red); background: var(--red-tint); border-radius: 4px; }
+.diff .after.words { background: none; padding: 0; }
+.diff .after.words ins { text-decoration: none; background: var(--green-tint); color: var(--green); border-radius: 4px; font-weight: 650; }

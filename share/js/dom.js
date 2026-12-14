@@ -85,8 +85,10 @@ export function shake(el, ...fields) {
 }
 
 /** First-time hints: until it is clicked once (remembered in this browser), `el` pulses gently. */
+// hints are for people who can use the control: off for the admin and on read-only screens (the editor sets it)
+export const hints = { off: false };
 export function hint(el, key) {
-  if (!el || localStorage.getItem("share.seen." + key)) return el;
+  if (!el || hints.off || localStorage.getItem("share.seen." + key)) return el;
   el.classList.add("hint");
   el.addEventListener("click", () => { localStorage.setItem("share.seen." + key, "1"); document.querySelectorAll(`.hint[data-hint="${key}"]`).forEach((x) => x.classList.remove("hint")); }, { capture: true });
   el.dataset.hint = key;
@@ -115,7 +117,8 @@ export const icon = (name, style = "solid") => h(`i.fa-${style}.fa-${name}`, { "
 
 /** A button: icon (optional), label (optional), tooltip title. */
 export function btn(cls, ic, label, title, onClick, extra = {}) {
-  return h("button" + (cls ? "." + cls.split(" ").join(".") : ""), { type: "button", title, "aria-label": title || label, onclick: onClick, ...extra },
+  // a tooltip only when it says more than the label
+  return h("button" + (cls ? "." + cls.split(" ").join(".") : ""), { type: "button", title: title && title !== label ? title : undefined, "aria-label": title || label, onclick: onClick, ...extra },
     ic ? icon(ic) : null, label ?? null);
 }
 
@@ -277,7 +280,7 @@ export function picker(placeholder, getOptions, onPick) {
 }
 
 export function toggle(label, ic, on, onChange, title) {
-  const b = h("button.toggle", { type: "button", "aria-pressed": String(!!on), title: title || label },
+  const b = h("button.toggle", { type: "button", "aria-pressed": String(!!on), title: title && title !== label ? title : undefined, "aria-label": title || label },
     h("i.knob"), ic ? icon(ic) : null, label);
   b.onclick = () => { const v = b.getAttribute("aria-pressed") !== "true"; b.setAttribute("aria-pressed", String(v)); onChange(v); };
   return b;
@@ -287,7 +290,7 @@ export function toggle(label, ic, on, onChange, title) {
 export function seg(opts, value, onChange, cls = "") {
   const el = h("div.seg" + (cls ? "." + cls : ""), { role: "group" });
   const draw = (v) => clear(el, opts.map((o) => h("button" + (o.cls ? "." + o.cls : ""), {
-    type: "button", "aria-pressed": String(o.value === v), title: o.title || o.label, disabled: o.disabled,
+    type: "button", "aria-pressed": String(o.value === v), title: o.title && o.title !== o.label ? o.title : undefined, "aria-label": o.title || o.label, disabled: o.disabled,
     onclick: () => { if (o.value !== v) { draw(o.value); onChange(o.value); } },
   }, o.icon ? icon(o.icon) : null, o.label ?? null)));
   draw(value);
@@ -306,3 +309,36 @@ export function debounce(fn, ms) {
   let t;
   return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
 }
+
+// ---------------------------------------------------------------- tooltips
+// Every `title` shows as a small ink pill above its element (below it near the top of the window) instead of
+// the browser's own tooltip.  The title moves to data-tip while the pointer is over the element, so the
+// browser shows nothing, and comes back when it leaves.
+let tipEl = null, tipFor = null, tipTimer = null;
+function hideTip() {
+  clearTimeout(tipTimer);
+  if (tipFor && tipFor.dataset.tip !== undefined) { if (!tipFor.hasAttribute("title")) tipFor.setAttribute("title", tipFor.dataset.tip); delete tipFor.dataset.tip; }
+  tipEl?.remove(); tipEl = null; tipFor = null;
+}
+document.addEventListener("mouseover", (e) => {
+  const el = e.target.closest?.("[title]");
+  if (!el || el === tipFor) return;
+  hideTip();
+  const text = el.getAttribute("title");
+  if (!text) return;
+  tipFor = el;
+  el.dataset.tip = text;
+  el.removeAttribute("title");
+  tipTimer = setTimeout(() => {
+    if (tipFor !== el || !el.isConnected) return;
+    const host = [...document.querySelectorAll("dialog[open]")].pop() || document.body;
+    tipEl = h("div.tip", { role: "tooltip" }, text);
+    host.append(tipEl);
+    const r = el.getBoundingClientRect(), w = tipEl.offsetWidth, ht = tipEl.offsetHeight;
+    const top = r.top - ht - 6 >= 4 ? r.top - ht - 6 : r.bottom + 6;
+    tipEl.style.top = `${top}px`;
+    tipEl.style.left = `${Math.max(4, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 4))}px`;
+  }, 350);
+}, true);
+document.addEventListener("mouseout", (e) => { if (tipFor && !tipFor.contains(e.relatedTarget)) hideTip(); }, true);
+for (const ev of ["mousedown", "scroll", "keydown"]) document.addEventListener(ev, hideTip, true);

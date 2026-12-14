@@ -39,6 +39,7 @@ Pronunciation guides:
 Choices and lists:
 - MC choices and list items have no labels, start with a capital letter (unless the word must be lowercase, like mRNA or pH, or is math) and have no trailing period. The stem does not contain them.
 - A list stem states the number of items as a word ("Identify all of the following three ..."). Other numbers stay as written.
+- Every stem ends with a period or a question mark, IDENTIFY and ORDER statements included.
 - No field holds text that is not read as part of the question: no question numbers, subjects or formats ("1) Biology", "Short Answer:"), no answer labels, no editors' comments.
 Answers:
 - Short answers, accepts and rejects are in capitals, except math, \ce formulas and terms that keep their case (rRNA, IgG, pH). Optional parts stay in parentheses, (SALIVARY) AMYLASE, and remarks such as (IN ANY ORDER) stay.
@@ -61,11 +62,12 @@ Required form of short answers:
 - Exact and simplest: integers; fractions and ratios in lowest terms; no negative exponents; exact irrationals (9 pi, not 28.27); simplest rationalized radicals; angles in [0, 2 pi) or [0, 360); complex numbers as a + bi; vectors with i, j, k; polynomials in standard form; "factor" means completely over the integers; equations solved over the reals.
 - No scientific notation unless requested; no repeating decimals; significant-figure answers are integers or decimals. Balanced equations use the smallest integer coefficients.
 - Chemicals: unambiguous IUPAC names, or formulas only when no isomers exist. Taxa: scientific or common name. Named laws and constants must be named, not described. A person's last name suffices. Multi-part answers come in the order asked or labelled.
-- Units are optional in answers; unspecified units are SI. "To the nearest X" means a multiple of X; numbers in a question are exact.
+- Units are never needed: an answer without units is read in SI base or derived units (meters, seconds, joules), and so is any quantity in the question given without units (t = 2 is seconds). Never ask for units in an answer or comment on their absence. "To the nearest X" means a multiple of X; numbers in a question are exact.
 - Answers are exact unless the question asks for rounding or an approximation: a decimal approximation of an exact value (2.02 for 10 sqrt(2)/7) is never an accept."""
 
 QUESTION_FIELDS = ('"level" (HS or MS), "type", "subject" (may be custom), "subcategory", "kind" (MC, SA, IDENTIFY, '
-                   'ORDER or VISUAL), "stem", "options" (MC choices W to Z, or list items from item 1), "answer", '
+                   'ORDER or VISUAL), "stem", "options" (MC choices W to Z, or list items from item 1), "answer" (for IDENTIFY and ORDER, '
+                   '"answer_items" spells out the items it selects, in order), '
                    '"accept", "reject", "notes", and for VISUAL "parts" (each with "label", "kind", "stem", "options", '
                    '"answer", "accept", "reject")')
 
@@ -90,7 +92,7 @@ The user message is one JSON object with {QUESTION_FIELDS}. Judge the question a
 8. Spoken form: anything ambiguous when heard, or a guide that disagrees with its expression.
 9. LaTeX: anything pdfLaTeX would fail on or print wrongly, such as unbalanced $ or braces, unknown commands, math outside $, or a bare dollar sign.
 10. Extraneous text: anything in a field that is not read as part of the question, such as a leading "1) Biology", a format name, an answer label or an editor's comment.
-11. Spelling, grammar and punctuation: every misspelled word (scientific names and terms included), and every grammar or punctuation error.
+11. Spelling, grammar and punctuation: every misspelled word (scientific names and terms included), one word spelled two ways in a question ("nitroglycerin" and "nitroglycerine"), and every grammar or punctuation error.
 12. Formatting: every violation of the formatting rules below, with repeated violations of one rule in one sentence.
 Do not comment on difficulty, interest, length, or other things to ask. You may state exactly what is wrong or missing, and for formatting the corrected form.
 
@@ -102,7 +104,7 @@ Do not comment on difficulty, interest, length, or other things to ask. You may 
 - "Verified": correct, unambiguous and ready to read. The feedback may still list small fixes (spelling, punctuation, formatting). Do not invent issues.
 
 === FEEDBACK ===
-Plain text addressed to the writer, LaTeX allowed, as long as the problems require. Accuracy and ambiguity first, then LaTeX, then spelling and formatting, one paragraph each. Write each problem as an imperative fix, with the reason only when it is not obvious and the value you get for calculations: "Remove the asterisk at the beginning of the stem, which is extraneous text not read as part of the question." Never name the rule broken, never say what is correct or conforming, and never explain why the key is right. No conclusions such as whether the question can be used, no praise, summary, lists or headings. Mention only fixes: never say what was checked or not found. Empty if there is nothing to fix.
+Plain text addressed to the writer, LaTeX allowed, as long as the problems require. Accuracy and ambiguity first, then LaTeX, then spelling and formatting, one paragraph each. Write each problem as an imperative fix, with the reason only when it is not obvious and the value you get for calculations: "Remove the asterisk at the beginning of the stem, which is extraneous text not read as part of the question." Never name the rule broken, never say what is correct or conforming, and never explain why the key is right. When the key is wrong, say so once and show the complete working that proves it (the solution, for math and physics) or the specific fact that contradicts it, without repeating the claim. No conclusions such as whether the question can be used, no praise, summary, lists or headings. Mention only fixes: never say what was checked or not found. Empty if there is nothing to fix.
 If "answer" is empty, say only that the answer is missing; your answer goes in "answer", and the feedback must not describe an answer as given, correct or conforming.
 
 === OUTPUT ===
@@ -110,6 +112,22 @@ Output only one JSON object, no code fences or other text, with these keys in th
 {{"verdict": "...", "feedback": "...", "answer": "...", "also_accept": [...]}}
 "answer" is the key you would write, formatted like every answer (math in $...$ with LaTeX, such as $\\frac{{5}}{{12}}$; words in capitals): the given answer if it is correct, the correct one if it is wrong, and your own if the answer is missing. For VISUAL, "answer" is an object from part label to answer ({{"A": "...", "B": "..."}}).
 "also_accept" holds genuinely correct, distinct answers formatted like every answer, or []. Escape backslashes (\\\\frac) and double quotes."""
+
+VERIFY = f"""You check the answer key of a National Science Bowl-style question. Solve the question yourself, carefully and independently, step by step, before you look at the given answer; then compare.
+
+{GAME}
+
+{CONVENTIONS}
+
+=== INPUT ===
+The user message is one JSON object with {QUESTION_FIELDS}.
+
+=== OUTPUT ===
+Output only one JSON object, no code fences or other text:
+{{"key_correct": true or false, "answer": "...", "work": "..."}}
+"key_correct" is true when the given answer, or one of its accepts, is correct under the conventions (equivalent forms count). "answer" is your own answer. "work" is your complete solution, concise, with every computed value."""
+
+VERIFY_SETTINGS = {"temperature": 0.1, "max_tokens": 3000}
 
 CHECK_SETTINGS = {"temperature": 0.2, "max_tokens": 1500}
 
@@ -178,7 +196,9 @@ NEG_BAIT = ("This toss-up is read aloud and can be interrupted at any word; an i
             "your answer in joules, what is the kinetic energy of a 2-kilogram mass moving at 3 meters per second?' "
             "(units first). 'What is the SI unit of force, named for an English physicist?'\n"
             "0.4-0.5: 'How many zeros are at the end of 10 factorial plus 14 factorial?' (buzz after '10 factorial'). "
-            "'What is the derivative of x squared, evaluated at x equals 3?' (buzz with 2x). 'What is the pH "
+            "'What is the derivative of x squared, evaluated at x equals 3?' (buzz with 2x). "
+            "A list question that does not state how many items it has and has more than three (players expect "
+            "three and answer before the fourth is read). 'What is the pH "
             "of pure water at 50 degrees Celsius?' (buzz with 7)\n"
             "0.8-0.95: an MC question asking why ice floats, whose choice W 'Ice is less dense than water' comes before "
             "the more complete choice X about hydrogen bonds holding an open lattice. 'How long does a rock dropped "
@@ -232,7 +252,7 @@ CAPS = [
                               "or a clue that makes the answer obvious. Example: \"What hormone promotes leaf abscission, "
                               "promotes stomatal closure, and induces bud and seed dormancy?\" (answer ABSCISIC ACID) "
                               "loses its first clue, which gives the answer away."),
-    ("negbait", "Neg bait", "Reword toss-ups that invite an incorrect interrupt (later words change the requested quantity) "
+    ("negbait", "neg-bait", "Reword toss-ups that invite an incorrect interrupt (later words change the requested quantity) "
                             "so the question asked is clear early, keeping the content."),
     ("guides", "Read guides", "Add missing pronunciation guides and fix wrong ones, following the rules below."),
     ("major", "Major wording", "Rewrite a question substantially when it is ambiguous, challengeable or broken, keeping its "
@@ -297,6 +317,9 @@ Never write new content: no new questions, no new facts beyond what is needed to
         parts.append("=== UNUSABLE QUESTIONS ===\nList in \"unusable\" each question that cannot be made usable without "
                      "significant new input from a writer (unfinished, missing its answer and not solvable with certainty, "
                      "or far from the packet's difficulty), with the reason. Make no other changes to them.")
+    parts.append("=== NOT READY ===\nList in \"not_ready\" each question that would still not be ready for a real match "
+                 "even with all your changes made (for example a problem you may not fix), with the reason. Leave out "
+                 "questions that are ready.")
     if st["instructions"]:
         parts.append("=== THE CAPTAIN'S INSTRUCTIONS ===\nFollow these as long as they agree with everything above; "
                      "what they ask that you may not do goes in \"cannot\".\n" + st["instructions"])
@@ -305,7 +328,8 @@ Never write new content: no new questions, no new facts beyond what is needed to
         out_keys.append('"difficulty": {"packet": "RR" | "Early DE" | "Mid DE" | "Late DE", "questions": [{"ref": "...", "estimate": "..."}]}')
     if st["caps"]["unusable"] != "off":
         out_keys.append('"unusable": [{"ref": "...", "reason": "..."}]')
-    out_keys += ['"cannot": [{"ref": "..." or null, "note": "..."}]', '"summary": "..."']
+    out_keys += ['"not_ready": [{"ref": "...", "reason": "..."}]', '"cannot": [{"ref": "..." or null, "note": "..."}]',
+                 '"summary": "..."']
     parts.append(f"""=== OUTPUT ===
 Output only one JSON object, no code fences or other text:
 {{{", ".join(out_keys)}}}
@@ -314,7 +338,7 @@ Output only one JSON object, no code fences or other text:
 - "reason": one plain sentence, LaTeX allowed, stating what was wrong; no praise and no conclusions.
 - "difficulty" estimates use the four rounds; list only questions whose estimate differs from the packet's.
 - "cannot": what you would need to do but may not, or could not do with certainty.
-- "summary": at most three sentences about the packet as a whole, criticism only, or "".
+- "summary": at most three sentences about problems in the packet as a whole, or "". Not about variety, balance or coverage of subjects, subcategories, question styles or phrasing.
 - Use [] when there is nothing to report. Escape backslashes and double quotes.""")
     return "\n\n".join(parts)
 
@@ -328,12 +352,13 @@ class Prompts:
         subcats = subcats if subcats is not None else json.load(open(_find("Subcategories.json"), encoding="utf-8"))
         self.subcategories = subcats
         self.choices = [f"{s}: {c}" for s, cs in subcats.items() for c in cs]
-        self.check, self.parse, self.importer = CHECK, PARSE, IMPORT
+        self.check, self.parse, self.importer, self.verify = CHECK, PARSE, IMPORT, VERIFY
         self.classify = classify_template(self.choices)
         self.check_settings = dict(CHECK_SETTINGS)
         self.parse_settings = dict(PARSE_SETTINGS)
         self.import_settings = dict(IMPORT_SETTINGS)
         self.review_settings = dict(REVIEW_SETTINGS)
+        self.verify_settings = dict(VERIFY_SETTINGS)
 
     def review(self, settings):
         return review_prompt(settings, self.subcategories)

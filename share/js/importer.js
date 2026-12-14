@@ -9,13 +9,26 @@ import { SUBJECTS, canon, emptyQuestion, label, leadIn, newId, numbers, sortQues
 
 const DIFFS = ["RR", "Early DE", "Mid DE", "Late DE"];
 
+// What was put into the import window survives closing it (Escape, a click outside): it comes back when the window
+// opens again for the same place, until Import finishes or Discard inputs clears it.
+let kept = null;   // {key, body, ctx}
+
 export function importDialog({ packetId = null, perRound = false, onDone = null } = {}) {
   const d = dialog({ style: { maxWidth: "min(1280px, 97vw)", width: "97vw" } });
   d.style.maxWidth = "min(1280px, 97vw)";
   d.style.width = "97vw";
-  const body = h("div");
-  d.append(h("div.row", h("h2", { style: { margin: 0 } }, icon("file-import")), h("span.grow"), btn("btn icon flat", "xmark", null, "Close", () => d.close())), body);
-  sourceStep(body, { packetId, perRound }, (rows, opts) => stagingStep(body, d, rows, { ...opts, onDone }));
+  const key = `${packetId}:${perRound}`;
+  if (kept && kept.key !== key) kept = null;
+  if (!kept) {
+    const body = h("div"), ctx = { d, onDone, done: () => { kept = null; } };
+    kept = { key, body, ctx };
+    const fresh = () => sourceStep(body, { packetId, perRound },
+      (rows, opts) => stagingStep(body, ctx, rows, { ...opts, onDone }),
+      () => { clear(body); fresh(); });
+    fresh();
+  }
+  kept.ctx.d = d;
+  d.append(h("div.row", h("h2", { style: { margin: 0 } }, icon("file-import")), h("span.grow"), btn("btn icon flat", "xmark", null, "Close", () => d.close())), kept.body);
 }
 
 function htmlToMarkdown(html) {
@@ -57,8 +70,8 @@ async function fileText(f) {
   return null;
 }
 
-/** Step 1: sources (files, one paste box and blank questions, reorderable), destination, order, parsing and AI options. */
-function sourceStep(body, { packetId, perRound }, next) {
+/** Step 1: sources (files and one paste box, reorderable), destination, order, parsing and AI options. */
+function sourceStep(body, { packetId, perRound }, next, discard) {
   const me = state.me.person;
   const captain = me.role === "captain" && !!me.school_id;
   const st = { dest: packetId ? "existing" : captain ? "new" : "existing", packet: packetId, after: null, name: "", difficulty: null,
@@ -70,35 +83,73 @@ function sourceStep(body, { packetId, perRound }, next) {
     if (!html) return;
     e.preventDefault();
     ta.setRangeText(htmlToMarkdown(html), ta.selectionStart, ta.selectionEnd, "end");
+    ta.dispatchEvent(new Event("input"));
   });
-  // {kind: "file"|"paste"|"blank", file?, differ}: differ = "Differing format?" (AI parses it; only for text)
-  const sources = [{ kind: "paste", differ: false }];
+  // {kind: "file"|"paste", file?, differ, foreign}: differ = "Differing format?" (AI parses it; only for text);
+  // foreign = the site's parser can't read it, so AI must
+  const paste = { kind: "paste", differ: false, foreign: false };
+  const sources = [paste];
   const textual = (src) => src.kind === "paste" || (src.kind === "file" && /\.(docx|txt|md)$/i.test(src.file.name));
   const list = h("div.sources");
   const drawSources = () => {
-    const forced = st.dest === "round";
-    clear(list, sources.map((src, i) => h("div.source", { "data-i": i },
-      h("span.handle", { title: "Drag" }, icon("grip-vertical")),
-      src.kind === "file" ? h("span.pill.sm", icon("file"), " ", src.file.name)
-        : src.kind === "blank" ? h("span.pill.sm", icon("square-plus"), " ", "Blank question") : ta,
-      textual(src) ? h("span.row.differ", h("span.soft", "Differing format?"),
-        seg([{ value: true, label: "Yes", title: "AI will parse" }, { value: false, label: "No", title: "Will parse automatically", disabled: forced }],
-          forced || src.differ, (v) => (src.differ = v), "sm")) : h("span"),
-      src.kind === "paste" ? h("span") : btn("btn flat sm icon", "xmark", null, "Remove", () => { sources.splice(i, 1); drawSources(); }))));
+    const many = sources.length > 1;
+    clear(list, sources.map((src, i) => {
+      const forced = st.dest === "round" || src.foreign;
+      const differ = textual(src) ? h("span.row.differ", h("span.soft", "Differing format?"),
+        seg([{ value: true, label: "Yes", title: "AI will parse" }, { value: false, label: "No", title: "Will parse automatically" }],
+          forced || src.differ, (v) => {
+            if (!v && forced) {   // AI is needed: say why and stay on Yes
+              differSeg.set(true);
+              shake(differSeg);
+              toast(st.dest === "round" ? "Create packet per round (AI)" : "Doesn't seem to follow website format (AI parsing needed)", "warn", 3600);
+              return;
+            }
+            src.differ = v;
+          }, "sm")) : null;
+      const differSeg = differ?.querySelector(".seg");
+      return h("div.source", { "data-i": i },
+        h("div.row.head", many ? h("span.handle", { title: "Drag" }, icon("grip-vertical")) : null,
+          src.kind === "file" ? h("span.pill.sm", icon("file"), " ", src.file.name) : h("span.pill.sm", icon("paste"), " ", "Paste"),
+          differ, h("span.grow"),
+          btn("btn flat sm icon", "xmark", null, "Remove", () => { sources.splice(i, 1); drawSources(); })),
+        src.kind === "paste" ? ta : null);
+    }));
+    pasteBtn.hidden = sources.includes(paste);
     sortable(list, { handle: ".handle", onEnd: (ev) => { const [m] = sources.splice(ev.oldIndex, 1); sources.splice(ev.newIndex, 0, m); drawSources(); } });
   };
-  const addFiles = (files) => { for (const f of files) sources.push({ kind: "file", file: f, differ: false }); drawSources(); };
+  // does the site's own parser read this text?  If not, AI has to
+  const sniff = async (src, text) => {
+    if (!text.trim()) { src.foreign = false; return; }
+    try {
+      const fd = new FormData();
+      fd.append("kind", "auto"); fd.append("text", text.slice(0, 20000));
+      const rows = (await api.post("/api/import/parse", fd)).rows;
+      src.foreign = !rows.length || rows.every((r) => r.needs_ai || (r.flags || []).includes("couldnt_parse"));
+    } catch { src.foreign = false; }
+    if (src.foreign) src.differ = true;
+    drawSources();
+  };
+  let sniffTimer = null;
+  ta.addEventListener("input", () => { clearTimeout(sniffTimer); sniffTimer = setTimeout(() => sniff(paste, ta.value), 700); });
+  const addFiles = async (files) => {
+    for (const f of files) {
+      const src = { kind: "file", file: f, differ: false, foreign: false };
+      sources.push(src);
+      if (textual(src)) fileText(f).then((t) => sniff(src, t || "")).catch(() => {});
+    }
+    drawSources();
+  };
   const drop = h("div.drop.sm", { title: "CSV · TeX · ZIP · DOCX · TXT" }, icon("file-arrow-up"));
   drop.addEventListener("click", () => { const f = h("input", { type: "file", multiple: true, accept: ".csv,.tex,.zip,.docx,.txt,.md" }); f.onchange = () => addFiles(f.files); f.click(); });
   drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
   drop.addEventListener("dragleave", () => drop.classList.remove("over"));
   drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); addFiles(e.dataTransfer.files); });
+  const pasteBtn = btn("btn sm", "paste", "Paste", null, () => { sources.push(paste); drawSources(); setTimeout(() => ta.focus(), 0); });
   // files the site can't read (PDF...): the site's parsing prompt, for any AI chat, whose JSON reply goes in the paste box
   const external = h("div.col.external", h("span.soft", "PDF or other file?"),
     hint(btn("btn sm", "robot", "Copy prompt", "Copy prompt to parse using external AI", async () => {
       try { await copyText((await api.post("/api/prompt", { kind: "parse" })).text); } catch (er) { fail(er); }
     }), "import-prompt"));
-  const blank = btn("btn sm", "square-plus", "Create blank question", "Create blank question", () => { sources.push({ kind: "blank" }); drawSources(); });
 
   // destination
   const destBox = h("div.col");
@@ -138,9 +189,9 @@ function sourceStep(body, { packetId, perRound }, next) {
   const orderBox = h("div.col", { hidden: !st.sort },
     seg([{ value: false, icon: "arrow-right-long", title: "Sequence" }, { value: true, icon: "shuffle", title: "Random" }], st.random, (v) => { st.random = v; strip.hidden = v; }, "sm"),
     strip,
-    toggle(null, "square-plus", st.fill, (v) => (st.fill = v), "Fill gaps with blanks"));
+    h("div.row", toggle(null, "square-plus", st.fill, (v) => (st.fill = v), "Fill gaps with blanks")));
   const order = h("div.row",
-    toggle(null, "arrow-down-wide-short", st.sort, (v) => { st.sort = v; orderBox.hidden = !v; }, "Sort"),
+    toggle(null, "arrow-down-wide-short", st.sort, (v) => { st.sort = v; orderBox.hidden = !v; }, "Automatically reorder questions"),
     toggle(null, "eraser", st.drop, (v) => (st.drop = v), "Delete blank questions"));
 
   // AI feedback (captains, one packet): a packet review with these choices right after the import
@@ -162,7 +213,7 @@ function sourceStep(body, { packetId, perRound }, next) {
   const go = btn("btn solid", "arrow-right", null, "Next", async (e) => {
     ta.classList.remove("bad");
     const used = sources.filter((s) => s.kind !== "paste" || ta.value.trim());
-    if (!used.length) { shake(e.currentTarget, ta); return; }
+    if (!used.length) { shake(e.currentTarget, sources.includes(paste) ? ta : drop); return; }
     if (st.dest === "new" && !st.name.trim()) { shake(e.currentTarget, destBox.querySelector("input")); return; }
     try {
       const rows = await parseAll(used, ta.value, st, captain);
@@ -170,12 +221,13 @@ function sourceStep(body, { packetId, perRound }, next) {
     } catch (er) { fail(er); }
   });
   clear(body, h("div.col.importstep",
-    h("div.row", { style: { alignItems: "flex-start" } }, h("div.col", { style: { flex: "0 0 160px" } }, drop, external, blank), h("div.grow", list)),
+    h("div.row", { style: { alignItems: "flex-start" } }, h("div.col", { style: { flex: "0 0 160px" } }, drop, pasteBtn, external), h("div.grow", list)),
     h("div.row", dest, destBox),
     order, orderBox,
     aiRow, reviewBox,
     h("div.actions",
-      captain && left != null ? h("span.pill.sm", { title: "Gemini 4 Hydrogen calls left today" }, icon("list-check"), " ", left) : null,
+      btn("btn sm", "trash-can-arrow-up", "Discard inputs", null, discard),
+      captain && left != null ? h("span.pill.sm", { title: `${left} Gemini 4 Hydrogen calls left today` }, icon("list-check"), " ", left) : null,
       h("span.grow"), go)));
 }
 
@@ -204,9 +256,8 @@ async function parseAll(used, pasted, st, captain) {
   };
   const local = async (fd) => (await api.post("/api/import/parse", fd)).rows;
   for (const s of used) {
-    if (s.kind === "blank") { await flush(); rows.push({ q: emptyQuestion("TOSS-UP", ""), flags: [], keep: true }); continue; }
     const text = s.kind === "paste" ? pasted : await fileText(s.file);
-    if (text != null && (s.differ || st.dest === "round")) { run.push(text); continue; }
+    if (text != null && (s.differ || s.foreign || st.dest === "round")) { run.push(text); continue; }
     await flush();
     const fd = new FormData();
     fd.append("kind", "auto");
@@ -219,22 +270,21 @@ async function parseAll(used, pasted, st, captain) {
 
 const FLAG = { couldnt_parse: "Couldn't parse", removed_chars: "Unsupported character removed", unknown_subject: "Unknown subject", altered: "Text changed" };
 
-function stagingStep(body, d, rows, opts) {
+function stagingStep(body, ctx, rows, opts) {
   const host = h("div.panel", { style: { borderRadius: "var(--r-lg)", minHeight: "60vh" } });
   clear(body, host);
-  const ed = new StagingEditor(host, rows, opts, d);
+  const ed = new StagingEditor(host, rows, opts, ctx);
   ed.start();
 }
 
 class StagingEditor extends Editor {
-  constructor(panel, rows, opts, dlg) {
+  constructor(panel, rows, opts, ctx) {
     super(panel, null, null);
-    this.opts = opts; this.dlg = dlg; this.st = opts.st;
+    this.opts = opts; this.ctx = ctx; this.st = opts.st;
     this.p = { id: null, name: "Import", can_edit: true, can_manage: false, review: null, tags: [], contacts: [] };
     let qs = rows.map((r) => this.stage(r));
     const st = this.st;
-    // "Delete blank questions" spares the ones asked for with "Create blank question"
-    if (st.drop) qs = qs.filter((q) => q._keep || q.stem.trim() || q.answer.trim());
+    if (st.drop) qs = qs.filter((q) => q.stem.trim() || q.answer.trim());
     if (st.sort) {
       const blank = (type, subject) => { const q = emptyQuestion(type, subject); q._flags = []; q._raw = ""; q._row = {}; q._orig = canon(q); q._checked = null; q.contributors = []; return q; };
       qs = sortQuestions(qs, { seq: st.random ? [...SUBJECTS] : st.seq, random: st.random, fill: st.fill, drop: false }, blank);
@@ -252,7 +302,6 @@ class StagingEditor extends Editor {
     q._flags = [...(r.flags || [])];
     if (r.needs_ai) q._flags.push("needs_ai");
     q._raw = r.raw || "";
-    q._keep = !!r.keep;
     q._row = { round: r.round || "", set: r.set || "", level: r.level || "", id: r.id || "" };
     q._orig = canon(q);
     q._checked = null;
@@ -276,7 +325,8 @@ class StagingEditor extends Editor {
   }
 
   flagPill(f) {
-    const text = FLAG[f] || { needs_ai: "Needs AI", duplicate: "Duplicate", level: "Level differs", set: "Set differs" }[f] || f;
+    const raw = FLAG[f] || { needs_ai: "Needs AI", duplicate: "Duplicate", level: "Level differs", set: "Set differs" }[f] || f;
+    const text = raw.charAt(0).toUpperCase() + raw.slice(1);   // the AI's own notes sometimes start lowercase
     return h("span.pill.sm." + (f === "couldnt_parse" || f === "duplicate" || f === "altered" ? "bad" : "warn"), text);
   }
 
@@ -330,7 +380,7 @@ class StagingEditor extends Editor {
     const flagged = this.qs.filter((q) => q._flags.includes("needs_ai"));
     const text = flagged.map((q) => q._raw || q.stem).join("\n\n");
     if (!text.trim()) return;
-    clear(this.panel.querySelector(".topbar"), h("span.pill", h("i.fa-solid.fa-spinner.spinning")));
+    clear(this.panel.querySelector(".topbar"), h("span.pill.purple", h("span.pulse")));
     try {
       const me = state.me.person;
       const fresh = (await aiImport(text, me.role === "captain" && !!me.school_id)).map((x) => this.stage(x));
@@ -360,7 +410,8 @@ class StagingEditor extends Editor {
         try { await api.post(`/api/packets/${r.packets[0]}/review`, { settings: this.opts.review.value() }); if (state.me.reviews_left) state.me.reviews_left--; }
         catch (e) { fail(e); }
       }
-      this.dlg.close();
+      this.ctx.done();
+      this.ctx.d.close();
       if (this.opts.onDone) this.opts.onDone();
       else if (r.packets.length === 1) location.hash = `#/p/${r.packets[0]}`;
       else location.hash = "#/packets?" + Date.now();

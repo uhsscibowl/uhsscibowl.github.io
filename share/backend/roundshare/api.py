@@ -92,6 +92,55 @@ def signin(request: Request, data: dict = Body(default={})):
     return me_payload(me)
 
 
+def join_code(db, sid, reset=False):
+    """A school's join code: "JOIN" and six letters or digits, made the first time it is asked for."""
+    if not reset:
+        r = db.one("SELECT join_code FROM schools WHERE id = ?", sid)
+        if r and r["join_code"]:
+            return r["join_code"]
+    from .util import ALNUM
+    for _ in range(10):
+        c = "JOIN" + "".join(secrets.choice(ALNUM) for _ in range(6))
+        if not db.one("SELECT 1 FROM schools WHERE join_code = ?", c):
+            db.run("UPDATE schools SET join_code = ? WHERE id = ?", c, sid)
+            return c
+    raise ApiError(500, "code_collision")
+
+
+@app.post("/api/join/check")
+def join_check(request: Request, data: dict = Body(default={})):
+    """A join code typed at sign-in: which school it lets you join."""
+    s = auth.join_school(get_db(), str(data.get("code", "")), client_ip(request))
+    return {"school": s["name"]}
+
+
+@app.post("/api/join")
+def join(request: Request, data: dict = Body(default={})):
+    """Make your own student account with a school's join code; returns your personal code (shown once)."""
+    db = get_db()
+    s = auth.join_school(db, str(data.get("code", "")), client_ip(request))
+    guards.require_writes(db)
+    u = check_username(str(data.get("username") or "").strip().lower())
+    if db.one("SELECT 1 FROM people WHERE username = ?", u):
+        raise ApiError(409, "taken")
+    pid = db.run("INSERT INTO people (school_id, username, role, grade, created_at) VALUES (?, ?, 'student', ?, ?)",
+                 s["id"], u, grade_of(data.get("grade")), iso()).rowid
+    return {"code": auth.issue_code(db, pid), "username": u}
+
+
+@app.post("/api/school/join-code")
+def reset_join_code(request: Request):
+    me = me_of(request)
+    require_captain(me)
+    return {"join_code": join_code(get_db(), me.school_id, reset=True)}
+
+
+@app.post("/api/admin/schools/{sid}/join-code")
+def admin_reset_join_code(sid: int, request: Request):
+    require_admin(me_of(request))
+    return {"join_code": join_code(get_db(), sid, reset=True)}
+
+
 @app.get("/api/me")
 def me_route(request: Request):
     return me_payload(me_of(request))
@@ -871,7 +920,8 @@ def ai_prompt(request: Request, data: dict = Body(default={})):
     """The site's own prompt with the question(s) filled in, for pasting into any AI chat:
     kind "check" with a question (from the editor, saved or not) or packet_ids; kind "parse"."""
     me = me_of(request)
-    require_person(me)
+    if not me.admin:   # the admin may read every prompt too (it costs nothing)
+        require_person(me)
     P = prompts.get()
     if data.get("kind") == "parse":
         return {"text": P.parse + "\n\n=== RAW TEXT ===\n(paste the questions here)\n"}
@@ -1425,6 +1475,7 @@ def school(request: Request):
     out = {"school": {"id": me.school_id, "name": me.p.get("school_name")},
            "people": [person_out(r, me.captain) for r in people]}
     if me.captain:
+        out["school"]["join_code"] = join_code(db, me.school_id)
         out["deleted"] = [person_out(r, True) for r in db.all(
             "SELECT * FROM people WHERE school_id = ? AND deleted_at IS NOT NULL ORDER BY username", me.school_id)]
     return out
@@ -1611,6 +1662,9 @@ def admin_state(request: Request):
     db = get_db()
     schools = db.all("SELECT s.*, (SELECT COUNT(*) FROM people p WHERE p.school_id = s.id AND p.deleted_at IS NULL) AS people, "
                      "(SELECT COUNT(*) FROM packets k WHERE k.school_id = s.id) AS packets FROM schools s ORDER BY s.name")
+    for sc in schools:
+        if sc["active"] and not sc.get("join_code"):
+            sc["join_code"] = join_code(db, sc["id"])
     people = db.all("SELECT * FROM people ORDER BY username")
     perms = Perms(db, me)
     community = perms.annotate(perms._load("WHERE p.school_id IN (SELECT id FROM schools WHERE active = 0)"))

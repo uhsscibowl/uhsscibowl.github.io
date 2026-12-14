@@ -273,6 +273,12 @@ def _adapt(model, status, text):
 
 
 def _raise_for(model, r, k=0):
+    if r.status_code >= 400:   # in the Modal logs: which model and key, and the provider's own reason (quota names)
+        try:
+            body = r.text
+        except Exception:   # noqa: BLE001
+            body = ""
+        print(f"AI {r.status_code} {model} key#{k + 1}: {' '.join(body.split())[:600]}")
     if r.status_code == 429:
         ra = r.headers.get("retry-after")
         pace_add(slot(model, k), cool=min(int(float(ra)) if ra and ra.replace(".", "").isdigit() else 30, 3600))
@@ -458,11 +464,29 @@ def suggested_answer(q, ans):
     return norm(ans)
 
 
+def answer_items(x):
+    """An IDENTIFY or ORDER answer spelled out, as the PDF prints it: "2 (Prophase), 3 (Anaphase), 1 (Telophase)"."""
+    a = str(x.get("answer") or "").strip().upper()
+    if x.get("kind") not in ("IDENTIFY", "ORDER") or not a:
+        return None
+    opts = x.get("options") or []
+    if a in ("ALL", "NONE"):
+        return a + (" (" + "; ".join(f"{i + 1}) {o}" for i, o in enumerate(opts)) + ")" if a == "ALL" and opts else "")
+    out = []
+    for ch in a:
+        if ch.isdigit() and 1 <= int(ch) <= len(opts):
+            out.append(f"{ch} ({opts[int(ch) - 1]})")
+    return ", ".join(out) or None
+
+
 def check_payload(q, level):
     d = {"level": level, "type": q["type"], "subject": q["subject"], "subcategory": q["subcategory"],
          "kind": q["kind"], "stem": q["stem"], "options": q["options"], "answer": q["answer"],
          "accept": q["accept"], "reject": q["reject"], "notes": q["notes"],
-         "parts": [{k: p[k] for k in ("label", "kind", "stem", "options", "answer", "accept", "reject")} for p in q["parts"]]}
+         "parts": [{**{k: p[k] for k in ("label", "kind", "stem", "options", "answer", "accept", "reject")},
+                    **({"answer_items": answer_items(p)} if answer_items(p) else {})} for p in q["parts"]]}
+    if answer_items(q):
+        d["answer_items"] = answer_items(q)
     if q["kind"] == "MC" and q.get("answer_text"):
         d["answer_text"] = q["answer_text"]
     return json.dumps(d, ensure_ascii=False)
@@ -470,6 +494,24 @@ def check_payload(q, level):
 
 def check_state_key(qid):
     return f"check:{qid}"
+
+
+def second_opinions(db, user, image, first_model, order, person_id):
+    """Up to two other models of the check order solve the question independently and say whether the key is right:
+    [{"model", "key_correct", "answer", "work"}]."""
+    P = prompts.get()
+    out = []
+    for m in [x for x in order if x != first_model][:2]:
+        try:
+            text, tokens, model = run_with_fallback(db, [m], P.verify, user, image, P.verify_settings["temperature"],
+                                                    P.verify_settings["max_tokens"])
+            charge(db, person_id, tokens)
+            r = extract_json(text)
+            out.append({"model": model, "key_correct": bool(r.get("key_correct")), "answer": str(r.get("answer") or "")[:300],
+                        "work": str(r.get("work") or "")[:4000]})
+        except Exception as e:   # noqa: BLE001  (a missing opinion just means fewer votes)
+            print("second opinion failed:", m, repr(e))
+    return out
 
 
 def run_check(qid, person_id, job):
@@ -545,12 +587,23 @@ def run_check(qid, person_id, job):
             fb = result.get("feedback") or ""
             also = [a for a in (result.get("also_accept") or []) if isinstance(a, str)]
             sug = suggested_answer(q, result.get("answer"))
-            state.update(verdict=verdict, feedback=fb, also_accept=also, suggested=sug, model=model)
+            # the check says the key is wrong: two other models solve the question on their own first
+            dispute = None
+            if sug and verdict == "Major Issues" and q["kind"] != "VISUAL" and q["answer"].strip():
+                state.update(verdict=verdict, feedback=fb, model=model, verifying=True)
+                put(True)
+                ops = second_opinions(db, user, image, model, order, person_id)
+                if any(o["key_correct"] for o in ops):
+                    dispute = ops
+                    if sum(o["key_correct"] for o in ops) >= 2:   # both found the key right: keep it, call it minor
+                        sug, verdict = None, "Minor Issues"
+                state["verifying"] = False
+            state.update(verdict=verdict, feedback=fb, also_accept=also, suggested=sug, model=model, dispute=dispute)
             sets = ["check_hash = ?", "check_verdict = ?", "check_feedback = ?", "check_also_accept = ?",
                     "checked_at = ?", "checked_by = ?", "check_model = ?", "check_thoughts = ?", "check_answer = ?",
-                    "check_prompt = ?", "check_override = NULL"]
+                    "check_prompt = ?", "check_override = NULL", "check_dispute = ?"]
             args = [h, verdict, fb, jdump(also), iso(), person_id, model, (state.get("thoughts") or "")[:20000],
-                    jdump(sug) if sug else None, ph]
+                    jdump(sug) if sug else None, ph, jdump(dispute) if dispute else None]
             if cls:
                 sets += ["check_type = ?", "check_subject = ?", "check_subcategory = ?", "check_neg_bait = ?",
                          "check_difficulty = ?"]
@@ -841,15 +894,17 @@ def run_review(review_id, packet_id, settings=None):
         ph = store_prompt(db, system, user)
         db.run("UPDATE packet_reviews SET prompt = ? WHERE id = ?", ph, review_id)
         rv = db.one("SELECT requested_by FROM packet_reviews WHERE id = ?", review_id)
-        # streamed, so a long answer never trips the read timeout
+        # streamed, so a long answer never trips the read timeout; the reasoning is kept for download
+        seen = {"t": ""}
         text, tokens, model = run_with_fallback(db, as_order(s["ai_model_review"]), system, user, images or None,
                                                 P.review_settings["temperature"], P.review_settings["max_tokens"],
-                                                on_text=lambda t, m: None)
+                                                on_text=lambda t, m: None, on_thought=lambda t: seen.update(t=t))
         if rv:
             charge(db, rv["requested_by"], tokens)
         raw = extract_json(text)
         result = process_review(db, pkt, byref, raw, st, rv["requested_by"] if rv else None)
         result["model"] = model
+        result["thoughts"] = seen["t"][:200000]
         db.run("UPDATE packet_reviews SET status = 'done', result = ?, finished_at = ? WHERE id = ?",
                jdump(result), iso(), review_id)
     except Exception as e:
@@ -919,10 +974,12 @@ def process_review(db, pkt, byref, raw, st, person_id):
                 "reasons": {current[u["ref"]]["id"]: str(u.get("reason") or "")[:300] for u in unusable},
                 "to": st["unusable_to"], "blanks": st["blanks"], "status": "pending"}
         packet_items.append(item)
+    # questions the model says are still not ready for a match even with every change made
+    not_ready = [current[u["ref"]]["id"] for u in (raw.get("not_ready") or []) if isinstance(u, dict) and u.get("ref") in current]
     with db.tx() as tx:
         if writes:
             tx.many(writes)
-    result = {"version": 2, "settings": st, "suggestions": sug, "applied": applied, "packet": packet_items,
+    result = {"version": 2, "not_ready": not_ready, "settings": st, "suggestions": sug, "applied": applied, "packet": packet_items,
               "originals": originals, "cannot": [c for c in (raw.get("cannot") or []) if isinstance(c, dict)][:80],
               "summary": str(raw.get("summary") or "")[:1500],
               "refs": {ref: q["id"] for ref, q in current.items()}}
@@ -998,12 +1055,27 @@ def decide_suggestion(db, rv_row, sid, accept, person_id):
             db.run("UPDATE questions SET " + ", ".join(f"{k} = ?" for k in cols) +
                    ", updated_at = ?, updated_by = ?, version = version + 1 WHERE id = ?", *cols.values(), iso(), person_id, q["id"])
             res.setdefault("originals", {}).setdefault(q["id"], {k: q[k] for k in EDITABLE + ("image",)})
+            out["verified"] = mark_ready(db, res, it, new, rv_row, person_id)
         else:
             out["packet"] = apply_packet_item(db, pkt, it, person_id)
     it["status"] = "accepted" if accept else "rejected"
     it["by"] = person_id
     db.run("UPDATE packet_reviews SET result = ? WHERE id = ?", jdump(res), rv_row["id"])
     return res, out
+
+
+def mark_ready(db, res, it, q, rv_row, person_id):
+    """Every suggestion for a question accepted (none rejected), and the model didn't call it unready: the question
+    counts as checked and Verified by the review's model.  Returns True if it did."""
+    from .questions import check_hash
+    mine = [x for x in res.get("suggestions", []) if x.get("qid") == it["qid"] and x is not it]
+    if any(x.get("status") in ("pending", "rejected") for x in mine) or it["qid"] in (res.get("not_ready") or []):
+        return False
+    db.run("UPDATE questions SET check_hash = ?, check_verdict = 'Verified', check_feedback = '', check_also_accept = '[]', "
+           "check_answer = NULL, check_thoughts = NULL, check_model = ?, check_prompt = ?, check_override = NULL, check_dispute = NULL, "
+           "checked_at = ?, checked_by = ? WHERE id = ?",
+           check_hash(q), res.get("model"), rv_row["prompt"], iso(), person_id, it["qid"])
+    return True
 
 
 def review_state(db, me_id):

@@ -6,6 +6,8 @@ Schools take turns writing Science Bowl packets for each other :) This site make
 
 Your captain should have given you a ten-character alphanumeric code. Keep the code to yourself. If you lose it, your captain can give you a new one, and the old one stops working.
 
+Your captain may instead give you your school's **join code**, which starts with JOIN. Type it here, pick a username and your grade, and you get your own code. Write that one down: it's the one you sign in with from then on.
+
 <div data-demo="signin"></div>
 
 ## Packets
@@ -69,7 +71,7 @@ Little amber pills appear under a question when something doesn't follow the usu
 
 ### Saving
 
-Nothing is saved until you press **Save** or Ctrl+S. If someone else saved the same question after you opened it, the question tells you. **Overwrite** keeps your version and **Reload** takes theirs. Either way, check that nothing important got lost.
+Nothing is saved until you press **Save** or Ctrl+S. An amber dot in a question's circle means it has unsaved changes; <i class="fa-solid fa-rotate-left"></i> next to **Unsaved changes** lets you throw away the changes to one question, or all of them. If someone else saved the same question after you opened it, the question tells you. **Overwrite** keeps your version and **Reload** takes theirs. Either way, check that nothing important got lost.
 
 ## The AI check
 
@@ -82,7 +84,7 @@ The chitin question below has already been checked. Here's what each piece means
 * **+ POLY-N-ACETYLGLUCOSAMINE** is another correct answer the AI thinks you should accept. Clicking it adds it to the accepted answers. Answers have to be exact unless the question asks for rounding, so the AI won't suggest accepting a rounded number.
 * On the right: <i class="fa-solid fa-brain"></i> shows the AI's reasoning (it streams there while the check runs), <i class="fa-solid fa-copy"></i> copies the result, and the gray pill names the model that answered. Click that pill to see the exact instructions the AI was given, and copy them.
 * Any of these suggestions can be hidden with its ×, the same way as the amber pills.
-* **0.15**, at the top right, is the **neg bait** (only for toss-ups): how likely a strong player is to buzz in early and get it wrong because of how the question is worded, from 0 to 1. Around 0.4 or more means something late in the question changes what's being asked. For example, "How many zeros are at the end of 10 factorial plus 14 factorial?" tempts people to buzz after "10 factorial".
+* **0.15**, at the top right, is the **neg-bait** (only for toss-ups): how likely a strong player is to buzz in early and get it wrong because of how the question is worded, from 0 to 1. Around 0.4 or more means something late in the question changes what's being asked. For example, "How many zeros are at the end of 10 factorial plus 14 factorial?" tempts people to buzz after "10 factorial".
 * **RR** is the AI's guess at the round this question suits: RR or Early, Mid or Late DE.
 
 <div data-demo="editor" data-q="1"></div>
@@ -97,11 +99,11 @@ You can check one question a minute, with a daily allowance. The ring on the but
 
 ## Importing questions
 
-<i class="fa-solid fa-file-import"></i> in a packet's top bar brings in questions you already have. Paste them in any format (from a Google Doc, an email or a PDF), or drop in CSVs, ZIPs exported from this site, Word documents or text files. You can add several files at once; if you have several things to paste, paste them all into the one box. The grips put the files and the paste in the order they should end up in, and **Create blank question** adds an empty question wherever you drag it. For a PDF or another file the site can't open, <i class="fa-solid fa-robot"></i> **Copy prompt** copies instructions for any AI chat; paste its reply into the box.
+<i class="fa-solid fa-file-import"></i> in a packet's top bar brings in questions you already have. Paste them in any format (from a Google Doc, an email or a PDF), or drop in CSVs, ZIPs exported from this site, Word documents or text files. You can add several files at once; if you have several things to paste, paste them all into the one box. With more than one, the grips put them in the order they should end up in. Closing the window keeps what you put in; **Discard inputs** starts over. For a PDF or another file the site can't open, <i class="fa-solid fa-robot"></i> **Copy prompt** copies instructions for any AI chat; paste its reply into the box.
 
 Then choose where they go: an existing packet (at the end, at the start, or after a question you pick), or, for captains, a new packet, or one new packet per round (the AI finds the rounds). <i class="fa-solid fa-arrow-down-wide-short"></i> sorts them into a subject order as they come in, and <i class="fa-solid fa-eraser"></i> leaves out empty questions.
 
-**Differing format?** is asked for each paste and document. Say **No** when it came from this site's downloads or follows the site's format, and it's read exactly. Say **Yes** and an AI splits it up. For captains this is the strong review AI, which copies every question word for word (anything it changed gets a red **Text changed** pill). **AI?** then decides whether that AI also gives feedback: under **AI Options** you pick what it may change, the same choices as a packet review. Each of these counts as one of your daily Gemini 4 Hydrogen calls.
+**Differing format?** is asked for each paste and document. Say **No** when it came from this site's downloads or follows the site's format, and it's read exactly. Say **Yes** and an AI splits it up; if the site can't read it at all, it stays on **Yes**. For captains this is the strong review AI, which copies every question word for word (anything it changed gets a red **Text changed** pill). **AI?** then decides whether that AI also gives feedback: under **AI Options** you pick what it may change, the same choices as a packet review. Each of these counts as one of your daily Gemini 4 Hydrogen calls.
 
 Nothing gets added right away. Every question shows up first, editable like any other, with red and amber pills on the ones that look like duplicates or didn't come through cleanly. <i class="fa-solid fa-wand-magic-sparkles"></i> hands the messy ones to the AI. Press **Import** when they look right.
 
@@ -117,7 +119,7 @@ The same <i class="fa-solid fa-robot"></i> sits in a question's <i class="fa-sol
 
 Before downloading, the window lists anything that looks off. In the sample packet you'd see <i class="fa-solid fa-file"></i> `2`, meaning two empty slots (they're left out of the PDF), and <span class="badge"></span> `8`, meaning eight questions that haven't been AI-checked, or changed since. Neither stops the download; they're there so you can decide. A heading reading "Invalid packet order" lists questions in the wrong order, like two toss-ups in a row.
 
-<i class="fa-solid fa-gear"></i> changes the PDF's look for one download, and <i class="fa-solid fa-thumbtack"></i> makes those choices your usual ones. A published packet's PDF is made once, when it's published, so it downloads right away (unless you change a setting for that download).
+<i class="fa-solid fa-gear"></i> changes the PDF's look for one download: the logo, fonts, colors, and what to print (captains' Discord names, question IDs, the date, the packet's difficulty and tags). Turning off **Answers** makes a copy for players, with only the questions. <i class="fa-solid fa-thumbtack"></i> makes those choices your usual ones, and **Reset to default** goes back to the site's. A published packet's PDF is made once, when it's published, so it downloads right away (unless you change a setting for that download).
 
 ## Search
 
@@ -170,7 +172,7 @@ The <i class="fa-solid fa-plus"></i> card on your school's shelf makes a packet.
 
 ### Publishing
 
-<i class="fa-solid fa-bullhorn"></i> publishes a finished packet to **everyone**, or to the schools and people you pick. A published packet is locked; its PDF is made straight away with your PDF settings, and that's the PDF everyone downloads. To fix something later, unpublish it (<i class="fa-solid fa-lock-open"></i>), make the change, and publish again. Your Discord name shows next to your published packets so readers can tell you about mistakes.
+<i class="fa-solid fa-bullhorn"></i> publishes a finished packet to **everyone**, or to the schools and people you pick. A published packet is locked; its PDF is made straight away with your PDF settings, and that's the PDF everyone downloads. To fix something later, press <i class="fa-solid fa-bullhorn"></i> again and unpublish it (<i class="fa-solid fa-lock-open"></i>), make the change, and publish again. On the **Published** tab, **Download** on a packet's card gets that PDF without opening the packet. Your Discord name shows next to your published packets so readers can tell you about mistakes.
 
 ### Packet review
 
@@ -196,7 +198,7 @@ Suggestions appear on each question with the old and new text side by side. Anyo
 
 ### Your team
 
-**People** lists your school. To add students, type their usernames (3–10 lowercase letters, one per line), pick a grade, and press <i class="fa-solid fa-plus"></i>. Each new code is shown only once, so copy it or download the CSV before closing. The icons on each student's row rename them, give them a new code, make them a captain, remove them from your school, or delete them; tick several students to do it to all of them at once. Deleted students can be brought back from the bottom of the page with a new code, or erased for good with <i class="fa-solid fa-eraser"></i>. Grades go up by one every July 1, and **unc** removes everyone who has graduated.
+**People** lists your school. To add students, type their usernames (3–10 lowercase letters, one per line), pick a grade, and press <i class="fa-solid fa-plus"></i>. Each new code is shown only once, so copy it or download the CSV before closing. The icons on each student's row rename them, give them a new code, make them a captain, remove them from your school, or delete them; tick several students to do it to all of them at once. Deleted students can be brought back from the bottom of the page with a new code, or erased for good with <i class="fa-solid fa-eraser"></i>. The **join code** at the top lets students make their own accounts: share it with your team, and <i class="fa-solid fa-arrows-rotate"></i> replaces it if it gets passed around too far. Grades go up by one every July 1, and **unc** removes everyone who has graduated.
 
 <div data-demo="people"></div>
 

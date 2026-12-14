@@ -107,7 +107,9 @@ export async function peopleScreen(panel) {
         try { await api.post(`/api/people/${p.id}/erase`); reload(); } catch (e) { fail(e); }
       }) : null))));
   }
-  clear(panel, h("div.toolbar", h("span.pill", icon("school"), r.school?.name || ""), h("span.pill.sm", { title: "Members" }, icon("users"), String(r.people.length))),
+  const join = cap && r.school?.join_code ? (await import("./admin.js")).joinCode(r.school.join_code, () => api.post("/api/school/join-code")) : null;
+  clear(panel, h("div.toolbar", h("span.pill", icon("school"), r.school?.name || ""), h("span.pill.sm", { title: `${r.people.length} members` }, icon("users"), String(r.people.length)),
+    join ? h("span.grow") : null, join),
     h("div.editor", { style: { gridTemplateColumns: cap ? "1fr minmax(260px, 340px)" : "1fr" } }, h("div", { style: { overflowX: "auto" } }, table), cap ? h("div.col", addBox, deleted) : null));
 }
 

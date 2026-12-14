@@ -39,9 +39,9 @@ def modal_credit_used():
         if not os.environ.get("MODAL_TASK_ID"):
             return None
         try:
-            import modal.billing as mb   # available in recent Modal clients
+            import modal
             start = datetime(now().year, now().month, 1, tzinfo=timezone.utc)
-            rep = mb.workspace_billing_report(start=start, end=now(), resolution="d")
+            rep = modal.Workspace.from_context().billing.report(start=start, end=now().astimezone(timezone.utc), resolution="d")
             return float(sum(float(getattr(r, "cost", None) or r.get("cost", 0)) for r in rep))
         except Exception:
             return None

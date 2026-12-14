@@ -2,7 +2,7 @@
 import { api, fetchFile } from "./api.js";
 import { state } from "./app.js";
 import { btn, clear, copyText, dialog, download, fail, h, hint, icon, seg, toast } from "./dom.js";
-import { settingsControls } from "./settings.js";
+import { DEFAULTS, settingsControls } from "./settings.js";
 
 // Pairing problems are listed under "Invalid packet order"; counts (unchecked, major issues, empty,
 // long lists) are separate pills with tooltips.
@@ -47,11 +47,15 @@ export async function exportDialog(packets, unsaved = false, opts = {}) {
   const gear = hint(btn("btn icon", "gear", null, "Settings", () => { settingsBox.hidden = !settingsBox.hidden; }), "export-settings");
   gear.hidden = format === "csv";
   d.querySelector(".row").append(gear);
-  clear(settingsBox, settingsControls({ ...state.me.prefs }, (k, v) => (overrides[k] = v)),
-    state.me.admin ? null : h("div.row", { style: { justifyContent: "flex-end", marginTop: "6px" } }, btn("btn sm", "thumbtack", "Set as default", "Set as default", async () => {
-      try { const r = await api.put("/api/me/prefs", { prefs: { ...state.me.prefs, ...overrides } }); state.me.prefs = r.prefs; toast("Saved", "ok", 1200); }
-      catch (e) { fail(e); }
-    })));
+  const drawSettings = (base) => clear(settingsBox, settingsControls({ ...base, ...overrides }, (k, v) => (overrides[k] = v)),
+    h("div.row", { style: { justifyContent: "flex-end", marginTop: "6px" } },
+      // the factory settings for this download (Set as default then keeps them)
+      btn("btn sm", "arrow-rotate-left", "Reset to default", "Reset to default", () => { for (const k of Object.keys(overrides)) delete overrides[k]; Object.assign(overrides, DEFAULTS); drawSettings(DEFAULTS); }),
+      state.me.admin ? null : btn("btn sm", "thumbtack", "Set as default", "Set as default", async () => {
+        try { const r = await api.put("/api/me/prefs", { prefs: { ...state.me.prefs, ...overrides } }); state.me.prefs = r.prefs; toast("Saved", "ok", 1200); }
+        catch (e) { fail(e); }
+      })));
+  drawSettings(state.me.prefs);
   go.hidden = true;
   const n = await fillProblems(warnBox, packets);
   go.hidden = false;

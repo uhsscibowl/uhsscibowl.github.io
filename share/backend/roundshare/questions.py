@@ -195,7 +195,8 @@ def check_info(r):
                 difficulty=r["check_difficulty"], at=r["checked_at"], stale=r["check_hash"] != h,
                 model=r.get("check_model"), thoughts=r.get("check_thoughts") or "",
                 suggested=jload(r.get("check_answer"), None), prompt=bool(r.get("check_prompt")),
-                override=bool(r.get("check_override")) and r.get("check_override") == h)
+                override=bool(r.get("check_override")) and r.get("check_override") == h,
+                dispute=jload(r.get("check_dispute"), None))
 
 
 # ------------------------------------------------------------ numbering and pairing

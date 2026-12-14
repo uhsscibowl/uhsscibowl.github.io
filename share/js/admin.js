@@ -1,6 +1,6 @@
 // Admin dashboard (spec §12): schools, captains, people, community packets, limits, meters, AI settings.
 import { api } from "./api.js";
-import { ask, btn, clear, confirm, dialog, fail, h, icon, seg, shake, showCode, sortable, toast } from "./dom.js";
+import { ask, btn, clear, confirm, copyText, dialog, fail, h, icon, seg, shake, showCode, sortable, toast } from "./dom.js";
 
 const GIB = 1024 ** 3;
 
@@ -17,23 +17,34 @@ function formDialog(title, fields, submit) {
   return d;
 }
 
-/** Admin: every packet, read-only (for troubleshooting); opens in the editor, exports like anyone's. */
+/** Admin: every packet, read-only (for troubleshooting); opens in the editor, exports like anyone's.
+ *  Click a column to sort by it (again to reverse); by default published packets come last. */
 export async function allPacketsScreen(panel) {
   const { packets } = await api.get("/api/packets");
-  let q = "";
+  let q = "", level = null, by = "status", desc = false;
   const list = h("div");
+  const status = (p) => (p.published_at ? 2 : p.community ? 1 : 0);
+  const KEYS = { status, name: (p) => p.name.toLowerCase(), school: (p) => p.school_name.toLowerCase(), level: (p) => p.level,
+    count: (p) => p.filled, updated: (p) => p.updated_at || "" };
+  const cmp = (a, b) => { const x = KEYS[by](a), y = KEYS[by](b); return x < y ? -1 : x > y ? 1 : 0; };
   const draw = () => {
-    const shown = packets.filter((p) => !q || (p.name + " " + p.school_name).toLowerCase().includes(q))
-      .sort((a, b) => a.school_name.localeCompare(b.school_name) || (b.updated_at || "").localeCompare(a.updated_at || ""));
-    clear(list, shown.length ? h("div.scrollx", h("table.grid", h("tbody", shown.map((p) => h("tr",
-      h("td", h("a", { href: `#/p/${p.id}` }, p.kind === "dump" ? icon("box-archive") : null, p.kind === "dump" ? " " : null, h("b", p.name))),
-      h("td.soft", p.school_name), h("td", h("span.pill.sm." + (p.level === "HS" ? "b" : "tu"), p.level)),
+    const shown = packets.filter((p) => (!q || (p.name + " " + p.school_name).toLowerCase().includes(q)) && (!level || p.level === level))
+      .sort((a, b) => (desc ? -cmp(a, b) : cmp(a, b)) || a.school_name.localeCompare(b.school_name) || (b.updated_at || "").localeCompare(a.updated_at || ""));
+    const th = (k, label, title) => h("th.sortable" + (by === k ? ".on" : ""), { title, onclick: () => { if (by === k) desc = !desc; else { by = k; desc = k === "updated"; } draw(); } },
+      label, h("span.arrow" + (by === k ? "" : ".off"), icon(by === k && desc ? "caret-down" : "caret-up")));
+    clear(list, shown.length ? h("div.scrollx", h("table.grid.board", h("thead", h("tr", th("status", icon("lock"), "Status"), th("name", "Packet"), th("school", "School"),
+      th("level", "Level"), th("count", icon("layer-group"), "Questions written"), th("updated", icon("clock"), "Last edited"), h("th"))),
+    h("tbody", shown.map((p) => h("tr",
       h("td", p.published_at ? h("span", { title: "Published" }, icon("lock")) : p.community ? h("span", { title: "Community" }, icon("people-group")) : null),
-      h("td.n.nw", { title: "Questions" }, `${p.filled}/${p.count}`),
+      h("td", h("a", { href: `#/p/${p.id}` }, p.kind === "dump" ? h("span", { title: "Unused questions" }, icon("box-archive")) : null, p.kind === "dump" ? " " : null, h("b", p.name))),
+      h("td.soft", p.school_name), h("td", h("span.pill.sm." + (p.level === "HS" ? "b" : "tu"), p.level)),
+      h("td.n.nw", `${p.filled}/${p.count}`),
+      h("td.soft.nw", (p.updated_at || "").slice(0, 10)),
       h("td.n", btn("btn flat sm icon", "download", null, "Export", async () => (await import("./exportdlg.js")).exportDialog([p])))))))) : h("p.soft", "No questions match"));
   };
   const search = h("input.box", { placeholder: "Search", oninput: (e) => { q = e.target.value.trim().toLowerCase(); draw(); } });
-  clear(panel, h("div.toolbar", search, h("span.pill.sm", icon("layer-group"), " ", packets.length)), list);
+  const levels = seg([{ value: null, label: "All" }, { value: "HS", label: "HS" }, { value: "MS", label: "MS" }], null, (v) => { level = v; draw(); }, "sm");
+  clear(panel, h("div.toolbar", search, levels, h("span.pill.sm", { title: `${packets.length} packets` }, icon("layer-group"), " ", packets.length)), list);
   draw();
 }
 
@@ -63,7 +74,8 @@ export async function adminScreen(panel) {
     h("div.scrollx", h("table.grid", h("tbody", s.schools.map((x) => h("tr", { style: x.active ? null : { opacity: ".55" } },
       h("td", h("b", x.name)),
       h("td", seg([{ value: "HS", label: "HS" }, { value: "MS", label: "MS" }], x.level || "HS", act((v) => api.patch(`/api/admin/schools/${x.id}`, { level: v })), "sm")),
-      h("td.n.nw", { title: "Members" }, icon("users"), " ", x.people), h("td.n.nw", { title: "Packets" }, icon("layer-group"), " ", x.packets),
+      h("td.n.nw", { title: `${x.people} members` }, icon("users"), " ", x.people), h("td.n.nw", { title: `${x.packets} packets` }, icon("layer-group"), " ", x.packets),
+      h("td", x.active && x.join_code ? joinCode(x.join_code, () => api.post(`/api/admin/schools/${x.id}/join-code`)) : null),
       h("td.n.acts",
         ib("pen", "Rename", act(async () => { const n = await ask(null, "School", x.name); if (n) await api.patch(`/api/admin/schools/${x.id}`, { name: n }); })),
         ib(x.active ? "power-off" : "rotate-left", x.active ? "Deactivate" : "Reactivate", act(() => api.patch(`/api/admin/schools/${x.id}`, { active: !x.active }))),
@@ -74,6 +86,7 @@ export async function adminScreen(panel) {
     ib("pen", "Rename", act(async () => { const n = await ask(null, "Username", p.username); if (n) await api.patch(`/api/people/${p.id}`, { username: n.toLowerCase() }); })),
     captain ? ib("comment", "Discord", act(async () => { const n = await ask(null, "Discord", p.discord || ""); if (n) await api.patch(`/api/people/${p.id}`, { discord: n }); })) : null,
     ib("key", "New code", async () => { if (await confirm("The old code stops working")) { try { showCode((await api.post(`/api/people/${p.id}/code`)).code, p.username); } catch (e) { fail(e); } } }),
+    !captain && p.school_id ? ib("star", "Make captain", act(async () => { const d = await ask(p.username, "Discord"); if (d) await api.post(`/api/people/${p.id}/promote`, { discord: d }); })) : null,
     captain ? ib("user-minus", "Demote", act(async () => { if (await confirm(`Demote ${p.username}?`)) await api.post(`/api/admin/people/${p.id}/demote`); })) : null,
     p.school_id ? ib("door-open", "Remove from school", act(async () => { if (await confirm(`Remove ${p.username}?`)) await api.post(`/api/people/${p.id}/remove`); })) : null,
     ib("trash", "Delete", act(async () => { if (await confirm(`Delete ${p.username}?`, null, "purple")) await api.del(`/api/people/${p.id}`); })),
@@ -206,4 +219,15 @@ export async function adminScreen(panel) {
 
   clear(panel, h("div.masonry", schools, captains, students, deleted, community, usage, ai, aiSettings, limits, code));
   void seg;
+}
+
+/** A school's join code (anyone who types it at sign-in makes their own student account), with copy and reset. */
+export function joinCode(code, reset) {
+  const box = h("span.codebox.sm", code);
+  return h("span.row.nw", { title: "Join code" }, box,
+    btn("btn flat sm icon", "copy", null, "Copy", () => copyText(box.textContent)),
+    btn("btn flat sm icon", "arrows-rotate", null, "New code", async () => {
+      if (!(await confirm("The old code stops working"))) return;
+      try { box.textContent = (await reset()).join_code; } catch (e) { fail(e); }
+    }));
 }

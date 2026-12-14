@@ -1,7 +1,7 @@
 // The shelf of packet cards (spec §5.1) and the create-packet dialog (§5.9, §6.1).
 import { api } from "./api.js";
-import { state } from "./app.js";
-import { ask, btn, clear, confirm, dialog, download, fail, h, icon, seg, toggle } from "./dom.js";
+import { go, state } from "./app.js";
+import { ask, btn, busy, clear, confirm, dialog, download, fail, h, icon, seg, toggle } from "./dom.js";
 import { fetchFile } from "./api.js";
 import { SHORT, SUBJECTS } from "./text.js";
 
@@ -60,7 +60,7 @@ export async function packetsScreen(panel) {
     clear(chips,
       tab !== "own" ? ["HS", "MS"].map((l) => h("button.pill.sm" + (filters.level === l ? ".tu" : ""), { type: "button", onclick: () => { filters.level = filters.level === l ? null : l; draw(); } }, l)) : null,
       tags.map((t) => h("button.pill.sm" + (filters.tag === t ? ".b" : ""), { type: "button", onclick: () => { filters.tag = filters.tag === t ? null : t; draw(); } }, "#" + t)));
-    const cards = (ps) => ps.map(card);
+    const cards = (ps) => ps.map((p) => card(p, tab === "published"));
     let body;
     if (tab === "published") {
       const seasons = [...new Set(list.map((p) => p.season))].sort().reverse();
@@ -74,19 +74,21 @@ export async function packetsScreen(panel) {
     clear(shelf, body);
   };
 
-  const card = (p) => {
+  const card = (p, pdf = false) => {
     const box = h("input.pick", { type: "checkbox", title: "Select", checked: picked.has(p.id), onclick: (e) => e.stopPropagation(),
       onchange: (e) => { e.target.checked ? picked.add(p.id) : picked.delete(p.id); drawBulk(); } });
     return h("a.card" + (picked.has(p.id) ? ".picked" : "") + (p.kind === "dump" ? ".dump" : ""), { href: `#/p/${p.id}` },
       p.kind === "dump" ? null : box,
-      h("div.name", p.kind === "dump" ? icon("box-archive") : null, p.kind === "dump" ? " " : null, p.name),
+      h("div.name", p.kind === "dump" ? h("span", { title: "Unused questions" }, icon("box-archive")) : null, p.kind === "dump" ? " " : null, p.name),
       h("div.soft", { style: { fontSize: ".85rem" } }, p.school_name),
       h("div.meta",
         p.difficulty ? h("span.pill.sm", p.difficulty) : null,
         p.tags.map((t) => h("span.pill.sm.tint", "#" + t)),
         h("span.grow"),
-        p.published_at ? h("span.lock", { title: "Published" }, icon("lock")) : null,
-        h("span.count", { title: "Questions" }, `${p.filled}/${p.count}`)));
+        // a published packet's PDF was made when it was published, so it downloads right away
+        pdf ? h("button.btn.sm", { type: "button", onclick: (e) => { e.preventDefault(); e.stopPropagation(); downloadPdf(e.currentTarget, p); } }, "Download ", icon("file-pdf")) : null,
+        p.published_at && !pdf ? h("span.lock", icon("lock")) : null,
+        h("span.count", { title: `${p.filled}/${p.count} questions` }, `${p.filled}/${p.count}`)));
   };
   const addCard = () => h("button.card.add", { type: "button", title: "New packet", onclick: () => createDialog() }, icon("plus"));
   const importCard = () => h("button.card.add", { type: "button", title: "Import", onclick: async () => {
@@ -96,8 +98,8 @@ export async function packetsScreen(panel) {
 
   const tabs = seg([
     me.person.school_id ? { value: "own", icon: "school", label: me.person.school_name || "School", title: "Own school" } : null,
-    { value: "shared", icon: "share-nodes", label: "Shared", title: "Shared" },
-    { value: "published", icon: "bullhorn", label: "Published", title: "Published" },
+    { value: "shared", icon: "share-nodes", label: "Shared", title: "Edit access shared with you" },
+    { value: "published", icon: "bullhorn", label: "Published" },
   ].filter(Boolean), tab, (v) => { tab = v; filters.tag = null; draw(); });
 
   clear(panel, h("div.toolbar", tabs, chips, h("span.grow"), bulkBar), shelf);
@@ -141,11 +143,18 @@ export function createDialog() {
           if (!s.name.trim()) { err.hidden = false; err.textContent = "Name needed"; return; }
           const r = await api.post("/api/packets", { name: s.name, difficulty: s.difficulty,
             preload: { n: Number(s.n) || 0, mode: s.mode, subjects } });
+          // stay on this window, busy, until the new packet has loaded
+          await go(`#/p/${r.id}`);
           d.close();
-          location.hash = `#/p/${r.id}`;
         } catch (e) { err.hidden = false; err.textContent = (await import("./dom.js")).errText(e); }
       })));
   drawSeq();
   setTimeout(() => name.focus(), 0);
   return d;
+}
+
+async function downloadPdf(b, p) {
+  await busy(b, (async () => {
+    try { const { blob, name } = await fetchFile("/api/export", { packet_ids: [p.id], format: "pdf" }); download(blob, name); } catch (e) { fail(e); }
+  })());
 }

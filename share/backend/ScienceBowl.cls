@@ -53,6 +53,11 @@
 \DeclareOption{contacts}{\toggletrue{contacts}}
 \DeclareOption{nocontacts}{\togglefalse{contacts}}
 
+% Leave out answers, accepts, do-not-accepts and notes (a packet for players).
+\newtoggle{answers}\toggletrue{answers}
+\DeclareOption{answers}{\toggletrue{answers}}
+\DeclareOption{noanswers}{\togglefalse{answers}\togglefalse{highlighted}}
+
 % Black-and-white printing.
 \newtoggle{colored}\toggletrue{colored}
 \DeclareOption{colored}{\toggletrue{colored}}
@@ -237,10 +242,12 @@
 %   \PacketContacts{name1, name2}   Discord usernames (already TeX-escaped)
 %   \PacketDifficulty{Mid DE}       printed only when given
 %   \PacketDate{December 12, 2026}  printed only when given
-\def\@packetcontacts{}\def\@packetdifficulty{}\def\@packetdate{}
+%   \PacketTags{practice, invitational}  printed only when given
+\def\@packetcontacts{}\def\@packetdifficulty{}\def\@packetdate{}\def\@packettags{}
 \newcommand{\PacketContacts}[1]{\gdef\@packetcontacts{#1}}
 \newcommand{\PacketDifficulty}[1]{\gdef\@packetdifficulty{#1}}
 \newcommand{\PacketDate}[1]{\gdef\@packetdate{#1}}
+\newcommand{\PacketTags}[1]{\gdef\@packettags{#1}}
 \ExplSyntaxOn
 \seq_new:N \l__sb_contacts_seq
 \cs_new_protected:Npn \sb@printcontacts
@@ -278,6 +285,9 @@
         \ifx\@packetdate\@empty\else
             \par\vspace{2pt}{\small\color{sbinksoft}\@packetdate\par}
         \fi
+        \ifx\@packettags\@empty\else
+            \par\vspace{2pt}{\small\color{sbinksoft}\@packettags\par}
+        \fi
         \ifx\@packetdifficulty\@empty\else
             \par\vspace{2pt}{\small\color{sbinksoft}\@difficultyname: \@packetdifficulty\par}
         \fi
@@ -289,7 +299,7 @@
         \fi
     \end{center}
     \vspace{4pt}%
-    \gdef\@packetcontacts{}\gdef\@packetdifficulty{}\gdef\@packetdate{}%
+    \gdef\@packetcontacts{}\gdef\@packetdifficulty{}\gdef\@packetdate{}\gdef\@packettags{}%
 }
 
 % \compile{} builds every packet; \compile{RR1} or \compile{RR1, RR2, Finals}
@@ -463,6 +473,7 @@
                 \par
                 \group_end: }
         }
+      \iftoggle{answers}{
       \tcblower
       {\color{sbaccent}\bfseries\@answername :}~\__sb_pretty_answer:N \l__sb_answer_tl
       \tl_if_empty:NF \l__sb_accept_tl
@@ -471,6 +482,7 @@
         { \par{\small\textbf{\@rejectname :}~\tl_use:N \l__sb_reject_tl} }
       \tl_if_empty:NF \l__sb_notes_tl
         { \par{\small\color{sbinksoft}\itshape\textbf{\@notename :}~\tl_use:N \l__sb_notes_tl} }
+      }{}
     \end{sbquestion}
   }
 

@@ -99,7 +99,7 @@ const UNITS = [["m/s\\^?2", "meters per second squared"], ["m/s", "meters per se
   ["L", "liters"], ["atm", "atmospheres"], ["\\$\\^\\\\circ\\$C", "degrees Celsius"], ["K", "kelvin"], ["J", "joules"], ["N", "newtons"]];
 const COUNT = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen",
   "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"];
-const LABEL_BEFORE = /(figure|fig\.|vitamin|point|panel|part|type|choice|statement|option|group|blood|hepatitis|column|row|plan|grade|class)\s*$/i;
+const LABEL_BEFORE = /(figure|fig\.|vitamin|point|panel|part|type|choice|statement|option|group|blood|hepatitis|column|row|plan|grade|class|classification|category|zone|level|section|letter)\s*$/i;
 const LABEL_AFTER = /^(-|\s?orbital|\s?wave|\s?horizon|\s?band|\s?type|\s?ray|\s?group)/i;
 const GUIDE_NEEDED = /\\int|\\sum|\\lim|\||\b[a-zA-Z]\s*'?\s*\(|\\hat|\\binom|\\(sin|cos|tan|sec|csc|cot|log|ln)\s*\^|\\(sin|cos|tan|log|ln)\s*\(?[^)$]*[+\-*/^]/;
 
@@ -137,7 +137,8 @@ function unitHits(s) {
 function bareVariables(s) {
   const out = [];
   eachText(s, (t, off) => {
-    for (const m of t.matchAll(/(?<![\w'\\/-])([B-HJ-Zb-z])(?![\w'/-])/g)) {
+    // a lone letter, not part of a word (accented letters count: the K of "Köppen" is not a variable)
+    for (const m of t.matchAll(/(?<![\p{L}\p{N}_'\\/-])([B-HJ-Zb-z])(?![\p{L}\p{N}_'/-])/gu)) {
       const before = t.slice(0, m.index), after = t.slice(m.index + 1);
       if (LABEL_BEFORE.test(before) || LABEL_AFTER.test(after)) continue;
       if (/\(read:[^)]*$/.test(before)) continue;
@@ -190,7 +191,8 @@ export function similar(a, b) {
 }
 export const isDismissed = (q, k, s) => (q.dismissed || []).some((d) => d.k === k && similar(d.s, s) >= 0.7);
 export function dismiss(q, k, s) {
-  q.dismissed = [...(q.dismissed || []).filter((d) => d.k !== k), { k, s: (s || "").slice(0, 400) }];
+  // replaces an earlier dismissal of the same suggestion about the same text, never one about other text
+  q.dismissed = [...(q.dismissed || []).filter((d) => d.k !== k || similar(d.s, s) < 0.7), { k, s: (s || "").slice(0, 400) }];
 }
 
 // ---------------------------------------------------------------- format and lead-in checks
@@ -198,11 +200,16 @@ const SUBJ_WORDS = "biology|chemistry|earth and space|earth science|physics|math
 // "1) Biology - Short Answer", "TOSS-UP 3. Physics", "Short Answer:" at the start of a field
 const LEAD = new RegExp(`^\\s*(?:(?:toss-?up|bonus|tu)\\s*)?(?:\\d{1,2}\\s*[.)]\\s*)?(?:(?:${SUBJ_WORDS})\\b\\s*(?:[-:]+\\s*)?)?(?:(?:short answer|multiple choice)\\b\\s*[-:]*\\s*)?`, "i");
 export function leadIn(s) {
-  const m = (s || "").match(LEAD);
-  if (!m || !m[0].trim()) return "";
-  const t = m[0].toLowerCase();
-  const hasNum = /\d\s*[.)]/.test(t), hasWord = new RegExp(`\\b(${SUBJ_WORDS}|short answer|multiple choice|toss-?up|bonus)\\b`).test(t);
-  return (hasNum && hasWord) || /short answer|multiple choice|toss-?up|bonus/.test(t) ? m[0] : "";
+  // bullets and stray marks first ("* ", "• ", "- "), then a question number, subject and format
+  const b = ((s || "").match(/^\s*(?:[*•#>]+\s*|[-–—+]\s+)+/) || [""])[0];
+  const m = (s || "").slice(b.length).match(LEAD);
+  let lead = "";
+  if (m && m[0].trim()) {
+    const t = m[0].toLowerCase();
+    const hasNum = /\d\s*[.)]/.test(t), hasWord = new RegExp(`\\b(${SUBJ_WORDS}|short answer|multiple choice|toss-?up|bonus)\\b`).test(t);
+    lead = (hasNum && hasWord) || /short answer|multiple choice|toss-?up|bonus/.test(t) ? m[0] : "";
+  }
+  return b.trim() || lead ? b + lead : "";
 }
 const ORDER_RE = /^\s*(order|place|rank|arrange|sort)\b|\bin (increasing|decreasing|ascending|descending) order\b|\bin order (of|from)\b/i;
 const IDENT_RE = /^\s*(identify|select)\b|\b(identify|select) all\b/i;
@@ -299,7 +306,7 @@ export function lint(q) {
     // every question ends with a period or question mark, Identify and Order statements too
     const st = (x.stem || "").trimEnd();
     if (st && !/[.?!]["')\]]*$/.test(st)) {
-      out.push({ text: "End questions with periods", path: [...base, "stem"], at: [st.length, st.length],
+      out.push({ text: "End questions with proper punctuation", path: [...base, "stem"], at: [st.length, st.length],
         fix: (s) => s.trimEnd().replace(/[:;,]$/, "") + "." });
     }
     const given = answerInQuestion(x);
@@ -307,6 +314,12 @@ export function lint(q) {
     x.accept.forEach((a, i) => answerish([...base, "accept", i], a));
     x.reject.forEach((a, i) => answerish([...base, "reject", i], a));
     if (x.kind === "MC") {
+      // a letter typed as the answer text ("Z", "z) ...") means that choice: pick it and clear the text
+      const typed = (x.answer_text || "").trim().match(/^([WXYZwxyz])(?:[).:,\s]|$)/);
+      if (typed) {
+        const L = typed[1].toUpperCase();
+        out.push({ text: `Select ${L}`, path: [...base, "answer_text"], k: "mc-letter@" + base.join("."), apply: (y) => { y.answer = L; y.answer_text = ""; } });
+      }
       itemProblems(x.options, [...base, "options"], out);
       if (x.options.some((o) => !o.trim())) out.push({ text: "Empty choice", path: [...base, "options"] });
       const seen = x.options.map((o) => o.trim().toLowerCase()).filter(Boolean);

@@ -179,6 +179,20 @@ def test_api_flow(client):
     assert c.post("/api/school/people", json={"usernames": ["maxx"]}, headers=H(cap)).status_code == 409
     roster = c.get("/api/school", headers=H(stud)).json()
     assert {p["username"] for p in roster["people"]} == {"kieran", "anna", "maxx", "camille"}
+    assert "join_code" not in roster["school"]   # only captains see it
+    # a school's join code makes a student account; resetting it voids the old one
+    jc = c.get("/api/school", headers=H(cap)).json()["school"]["join_code"]
+    assert jc.startswith("JOIN") and len(jc) == 10
+    assert c.post("/api/join/check", json={"code": jc}).json()["school"] == "Hunter High"
+    joined = c.post("/api/join", json={"code": jc, "username": "newbie", "grade": "9"}).json()
+    jm = c.post("/api/signin", json={"code": joined["code"]}).json()["person"]
+    assert jm["role"] == "student" and jm["school_id"] == sid and jm["username"] == "newbie"
+    assert c.post("/api/join", json={"code": jc, "username": "newbie"}).status_code == 409
+    jc2 = c.post("/api/school/join-code", headers=H(cap)).json()["join_code"]
+    assert jc2 != jc and c.post("/api/join/check", json={"code": jc}).status_code == 401
+    assert any(s.get("join_code") == jc2 for s in c.get("/api/admin", headers=H(c.admin)).json()["schools"])
+    # the admin can read the site's prompts too
+    assert c.post("/api/prompt", json={"kind": "parse"}, headers=H(c.admin)).status_code == 200
     # packet with preload
     pid = c.post("/api/packets", json={"name": "Dec 3", "level": "HS", "preload": {"n": 3, "mode": "sequence",
                                                                                   "subjects": ["Biology", "Physics"]}},
@@ -379,6 +393,12 @@ def test_pdf_compile_one_packet(tmp_path):
            "contacts": ["kieran.x", "anna_1"], "questions": [importer.row_to_question(r)[0] for r in rows]}
     out = exporter.compile_pdfs(db, [pkt], exporter.clean_settings({"difficulty": True}))
     assert out[1][:4] == b"%PDF"
+    # without answers, with the packet's tags, and with the PDF's document properties
+    tagged = {**pkt, "tags": ["practice", "invitational"], "created_at": "2026-12-01T10:00:00.000000Z",
+              "updated_at": "2026-12-12T10:00:00.000000Z"}
+    bare = exporter.compile_pdfs(db, [tagged], exporter.clean_settings({"answers": False, "tags": True}))[1]
+    assert bare[:4] == b"%PDF" and len(bare) < len(out[1])
+    assert "pdfcreationdate={D:20261201100000Z}" in exporter.main_tex(exporter.clean_settings({}), ["x"], [tagged])
 
 
 @pytest.mark.skipif(not TEX, reason="needs TeX Live (runs in the Modal image)")

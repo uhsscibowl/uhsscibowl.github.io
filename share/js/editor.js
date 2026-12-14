@@ -1,7 +1,7 @@
 // The packet editor (spec §5): top bar, question rail, question card, saving and the AI check.
 import { api, fetchFile, imageBlob, imageURL, stream } from "./api.js";
 import { directory, setLeaveGuard, state } from "./app.js";
-import { ask, btn, clear, closePop, confirm, copyText, debounce, demoRefused, dialog, download, errText, fail, h, hint, icon, picker, placePop, popover, seg, shake, sortable, toast, toggle } from "./dom.js";
+import { ask, btn, clear, closePop, confirm, copyText, debounce, demoRefused, dialog, download, errText, fail, h, hint, hints, icon, picker, placePop, popover, seg, shake, sortable, toast, toggle } from "./dom.js";
 import { uploadImage } from "./images.js";
 import {
   CHECK_FIELDS, LETTERS, SHORT, SUBJECTS, canon, composeAnswer, convertText, dismiss, emptyPart, emptyQuestion, get, hasContent, isDismissed, label, lint,
@@ -12,7 +12,7 @@ const DIFFS = ["RR", "Early DE", "Mid DE", "Late DE"];
 // packet review: what the AI may change (labels at most two words), as in backend/roundshare/prompts.py CAPS
 export const CAPS = [["type", "Type", "right-left"], ["subject", "Category", "shapes"], ["subcategory", "Subcategory", "tag"],
   ["difficulty", "Difficulty", "gauge"], ["format", "Format", "list-check"], ["style", "Typos, formatting", "spell-check"],
-  ["clarity", "Clarity", "glasses"], ["giveaway", "Giveaways", "eye-slash"], ["negbait", "Neg bait", "hand"],
+  ["clarity", "Clarity", "glasses"], ["giveaway", "Giveaways", "eye-slash"], ["negbait", "neg-bait", "hand"],
   ["guides", "Read guides", "volume-high"], ["major", "Major wording", "pen-fancy"], ["accept", "Accept/Reject", "circle-check"],
   ["choice_order", "Choice order", "shuffle"], ["choice_values", "New choices", "dice"], ["answer", "Answers", "key"],
   ["notes", "Notes", "note-sticky"], ["unusable", "Unusable", "ban"]];
@@ -111,6 +111,7 @@ export class Editor {
   local(q) {
     const x = structuredClone(q);
     x._orig = canon(x);
+    x._saved = q;   // as loaded, for "Discard changes"
     x._checked = x.check && !x.check.stale ? canon(x, CHECK_FIELDS) : null;
     return x;
   }
@@ -125,8 +126,10 @@ export class Editor {
   // ------------------------------------------------------------------ layout
   draw() {
     const p = this.p;
+    hints.off = !!state.me.admin || !this.editable;
     this.saveBtn = btn("btn solid", "floppy-disk", "Save", "Save (Ctrl+S)", () => this.save());
-    this.unsaved = h("span.pill.warn.sm", { hidden: true }, "Unsaved changes");
+    this.unsaved = h("span.pill.warn.sm.nw", { hidden: true }, "Unsaved changes");
+    this.discardBtn = btn("btn icon flat sm", "rotate-left", null, "Discard changes", () => this.discardDialog(), { hidden: true });
     this.rail = h("ol");
     this.main = h("div");
     this.reviewBox = h("div");
@@ -139,7 +142,7 @@ export class Editor {
 
   topbar() {
     const p = this.p, m = p.can_manage;
-    const name = h("input.pname", { value: p.name, readOnly: !m, title: m ? "Rename" : null, size: Math.max(8, p.name.length),
+    const name = h("input.pname", { value: p.name, readOnly: !m, title: m ? "Rename" : p.name.length > 24 ? p.name : null, size: Math.min(24, Math.max(8, p.name.length)),
       onchange: async (e) => { try { await api.patch(`/api/packets/${p.id}`, { name: e.target.value }); p.name = e.target.value; } catch (er) { fail(er); e.target.value = p.name; } } });
     const level = m && !p.published_at
       ? seg([{ value: "HS", label: "HS" }, { value: "MS", label: "MS" }], p.level, (v) => this.patch({ level: v }), "sm")
@@ -160,7 +163,6 @@ export class Editor {
       h("span.sep"),
       m && !p.community && !dump ? btn("btn icon", "user-group", null, "Share", () => this.shareDialog()) : null,
       m && !dump ? btn("btn icon" + (p.published_at ? " purple" : ""), "bullhorn", null, p.published_at ? "Audience" : "Publish", () => this.publishDialog()) : null,
-      m && p.published_at ? btn("btn icon", "lock-open", null, "Unpublish", () => this.unpublish()) : null,
       p.published_at ? h("span.pill.sm", { title: "Published" }, icon("lock"), publishedOn(p)) : null,
       p.published_at && p.contacts.length ? h("span.pill.sm", { title: "Discord" }, icon("comment"), p.contacts.join(", ")) : null,
       review,
@@ -171,6 +173,7 @@ export class Editor {
       btn("btn icon", "download", null, "Export", async () => (await import("./exportdlg.js")).exportDialog([p], this.dirty())),
       m && !p.published_at && !dump ? btn("btn icon", "trash", null, "Delete packet", () => this.deletePacket()) : null,
       h("span.grow"),
+      this.editable ? this.discardBtn : null,
       this.editable ? this.unsaved : null,
       this.editable ? this.saveBtn : null,
     ];
@@ -183,8 +186,11 @@ export class Editor {
     const running = p.review?.status === "running";
     const st = me.review;
     const title = running ? "Packet review" : st === "site" ? "Reviews resume at midnight" : st === "mine" ? "AI budget resets at midnight" : "Packet review";
-    return hint(btn("btn icon", running ? "spinner" : "list-check", running ? null : st ? null : String(me.reviews_left ?? ""), title, () => this.reviewDialog(),
-      { "aria-disabled": String(!!st || running), disabled: !!st || running }), "review");
+    const b = btn("btn icon", running ? null : "list-check", running ? null : st ? null : String(me.reviews_left ?? ""),
+      running ? "Leave anytime" : st ? title : `${me.reviews_left ?? 0} Gemini 4 Hydrogen calls left today`, () => this.reviewDialog(),
+      { "aria-disabled": String(!!st || running), disabled: !!st || running });
+    if (running) b.append(h("span.pulse.ai"));   // AI at work: a pulsing purple dot
+    return hint(b, "review");
   }
 
   async patch(body) {
@@ -195,6 +201,7 @@ export class Editor {
     const d = this.dirty();
     if (this.saveBtn) this.saveBtn.disabled = !d;
     if (this.unsaved) this.unsaved.hidden = !d;
+    if (this.discardBtn) this.discardBtn.hidden = !d;
   }
 
   // ------------------------------------------------------------------ rail
@@ -252,7 +259,7 @@ export class Editor {
     this.drawer.dataset.filled = "1";
     clear(this.drawer, targets.map((t) => {
       const zone = h("ul.target", { "data-id": t.id, title: t.school_name }, t.name);
-      sortable(zone, { group: { name: "q", pull: false, put: true }, onAdd: (ev) => { ev.item.remove(); this.moveTo(t.id, this.dragIds(ev.item.dataset.id), t.name); } });
+      sortable(zone, { group: { name: "q", pull: false, put: true }, onAdd: (ev) => { ev.item.remove(); if (this.dragCancel) return; this.moveTo(t.id, this.dragIds(ev.item.dataset.id), t.name); } });
       return zone;
     }));
   }
@@ -260,6 +267,17 @@ export class Editor {
   /** While a rail question is dragged: inside the rail it slides in place; outside it floats with the
    *  pointer and the move drawer opens (closing again if it opened by itself and the pointer returns). */
   dragWatch(on) {
+    // Escape cancels a drag: everything goes back where it was
+    if (on) {
+      this.dragEsc = (e) => {
+        if (e.key !== "Escape") return;
+        e.preventDefault(); e.stopPropagation();
+        this.dragCancel = true;
+        document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+        if (window.Sortable?.dragged) document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+      };
+      document.addEventListener("keydown", this.dragEsc, true);
+    } else if (this.dragEsc) { document.removeEventListener("keydown", this.dragEsc, true); this.dragEsc = null; }
     if (!on) {
       document.removeEventListener("pointermove", this.dragMove, true);
       document.removeEventListener("mousemove", this.dragMove, true);
@@ -295,24 +313,38 @@ export class Editor {
     const warn = dump ? {} : railWarnings(this.qs);
     const nums = numbers(this.qs);
     const pend = new Set(this.pendingIds());
+    const auto = new Set((this.rv()?.result.applied || []).map((a) => a.qid));
     if (!this.qs.length) { clear(this.rail, h("li.empty-rail", { style: { display: "block" } }, "No questions yet")); return; }
     clear(this.rail, this.qs.map((q, i) => {
       const badge = this.badge(q);
+      // unsaved changes: an amber dot inside the status circle
+      if (this.isDirty(q) && !(q._conflict || q._locked)) { badge.classList.add("dirty"); if (badge.textContent) badge.classList.add("marked"); badge.append(h("span.dot")); badge.title = "Unsaved"; }
       return h("li" + (q.type === "BONUS" ? ".bonus" : "") + (q.id === this.cur ? ".on" : "") + (this.sel.has(q.id) ? ".sel" : "") + (warn[i] ? ".warn-above" : ""),
         { "data-id": q.id, title: warn[i] || null, onclick: (e) => this.pick(q.id, e) },
         h("span.pill.sm." + (q.type === "TOSS-UP" ? "tu" : "b"), q.type === "TOSS-UP" ? "TU" : q.kind === "VISUAL" ? "VB" : "B"),
         h("span.num", dump ? SHORT[q.subject] || "" : nums[i]),
-        q.stem.trim() ? h("span.snip", pend.has(q.id) ? icon("bolt") : null, q.stem.replace(/\$[^$]*\$/g, "…").slice(0, 60)) : h("span.snip.empty"),
+        q.stem.trim() ? h("span.snip", pend.has(q.id) ? icon("bolt") : null, auto.has(q.id) ? h("span", { title: "AI-edited" }, icon("robot")) : null, q.stem.replace(/\$[^$]*\$/g, "…").slice(0, 60)) : h("span.snip.empty"),
         badge,
         q._conflict || q._locked ? h("span", { title: "Problem", style: { color: "var(--red)" } }, icon("circle-exclamation"))
-          : this.isDirty(q) ? h("span.dot", { title: "Unsaved" }) : h("span"));
+          : h("span"));
     }));
     if (this.editable && window.Sortable && !this.sortable) {
       this.sortable = sortable(this.rail, {
         group: { name: "q", pull: true, put: false }, filter: ".empty-rail",
-        onStart: () => this.dragWatch(true),
+        onStart: (ev) => {
+          this.dragCancel = false;
+          // several selected questions travel as one stack: the others fold into the dragged one, which shows how many
+          const moving = this.dragIds(ev.item.dataset.id);
+          if (moving.length > 1) {
+            for (const li of this.rail.children) if (li !== ev.item && moving.includes(li.dataset.id)) li.classList.add("drag-hidden");
+            ev.item.classList.add("drag-stack");
+            ev.item.append(h("span.pill.sm.stack", { title: `${moving.length} questions` }, String(moving.length)));
+          }
+          this.dragWatch(true);
+        },
         onEnd: (ev) => {
           this.dragWatch(false);
+          if (this.dragCancel) { this.dragCancel = false; this.drawRail(); return; }
           if (ev.to !== this.rail) return;
           if (this.p.kind === "dump") { this.drawRail(); return; }
           let ids = [...this.rail.children].map((li) => li.dataset.id).filter(Boolean);
@@ -481,7 +513,7 @@ export class Editor {
     const c = q.check && !this.stale(q) ? q.check : (q.check || null);
     if (!c) return null;
     return h("div.corner",
-      q.type === "TOSS-UP" && c.neg_bait != null ? h("span.mono", { title: "Neg bait: Probability of interrupting incorrectly due to atypical question wording" },
+      q.type === "TOSS-UP" && c.neg_bait != null ? h("span.mono", { title: "neg-bait: Probability of interrupting incorrectly due to atypical question wording" },
         c.neg_bait.toFixed(2), " ", icon("circle-info")) : null,
       c.difficulty ? h("span.pill.sm", { title: "Estimated round" }, c.difficulty, " ", icon("circle-info")) : null);
   }
@@ -635,7 +667,7 @@ export class Editor {
     const box = h("div.col");
     const draw = () => {
       const name = "mc-" + this.cur + base.join("-") + "-" + Math.random().toString(36).slice(2, 6);
-      const pillEl = h("button.pill", { type: "button", title: "Answer text", onclick: async () => {
+      const pillEl = h("button.pill.wrap", { type: "button", title: "Answer text (if autocapitalization fails)", onclick: async () => {
         const v = await ask(null, composeAnswer(x), x.answer_text);
         if (v !== null) { x.answer_text = convertText(v).text.trim(); this.changed(); pillEl.replaceChildren(icon("check"), h("span", { html: renderText(composeAnswer(x) || "–") })); }
       } }, icon("check"), h("span", { html: renderText(composeAnswer(x) || "–") }));
@@ -693,7 +725,7 @@ export class Editor {
         this.changed(true); draw();
       };
       const add = btn("btn icon", "plus", null, "Add item", () => { x.options.push(""); this.changed(); draw(); box.querySelectorAll(".item textarea")[x.options.length - 1]?.focus(); });
-      const pill = h("span.pill.ok", { title: "Answer" }, x.answer || "–");
+      const pill = h("span.pill.ok.wrap", { title: "Answer" }, x.answer || "–");
       let strip = null, digits = null;
       const drawStrip = () => {
         if (!strip) return;
@@ -1054,6 +1086,34 @@ export class Editor {
     this.save();
   }
 
+  /** The questions with unsaved changes, each with its own discard, and Discard all. */
+  discardDialog() {
+    const nums = numbers(this.qs);
+    const rows = h("div.col");
+    const draw = () => {
+      const dirty = this.qs.filter((q) => this.isDirty(q));
+      if (!dirty.length) { d.close(); return; }
+      clear(rows, dirty.map((q) => h("div.row.nw",
+        h("span.pill.sm" + (q.type === "BONUS" ? ".b" : ".tu"), label(q, nums[this.qs.indexOf(q)])),
+        h("span.snip", (q.stem || "").replace(/\$[^$]*\$/g, "…").slice(0, 70)), h("span.grow"),
+        btn("btn sm icon", "rotate-left", null, "Discard", () => { this.discardOne(q); draw(); }))));
+    };
+    const d = dialog({ class: "wide" }, h("h2", "Discard changes?"), rows,
+      h("div.actions", btn("btn icon", "xmark", null, "Cancel", () => d.close()),
+        btn("btn solid purple", "rotate-left", "Discard all", null, async () => { d.close(); this.qs.forEach((q) => (q._orig = canon(q))); this.loadedOrder = this.qs.map((q) => q.id).join(","); await this.reloadAll(); })));
+    draw();
+  }
+
+  /** Put one question back as it was loaded (a new one goes away). */
+  discardOne(q) {
+    const i = this.qs.indexOf(q);
+    if (i < 0) return;
+    if (q.version == null || !q._saved) this.qs.splice(i, 1);
+    else this.qs[i] = this.local(q._saved);
+    if (!this.qs.some((x) => x.id === this.cur)) this.cur = this.qs[Math.min(i, this.qs.length - 1)]?.id || null;
+    this.drawRail(); this.drawCard(); this.status();
+  }
+
   async reloadAll() {
     if (this.dirty() && !(await confirm("Discard changes?"))) return;
     await this.load();
@@ -1069,10 +1129,21 @@ export class Editor {
   updateCheckButton(q) {
     const b = state.me.budget || {};
     let title = "Check (Ctrl+Enter)", disabled = false, ic = icon("wand-magic-sparkles");
-    if (this.streams[q.id] || q.checking) { disabled = true; ic = icon("spinner"); title = "Checking"; }
+    if (this.streams[q.id] || q.checking) { disabled = true; ic = h("span.pulse.ai"); title = "Checking"; }
     else if (this.isDirty(q)) { disabled = true; title = "Save before checking"; }
     else if (b.reason === "budget") { disabled = true; ic = icon("clock"); title = "AI budget resets at midnight"; }
-    else if (b.reason === "minute") { disabled = true; title = "One check per minute"; }
+    else if (b.reason === "minute") {
+      disabled = true; title = "One check per minute";
+      // re-enable the moment the minute is up (if the server still says wait, the next try just waits a little longer)
+      if (!this.minuteTimer && b.wait) {
+        this.minuteTimer = setTimeout(() => {
+          this.minuteTimer = null;
+          if (state.me.budget?.reason === "minute") state.me.budget = { ...state.me.budget, reason: null, wait: 0 };
+          const cur = this.q();
+          if (cur && this.checkBtn?.isConnected) this.updateCheckButton(cur);
+        }, b.wait * 1000 + 250);
+      }
+    }
     else if (q.kind === "VISUAL" && b.visual === false) { disabled = true; title = "Not available for visual bonuses"; }
     this.checkBtn.disabled = disabled;
     this.checkBtn.title = title;
@@ -1124,7 +1195,7 @@ export class Editor {
     const pills = [];
     const ro = !this.editable || q._locked;
     // a suggestion can be dismissed for this question (it comes back if the question changes a lot)
-    const fix = (title, k, onclick, ...body) => isDismissed(q, k, q.stem) ? null : hint(h("span.pill.sm.review.fixpill", { title, onclick: ro ? null : onclick },
+    const fix = (title, k, onclick, ...body) => isDismissed(q, k, q.stem) ? null : hint(h("span.pill.sm.review.fixpill.wrap", { title, onclick: ro ? null : onclick },
       icon("bolt"), ...body, ro ? null : h("button.btn.flat.sm", { type: "button", title: "Dismiss", onclick: (e) => { e.stopPropagation(); dismiss(q, k, q.stem); this.changed(true); this.drawAI(q); } }, "×")), "bolt");
     if (cls && !live) {
       if (cls.type && cls.type !== q.type && q.kind !== "VISUAL") pills.push(fix("Type", "ai:type:" + cls.type, () => { q.type = cls.type; this.changed(true); this.drawCard(); }, `${q.type} → ${cls.type}`));
@@ -1142,7 +1213,7 @@ export class Editor {
     const answerPills = !sug ? [] : typeof sug === "string"
       ? (sug !== q.answer ? [fix("Answer", "ai:answer:" + sug, () => setAnswer(q, sug), h("span", { html: renderText(sug) }))] : [])
       : Object.entries(sug).map(([L, a]) => { const part = q.parts.find((x) => x.label === L); return part && part.answer !== a ? fix("Answer", `ai:answer:${L}:${a}`, () => setAnswer(part, a), `${L}: `, h("span", { html: renderText(a) })) : null; }).filter(Boolean);
-    const also = (c?.also_accept || []).filter((a) => !q.accept.includes(a) && !isDismissed(q, "ai:accept:" + a, q.stem)).map((a) => h("span.pill.sm.ok", { title: "Accept", onclick: ro ? null : () => { q.accept.push(a); this.changed(); this.drawCard(); } },
+    const also = (c?.also_accept || []).filter((a) => !q.accept.includes(a) && !isDismissed(q, "ai:accept:" + a, q.stem)).map((a) => h("span.pill.sm.ok.wrap", { title: "Accept", onclick: ro ? null : () => { q.accept.push(a); this.changed(); this.drawCard(); } },
       "+ ", h("span", { html: renderText(a) }), ro ? null : h("button.btn.flat.sm", { type: "button", title: "Dismiss", onclick: (e) => { e.stopPropagation(); dismiss(q, "ai:accept:" + a, q.stem); this.changed(true); this.drawAI(q); } }, "×")));
     const thoughts = c?.thoughts || "";
     const thoughtBox = thoughts && this.showThoughts ? h("div.thoughts", thoughts) : null;
@@ -1154,15 +1225,28 @@ export class Editor {
     // the model pill opens the exact prompt that was sent
     const model = c?.model ? (c.prompt && !live ? hint(h("button.pill.sm.ghost.mono", { type: "button", title: "Prompt", onclick: () => this.showPrompt(`/api/questions/${q.id}/prompt`) },
       c.model.replace(/^.*\//, ""), " ", icon("robot")), "model") : h("span.pill.sm.ghost.mono", { title: "Model" }, c.model.replace(/^.*\//, ""))) : null;
+    // other models solved it on their own because the check called the key wrong; some found the key right
+    const dispute = !live && c?.dispute?.length ? h("button.pill.sm.warn", { type: "button", onclick: () => this.showDispute(c.dispute) },
+      icon("scale-balanced"), " ", "Key disputed") : null;
     clear(this.aiBox, h("div.ai" + (!live && this.stale(q) ? ".stale" : ""),
-      h("div.row", verdict || (live ? h("span.pill.sm.purple", { title: "Checking" }, h("span.pulse")) : null), pills,
+      h("div.row", verdict || (live ? h("span.pill.sm.purple", { title: "Checking" }, h("span.pulse")) : null), dispute, pills,
         h("span.grow"),
-        thoughts ? hint(btn("btn icon flat sm" + (this.showThoughts ? " on" : ""), "brain", null, "Reasoning", () => { this.showThoughts = !this.showThoughts; this.drawAI(q); }), "brain") : null,
-        copy, model),
+        h("span.aitools", thoughts ? hint(btn("btn icon flat sm" + (this.showThoughts ? " on" : ""), "brain", null, "Reasoning", () => { this.showThoughts = !this.showThoughts; this.drawAI(q); }), "brain") : null,
+          copy, model)),
       thoughtBox,
       fb.length ? h("div.fb", fb) : null,
       answerPills.length || also.length ? h("div.row", answerPills, also) : null));
     if (thoughtBox && live) thoughtBox.scrollTop = thoughtBox.scrollHeight;
+  }
+
+  /** The second opinions on a disputed key: each model's verdict on the key, its answer and its working. */
+  showDispute(ops) {
+    const d = dialog({ class: "wide" }, h("div.row", h("h2", { style: { margin: 0 } }, icon("scale-balanced")), h("span.grow"),
+      btn("btn icon flat", "xmark", null, "Close", () => d.close())),
+    h("div.col", ops.map((o) => h("div.suggestion",
+      h("div.row", h("span.pill.sm" + (o.key_correct ? ".ok" : ".bad"), icon(o.key_correct ? "check" : "xmark")),
+        h("span.pill.sm.ghost.mono", o.model.replace(/^.*\//, "")), o.answer ? h("span", { html: renderText(o.answer) }) : null),
+      h("div", { html: renderText(o.work || "") })))));
   }
 
   /** A prompt the site sent (from a model pill), with a copy button. */
@@ -1190,7 +1274,8 @@ export class Editor {
   drawReview() {
     const r = this.p.review;
     if (!r || r.hidden) { clear(this.reviewBox); return; }
-    if (r.status === "running") { clear(this.reviewBox, h("div.reviewpanel", h("div.row", h("i.fa-solid.fa-spinner.spinning"), "Packet review"))); return; }
+    // the review runs on the server: this page can be closed meanwhile
+    if (r.status === "running") { clear(this.reviewBox, h("div.reviewpanel", h("div.row", h("span.pulse.ai"), h("b", "Packet review"), h("span.soft", "Leave anytime")))); return; }
     if (r.status === "failed") { clear(this.reviewBox, h("div.reviewpanel", h("span.pill.bad", "Review failed"))); return; }
     const res = this.rv()?.result;
     if (!res) { clear(this.reviewBox); return; }
@@ -1209,10 +1294,11 @@ export class Editor {
     const originals = Object.keys(res.originals || {}).length;
     clear(this.reviewBox, h("div.reviewpanel",
       h("div.row", icon("list-check"),
-        res.applied.length ? h("span.pill.sm.tint", { title: "Applied" }, icon("bolt"), " ", res.applied.length) : null,
-        h("span.pill.sm" + (pending ? ".review" : ".ghost"), { title: "Suggestions" }, icon("lightbulb"), " ", pending),
+        res.applied.length ? h("span.pill.sm.tint", { title: `${res.applied.length} applied` }, icon("bolt"), " ", res.applied.length) : null,
+        h("span.pill.sm" + (pending ? ".review" : ".ghost"), { title: `${pending} suggestions` }, icon("lightbulb"), " ", pending),
         h("span.grow"),
-        originals ? btn("btn sm", "download", "Download original", "Download original", async () => {
+        res.thoughts ? btn("btn icon flat sm", "brain", null, "Reasoning", () => download(new Blob([res.thoughts], { type: "text/plain" }), `review-${r.id}-reasoning.txt`)) : null,
+        originals ? btn("btn sm", "download", "Download original packet", null, async () => {
           try { const { blob, name } = await fetchFile(`/api/reviews/${r.id}/originals`, undefined, "GET"); download(blob, name); } catch (e) { fail(e); }
         }) : null,
         res.model ? h("button.pill.sm.ghost.mono", { type: "button", title: "Prompt", onclick: () => this.showPrompt(`/api/reviews/${r.id}/prompt`) }, res.model, " ", icon("robot")) : null,
@@ -1240,12 +1326,29 @@ export class Editor {
       if (Array.isArray(v)) return h("div", v.length ? v.map((x, i) => h("div", { html: (k === "options" ? `<b>${i + 1}.</b> ` : "") + renderText(x) })) : "–");
       return h("div", { html: renderText(String(v ?? "")) || "–" });
     };
+    const key = [...sg.kinds].sort().join(",");
+    const like = this.rv().result.suggestions.filter((x) => x.status === "pending" && [...x.kinds].sort().join(",") === key).length;
+    // a small change shows word by word; a long rewrite shows whole
+    const pair = (k) => {
+      const a = sg.before[k], b = sg.fields[k];
+      if (typeof a === "string" && typeof b === "string" && !a.includes("$") && !b.includes("$")) {
+        const w = wordDiff(a, b);
+        if (w) return [h("div.before.words", { html: w[0] }), h("div.after.words", { html: w[1] })];
+      }
+      if (Array.isArray(a) && Array.isArray(b) && k === "options" && a.length === b.length && !a.concat(b).some((x) => String(x).includes("$"))) {
+        const rows = a.map((x, i) => wordDiff(String(x), String(b[i])) || [esc(x), esc(b[i])]);
+        return [h("div.before.words", rows.map((r, i) => h("div", { html: `<b>${i + 1}.</b> ` + r[0] }))),
+          h("div.after.words", rows.map((r, i) => h("div", { html: `<b>${i + 1}.</b> ` + r[1] })))];
+      }
+      return [h("div.before", show(k, a)), h("div.after", show(k, b))];
+    };
     return h("div.suggestion",
       h("div.row", sg.kinds.map((k) => h("span.pill.sm.review", icon(CAP_ICON[k] || "lightbulb"), " ", CAP_LABEL[k] || k)), h("span.grow"),
+        this.editable && like > 1 ? btn("btn sm", "check-double", "Accept all like this", null, () => this.acceptLike(sg)) : null,
         this.editable ? btn("btn icon sm", "xmark", null, "Reject", () => this.decide(sg, false)) : null,
         this.editable ? btn("btn icon sm solid", "check", null, "Accept", () => this.decide(sg, true)) : null),
       sg.reason ? h("div.soft", { html: renderText(sg.reason) }) : null,
-      Object.keys(sg.fields).map((k) => h("div.diff", h("span.label", FIELD_LABEL[k] || k), h("div.before", show(k, sg.before[k])), h("div.after", show(k, sg.fields[k])))));
+      Object.keys(sg.fields).map((k) => h("div.diff", h("span.label", FIELD_LABEL[k] || k), ...pair(k))));
   }
 
   /** Accept or reject a suggestion (anyone who can edit the packet); the changed questions reload from the server. */
@@ -1262,7 +1365,23 @@ export class Editor {
       fail(e);
     }
     this.topbarRefresh(); this.drawReview(); this.drawRail(); this.drawCard();
-    if (this.walk) this.nextPending();
+    if (this.walk) this.nextPending(true);   // stays on this question while it has suggestions left
+  }
+
+  /** Accept every pending suggestion of the same kinds as this one (say, all the subcategory changes). */
+  async acceptLike(sg) {
+    const key = [...sg.kinds].sort().join(",");
+    const like = this.rv().result.suggestions.filter((x) => x.status === "pending" && [...x.kinds].sort().join(",") === key);
+    if (like.some((x) => { const q = this.qs.find((y) => y.id === x.qid); return q && this.isDirty(q); })) { toast("Save first", "warn"); return; }
+    let res = null;
+    for (const it of like) {
+      try { res = (await api.post(`/api/reviews/${this.p.review.id}/suggestions/${it.id}`, { accept: true })).result; }
+      catch (e) { if (e.code !== "stale" && e.code !== "gone") { fail(e); break; } }
+    }
+    if (res) this.p.review.result = res;
+    await this.refetch(like.map((x) => x.qid));
+    this.topbarRefresh(); this.drawReview(); this.drawRail(); this.drawCard();
+    if (this.walk) this.nextPending(true);
   }
 
   /** Replace some questions with their saved versions. */
@@ -1418,7 +1537,11 @@ export class Editor {
       seg([{ value: "everyone", icon: "globe", label: "Everyone" }, { value: "chosen", icon: "user-check", label: "Chosen" }], audience, (v) => { audience = v; box.hidden = v !== "chosen"; }),
       h("div", { style: { marginTop: "10px" } }, box),
       this.p.published_at ? null : problems,
-      h("div.actions", btn("btn icon", "xmark", null, "Cancel", () => d.close()),
+      h("div.actions",
+        // a published packet is unpublished from here (it then becomes editable again)
+        this.p.published_at ? btn("btn icon", "lock-open", null, "Unpublish", async () => { d.close(); await this.unpublish(); }) : null,
+        h("span.grow"),
+        btn("btn icon", "xmark", null, "Cancel", () => d.close()),
         pub = btn("btn solid", "bullhorn", null, "Publish", async () => {
           if (!this.p.published_at && this.dirty() && !(await confirm("Discard changes?"))) return;
           const first = !this.p.published_at;
@@ -1507,4 +1630,27 @@ export function unfinished(q) {
   };
   if (q.kind === "VISUAL") return !q.image || !q.stem.trim() || !q.parts.length || !q.parts.every(done);
   return !done(q);
+}
+
+const esc = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+/** Word-level diff of two plain texts as [before html, after html] with the changed words marked, or null when most
+ *  of the text changed (then the whole old and new texts read better). */
+export function wordDiff(a, b) {
+  const A = a.split(/(\s+)/), B = b.split(/(\s+)/);
+  const n = A.length, m = B.length;
+  if (n * m > 250000) return null;
+  const L = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = A[i] === B[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  let i = 0, j = 0, same = 0;
+  const x = [], y = [];
+  while (i < n && j < m) {
+    if (A[i] === B[j]) { x.push(esc(A[i])); y.push(esc(B[j])); if (A[i].trim()) same++; i++; j++; }
+    else if (L[i + 1][j] >= L[i][j + 1]) { if (A[i].trim()) x.push(`<del>${esc(A[i])}</del>`); else x.push(esc(A[i])); i++; }
+    else { if (B[j].trim()) y.push(`<ins>${esc(B[j])}</ins>`); else y.push(esc(B[j])); j++; }
+  }
+  for (; i < n; i++) x.push(A[i].trim() ? `<del>${esc(A[i])}</del>` : esc(A[i]));
+  for (; j < m; j++) y.push(B[j].trim() ? `<ins>${esc(B[j])}</ins>` : esc(B[j]));
+  const words = Math.max(A.filter((t) => t.trim()).length, B.filter((t) => t.trim()).length);
+  return words && same / words >= 0.5 ? [x.join(""), y.join("")] : null;
 }

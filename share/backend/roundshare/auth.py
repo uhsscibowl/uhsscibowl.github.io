@@ -66,11 +66,24 @@ def issue_code(db, person_id):
     """Give a person a fresh code (voids the old one) and return it; shown once."""
     for _ in range(5):
         code = new_code()
+        if code.upper().startswith("JOIN"):   # those are schools' join codes
+            continue
         h = code_hash(code)
         if not db.one("SELECT 1 FROM people WHERE code_hash = ?", h):
             db.run("UPDATE people SET code_hash = ? WHERE id = ?", h, person_id)
             return code
     raise ApiError(500, "code_collision")
+
+
+def join_school(db, code, ip):
+    """The active school whose join code this is (throttled like sign-in), or raise."""
+    iph = sha256("ip:" + (ip or "?"))
+    if db.one("SELECT COUNT(*) AS n FROM signin_failures WHERE ip_hash = ? AND at > ?", iph, iso(now() - FAIL_WINDOW))["n"] >= FAIL_LIMIT:
+        raise ApiError(429, "throttled")
+    s = db.one("SELECT id, name, level FROM schools WHERE join_code = ? AND active = 1", code) if code.startswith("JOIN") else None
+    if not s:
+        _fail(db, iph)
+    return s
 
 
 def ensure_admin_code(db):

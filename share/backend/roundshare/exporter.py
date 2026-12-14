@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import zipfile
+from datetime import timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import ScienceBowl as SB  # noqa: E402
@@ -21,7 +22,8 @@ BACKEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXTRA = ["author", "difficulty", "neg_bait", "check"]
 FONTS = [f"{fam}{n}" for fam in ("serif", "sans") for n in range(1, 6)]
 DEFAULT_SETTINGS = dict(logo=None, discord=True, toptext="", font="serif1", size=11, paper="white",
-                        greyscale=False, ids=False, date=False, difficulty=False, color1="674EA7", color2="0B5394")
+                        greyscale=False, ids=False, date=False, difficulty=False, tags=False, answers=True,
+                        color1="674EA7", color2="0B5394")
 hooks = {"compile": None}   # app.py: run LaTeX in the TeX image (tex_compile.remote)
 
 
@@ -31,7 +33,7 @@ def clean_settings(s):
     s["size"] = 12 if str(s["size"]) == "12" else 11
     s["paper"] = "cream" if s["paper"] == "cream" else "white"
     s["toptext"] = str(s["toptext"] or "").replace("\n", " ")[:300]
-    for k in ("discord", "greyscale", "ids", "date", "difficulty"):
+    for k in ("discord", "greyscale", "ids", "date", "difficulty", "tags", "answers"):
         s[k] = bool(s[k])
     s["logo"] = s["logo"] if isinstance(s["logo"], int) else None
     for k in ("color1", "color2"):
@@ -66,8 +68,11 @@ def load_packets(db, pkts):
     schools = {p["school_id"] for p in pkts}
     caps = db.all(f"SELECT school_id, discord FROM people WHERE role = 'captain' AND deleted_at IS NULL AND discord IS NOT NULL "
                   f"AND school_id IN ({','.join('?' * len(schools))}) ORDER BY username", *schools)
+    tags = db.all(f"SELECT pt.packet_id, t.name FROM packet_tags pt JOIN tags t ON t.id = pt.tag_id "
+                  f"WHERE pt.packet_id IN ({marks}) ORDER BY t.name", *ids)
     for p in pkts:
         p["contacts"] = [c["discord"] for c in caps if c["school_id"] == p["school_id"]]
+        p["tags"] = [t["name"] for t in tags if t["packet_id"] == p["id"]]
     return pkts
 
 
@@ -75,7 +80,7 @@ def packet_content_hash(p):
     return sha256(canon([{k: q.get(k) for k in ("id", "type", "subject", "subcategory", "kind", "stem", "options",
                                                  "answer", "answer_text", "accept", "reject", "notes", "image", "parts")}
                          for q in p["questions"]] + [p["name"], p["level"], p.get("difficulty"), p.get("print_difficulty"),
-                                                     p.get("school_name")]))[:20]
+                                                     p.get("school_name"), p.get("tags")]))[:20]
 
 
 # ------------------------------------------------------------ rows
@@ -192,8 +197,27 @@ def plain_tex(q, num="1"):
 
 
 # ------------------------------------------------------------ TeX
-def main_tex(s, rounds=None):
+def pdf_meta(pkts):
+    """hyperref keys for the PDF's document properties: title, author, subject, keywords and real dates."""
+    def d(v):
+        t = parse_iso(v) or now()
+        return t.astimezone(timezone.utc).strftime("D:%Y%m%d%H%M%SZ")
+    esc = lambda x: SB.tex_text(str(x or ""))
+    title = "; ".join(p["name"] for p in pkts)
+    schools = sorted({p.get("school_name") or "" for p in pkts} - {""})
+    authors = sorted({q.get("author_name") for p in pkts for q in p.get("questions", []) if q.get("author_name")})
+    words = sorted({w for p in pkts for w in [p.get("level"), p.get("difficulty"), *(p.get("tags") or [])] if w})
+    made = min((p.get("created_at") or iso() for p in pkts), default=iso())
+    changed = max((p.get("updated_at") or iso() for p in pkts), default=iso())
+    return (f"\\hypersetup{{pdftitle={{{esc(title)}}}, pdfauthor={{{esc(', '.join(schools + authors))}}}, "
+            f"pdfsubject={{Science Bowl}}, pdfkeywords={{{esc(', '.join(words))}}}, pdfcreator={{Roundshare}}, "
+            f"pdfcreationdate={{{d(made)}}}, pdfmoddate={{{d(changed)}}}}}")
+
+
+def main_tex(s, rounds=None, pkts=None):
     opts = ["unbolded"]
+    if not s.get("answers", True):
+        opts.append("noanswers")
     if s["size"] == 12:
         opts.append("12pt")
     if s["paper"] == "cream":
@@ -215,6 +239,8 @@ def main_tex(s, rounds=None):
         L.append("\\iconfile{logo.png}")
     if s["toptext"].strip():
         L.append(f"\\toptext{{{SB.tex_text(s['toptext'].strip())}}}")
+    if pkts:
+        L.append(pdf_meta(pkts))
     L.append(f"\\compile{{{', '.join(rounds) if rounds else ''}}}")
     return "\n".join(L) + "\n"
 
@@ -240,6 +266,17 @@ def write_project(db, folder, pkts, s):
                 when = parse_iso(p.get("first_published_at")) or now()
                 fh.write(f"\\Packet[{SB.tex_text(p['school_name'])}]{{{SB.tex_text(p['name'])}}}"
                          f"{{{season_end_year(when)}}}{{{p['level']}}}{{{rnd}}}\n")
+    if s.get("tags"):
+        for rnd, p in rounds.items():
+            if not p.get("tags"):
+                continue
+            f = os.path.join(folder, "Packets", f"{rnd}.tex")
+            with open(f, encoding="utf-8") as fh:
+                text = fh.read()
+            tags = SB.tex_text(", ".join(p["tags"]))
+            text = text.replace("\\Packet[", "\\PacketTags{" + tags + "}\n\\Packet[", 1)
+            with open(f, "w", encoding="utf-8") as fh:
+                fh.write(text)
     if s.get("date"):
         for rnd, p in rounds.items():
             f = os.path.join(folder, "Packets", f"{rnd}.tex")
@@ -265,7 +302,7 @@ def write_project(db, folder, pkts, s):
             s = {**s, "logo": None}
     shutil.copy(os.path.join(BACKEND, "ScienceBowl.cls"), os.path.join(folder, "ScienceBowl.cls"))
     with open(os.path.join(folder, "Main.tex"), "w", encoding="utf-8") as fh:
-        fh.write(main_tex(s))
+        fh.write(main_tex(s, None, pkts))
     return rounds
 
 
@@ -336,7 +373,7 @@ def compile_pdfs(db, pkts, s):
         for rnd, p in rounds.items():
             main = f"Main-{p['id']}.tex"
             with open(os.path.join(d, main), "w", encoding="utf-8") as fh:
-                fh.write(main_tex(s, [rnd]))
+                fh.write(main_tex(s, [rnd], [p]))
             mains[main] = p["id"]
         if hooks["compile"]:
             files = {}

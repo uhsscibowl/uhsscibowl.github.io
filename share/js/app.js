@@ -1,6 +1,6 @@
 // Shell: sign-in, folder-tab navigation and the hash router.
 import { api, code } from "./api.js";
-import { btn, clear, fail, h, icon } from "./dom.js";
+import { btn, clear, errText, fail, h, hints, icon, shake, showCode } from "./dom.js";
 
 export const state = { me: null, directory: null, guard: null };
 
@@ -44,6 +44,16 @@ function signinScreen(err) {
     if (c.length !== 10 || !/^[A-Za-z0-9]{10}$/.test(c)) { bad(); return; }
     cells.forEach((x) => (x.disabled = true));
     wait.hidden = false; msg.hidden = true;
+    // a school's join code: make your own student account, then sign in with your new code
+    if (c.startsWith("JOIN")) {
+      try { const { school } = await api.post("/api/join/check", { code: c }); joinForm(c, school); return; }
+      catch (e2) {
+        cells.forEach((x) => { x.disabled = false; x.classList.add("bad"); });
+        wait.hidden = true; msg.hidden = false;
+        msg.textContent = e2.code === "throttled" ? "Too many" : "Code not recognized";
+        return;
+      }
+    }
     try {
       code.set(c);
       state.me = await api.post("/api/signin", { code: c });
@@ -83,6 +93,28 @@ function signinScreen(err) {
   });
   clear(root, h("div.signin", h("form", { onsubmit: (e) => { e.preventDefault(); submit(); } },
     h("div.cells", cells), msg, wait)));
+  /** Joining a school: a username and grade, then the personal code (shown once) signs you in. */
+  function joinForm(join, school) {
+    const user = h("input.box", { placeholder: "Username", autocomplete: "off", maxlength: 10 });
+    const grade = h("select.box", { title: "Grade" }, ["", "6", "7", "8", "9", "10", "11", "12"].map((g) => h("option", { value: g }, g || "Grade")));
+    const err = h("span.pill.bad", { hidden: true });
+    const go = btn("btn solid icon", "check", null, "Join", async (e) => {
+      const u = user.value.trim().toLowerCase();
+      if (!/^[a-z]{3,10}$/.test(u)) { shake(e.currentTarget, user); return; }
+      try {
+        const r = await api.post("/api/join", { code: join, username: u, grade: grade.value || null });
+        const d = showCode(r.code, r.username);
+        d.addEventListener("close", async () => {
+          code.set(r.code);
+          try { state.me = await api.post("/api/signin", { code: r.code }); state.justSignedIn = true; route(); } catch { signinScreen(); }
+        });
+      } catch (er) { err.hidden = false; err.textContent = er.code === "taken" ? "Username taken" : errText(er); shake(go, user); }
+    });
+    clear(root, h("div.signin", h("form.col", { style: { alignItems: "center" }, onsubmit: (e) => { e.preventDefault(); go.click(); } },
+      h("span.pill", icon("school"), school), h("div.row", user, grade, go), err,
+      btn("btn flat sm icon", "arrow-left", null, "Back", () => signinScreen()))));
+    setTimeout(() => user.focus(), 0);
+  }
   setTimeout(() => cells[0].focus(), 0);
 }
 
@@ -125,6 +157,7 @@ export async function route() {
   let key = parts[0] || (state.me.admin ? "admin" : "packets");
   if (state.me.admin) { if (!["admin", "all", "p"].includes(key)) key = "admin"; }
   else if (key === "admin" || key === "all" || !routes[key]) key = "packets";
+  hints.off = !!state.me.admin;
   const screen = await routes[key]();
   const panel = shell(key === "p" ? (state.me.admin ? "all" : "packets") : key);
   if (!state.me.admin && (state.justSignedIn || !localStorage.getItem("share.tutorialSeen"))) {
@@ -143,7 +176,16 @@ window.addEventListener("hashchange", async () => {
   if (leaveGuard && !(await leaveGuard())) { history.replaceState(null, "", lastHash); return; }
   leaveGuard = null;
   lastHash = location.hash;
-  route();
+  routing = route();
 });
+
+/** Go to a screen and resolve once it has loaded (a dialog can stay open, busy, until then). */
+let routing = Promise.resolve();
+export async function go(hash) {
+  if (location.hash === hash) return route();
+  location.hash = hash;
+  await new Promise((r) => setTimeout(r, 0));
+  await routing;
+}
 window.addEventListener("share:signedout", () => { code.clear(); state.me = null; signinScreen("Code not recognized"); });
 window.addEventListener("load", route);

@@ -36,6 +36,8 @@ export function settingsControls(s, onChange) {
     h("button.swatch", { type: "button", title: t, style: { background: c }, "aria-pressed": String((s.paper || "white") === k), onclick: () => { set("paper", k); drawPaper(); } })));
   drawPaper();
 
+  // the two color pills do nothing in black and white
+  const colors = h("div.row.colors" + (s.greyscale ? ".off" : ""), colorPill("TU", "Toss-up color", "color1"), colorPill("B", "Bonus color", "color2"));
   return h("div.col",
     h("div.row", { style: { alignItems: "flex-start", gap: "1rem" } }, logo,
       h("div.col", { style: { flex: "1", minWidth: "0" } },
@@ -45,12 +47,14 @@ export function settingsControls(s, onChange) {
         h("div.row",
           seg([{ value: 11, label: "11", title: "11 pt" }, { value: 12, label: "12", title: "12 pt" }], Number(s.size || 11), (v) => set("size", v), "sm"),
           paper,
-          toggle("Show Discord", "comment", s.discord !== false, (v) => set("discord", v)),
-          toggle("Show color", "palette", !s.greyscale, (v) => set("greyscale", !v)),
-          toggle("Show IDs", "hashtag", !!s.ids, (v) => set("ids", v)),
-          toggle("Show date", "calendar", !!s.date, (v) => set("date", v)),
-          toggle("Show difficulty", "gauge", !!s.difficulty, (v) => set("difficulty", v))),
-        h("div.row", colorPill("TU", "Toss-up color", "color1"), colorPill("B", "Bonus color", "color2")))));
+          toggle("Discord", "comment", s.discord !== false, (v) => set("discord", v), "Show Discord usernames of captains"),
+          toggle("Color", "palette", !s.greyscale, (v) => { set("greyscale", !v); colors.classList.toggle("off", !v); }, "Show in color"),
+          toggle("IDs", "hashtag", !!s.ids, (v) => set("ids", v), "Show question IDs"),
+          toggle("Date", "calendar", !!s.date, (v) => set("date", v), "Show date generated"),
+          toggle("Difficulty", "gauge", !!s.difficulty, (v) => set("difficulty", v), "Show packet difficulty"),
+          toggle("Tags", "tags", !!s.tags, (v) => set("tags", v), "Show packet tags"),
+          toggle("Answers", "key", s.answers !== false, (v) => set("answers", v), "Show answers")),
+        colors)));
 
   /** A TU or B pill in the chosen color; clicking it opens the color picker. */
   function colorPill(text, title, key) {
@@ -64,6 +68,7 @@ export function settingsControls(s, onChange) {
 
 /** The factory settings (what "Reset to default" restores). */
 export const DEFAULTS = { logo: null, discord: true, toptext: "", font: "serif1", size: 11, paper: "white", greyscale: false, ids: false, date: false, difficulty: false,
+  tags: false, answers: true,
   color1: "674EA7", color2: "0B5394" };
 
 export const GRADES = ["", "6", "7", "8", "9", "10", "11", "12", "unc"];

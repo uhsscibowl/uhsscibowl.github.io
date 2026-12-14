@@ -50,7 +50,10 @@ share/
   Grades go up every July 1 (12 → unc).
 * Schools have a level (HS/MS) that all their packets take. The admin creates schools and captains,
   adds students, deactivates schools (their unpublished packets become community packets anyone can edit).
-* Captains add and manage students; only the admin manages captains (codes, demotion, deletion).
+* Captains add and manage students; only the admin manages captains (codes, demotion, deletion), and can make a student a captain.
+* Each active school has a join code (`schools.join_code`, "JOIN" + 6 letters or digits, kept in plain text so captains and
+  the admin can always see it, and either can replace it). Typed at sign-in it lets someone make their own student account
+  (`/api/join`), throttled like sign-in. Personal codes never start with JOIN.
 * Deleting a person freezes them (code voided, hidden everywhere, data kept); captains (for their
   school) and the admin can undelete, which issues a new code, or erase them for good (captains: students only).
 * **Packet access:** each packet has an edit list (schools and people), starting with its own school.
@@ -83,18 +86,24 @@ share/
 * AI check: Groq models first (fast, streamed), Gemma on Google as fallback (it thinks silently for about
   a minute before answering). Gemini Decision 1 classifies type, subject, subcategory, difficulty and neg bait.
   Budgets: one check per person per minute, daily tokens per person and site-wide. A check can be overridden
-  (green, no check mark) by anyone who can edit it.
+  (green, no check mark) by anyone who can edit it. When a check calls the key wrong, two other models of the check order
+  solve the question independently (`prompts.VERIFY`); if either finds the key right the check shows "Key disputed" with
+  their working (`check_dispute`), and if both do the answer suggestion is dropped and the verdict becomes Minor Issues.
+  IDENTIFY/ORDER answers reach the AI spelled out (`answer_items`).
 * Packet review (Gemini 4 Hydrogen): the captain sets each kind of change (prompts.CAPS) to off, suggest or apply,
   plus their own instructions; the prompt is built from those choices. "Apply" edits are written at once (originals
   kept in the review, downloadable as CSV); suggestions wait for anyone with edit access to accept or reject them.
   The AI never writes new content or touches images. AI import (captains) also uses Hydrogen: it copies questions
   verbatim and fields not found in the source get the "Text changed" flag; it runs as a job (`import_job`), and
   the request waits up to 7 minutes before the page polls `/api/import/ai/{token}` instead. Ten Hydrogen uses per captain per day
-  (reviews + imports), site-wide 20 per Google key.
+  (reviews + imports), site-wide 20 per Google key. The review keeps the model's reasoning (download) and a `not_ready`
+  list; when every suggestion for a question is accepted and it isn't on that list, the question is marked Verified.
 * Export: CSV (standard columns + author, difficulty, neg_bait, check), TeX ZIP (`Main.tex` + class +
   `Packets/*.tex` + images), PDF (compiled in the TeX image, cached on the Volume for published packets).
   PDF options: logo, info text, font (10), size, paper, toss-up and bonus colors, color on/off, Discord names,
-  IDs, date (`\PacketDate`), difficulty. The ZIP download is the TeX project (uploads to Overleaf as is). Publishing
+  IDs, date (`\PacketDate`), difficulty, tags (`\PacketTags`), answers (class option `noanswers` leaves them out). The PDF's
+  document properties (title, schools and authors, keywords, real creation and change dates) come from `exporter.pdf_meta`.
+  Published packets' cards download their snapshot directly. The ZIP download is the TeX project (uploads to Overleaf as is). Publishing
   makes a PDF snapshot with the publisher's settings (`packets.snapshot`); viewers download it unless they change a
   setting for that download. Copy plain TeX (standard LaTeX) and Copy fancy TeX (the class's commands) per question.
 * The admin sees every packet read-only (Packets tab), for troubleshooting.
@@ -108,7 +117,12 @@ share/
 * **As little text as possible.** Any visible string longer than two words must be approved by the owner:
   the approved strings are listed below. Ask the owner in chat before shipping a new one (there is no
   pending list), then add it below once approved.
-* Dialogs close with Escape or a click on the backdrop (`dialog()` in dom.js); an open menu closes first.
+* Dialogs close with Escape or a click on the backdrop (`dialog()` in dom.js); an open menu closes first. A popover's own
+  button closes it again.
+* Tooltips: every `title` shows as a small ink pill (dom.js), never the browser's own. A tooltip says more than the
+  label or isn't there (`btn`, `seg` and `toggle` drop a title equal to the label); a count's tooltip names it ("39 suggestions").
+* AI at work shows a pulsing purple dot (`span.pulse`); the spinner is for everything else. Hints (`hint()`) are off for
+  the admin and on read-only screens (`hints.off`).
 * Refused input: the button shakes red and the fields at fault get a red outline (`shake(button, fields)`).
 * AI: every check records its model and reasoning (shown behind a button); the check also suggests an answer.
   A question's ⋯ menu, the export window and the import window copy the site's own prompt (`/api/prompt`)
@@ -144,10 +158,13 @@ share/
 `Write as Identify` · `Write as Order` · `Remove question number` · `Move to Dump` · `Insert at start` ·
 `Fill gaps with blanks` · `Delete blank questions` · `Move to end` · `New packet` · `Custom instructions` ·
 `No questions match` · `Download original` · `Typos, formatting` · `Existing packet` ·
-`Create packet per round (AI)` · `Create blank question` · `Differing format?` · `AI will parse` · `Will parse automatically` ·
+`Create packet per round (AI)` · `Differing format?` · `AI will parse` · `Will parse automatically` ·
 `AI feedback, customizable` · `Will copy verbatim` · `Apply (without asking)` · `AI Options` · `PDF or other file?` · `Copy prompt` ·
-`Copy prompt to parse using external AI` · `Gemini 4 Hydrogen calls left today` · `Blank question` ·
-`End questions with periods`.
+`Copy prompt to parse using external AI` · `{n} Gemini 4 Hydrogen calls left today` · `End questions with proper punctuation` ·
+`Doesn't seem to follow website format (AI parsing needed)` · `Automatically reorder questions` · `Discard inputs` ·
+`Answer text (if autocapitalization fails)` · `Download original packet` · `Accept all like this` · `Edit access shared with you` ·
+`Show Discord usernames of captains` · `Show in color` · `Show question IDs` · `Show date generated` · `Show packet difficulty` ·
+`Show packet tags` · `{n} suggestions` (and other counts with their noun) · `Leave anytime` · `Key disputed` · `Unused questions`.
 
 ## Working on it
 
