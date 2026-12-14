@@ -199,3 +199,17 @@ def test_chunking():
     text = "\n".join(f"TOSS-UP\n{i}) Physics - Short Answer {'x' * 900}\nANSWER: 1" for i in range(40))
     chunks = ai.chunk_text(text, 4000)
     assert all(len(c) <= 4000 * 3.5 for c in chunks) and "".join(chunks) == text
+
+
+def test_over_budget_check_tries_only_gemma(db, monkeypatch):
+    calls = []
+
+    def fake_call(model, m, system, user, image=None, temperature=0.2, max_tokens=1500, on_text=None, on_thought=None, key=0):
+        calls.append(model)
+        return REPLY, 100, None
+
+    monkeypatch.setattr(ai, "call", fake_call)
+    monkeypatch.setattr(ai, "classify", lambda *a: None)
+    st = ai.run_check("q1aaaaaa", 1, "job", gemma=True)
+    assert st["done"] and calls and all(c.startswith("gemma") for c in calls)
+    assert calls[0] == ai.GEMMA_TRY[0]

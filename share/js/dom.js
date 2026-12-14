@@ -315,9 +315,12 @@ export function debounce(fn, ms) {
 // the browser's own tooltip.  The title moves to data-tip while the pointer is over the element, so the
 // browser shows nothing, and comes back when it leaves.
 let tipEl = null, tipFor = null, tipTimer = null;
+let tipMuted = [];   // ancestors whose own titles are hidden meanwhile: one tooltip at a time
 function hideTip() {
   clearTimeout(tipTimer);
   if (tipFor && tipFor.dataset.tip !== undefined) { if (!tipFor.hasAttribute("title")) tipFor.setAttribute("title", tipFor.dataset.tip); delete tipFor.dataset.tip; }
+  for (const [el, t] of tipMuted) if (!el.hasAttribute("title")) el.setAttribute("title", t);
+  tipMuted = [];
   tipEl?.remove(); tipEl = null; tipFor = null;
 }
 document.addEventListener("mouseover", (e) => {
@@ -329,6 +332,7 @@ document.addEventListener("mouseover", (e) => {
   tipFor = el;
   el.dataset.tip = text;
   el.removeAttribute("title");
+  for (let p = el.parentElement?.closest("[title]"); p; p = p.parentElement?.closest("[title]")) { tipMuted.push([p, p.getAttribute("title")]); p.removeAttribute("title"); }
   tipTimer = setTimeout(() => {
     if (tipFor !== el || !el.isConnected) return;
     const host = [...document.querySelectorAll("dialog[open]")].pop() || document.body;

@@ -50,7 +50,7 @@ export function settingsControls(s, onChange) {
           toggle("Discord", "comment", s.discord !== false, (v) => set("discord", v), "Show Discord usernames of captains"),
           toggle("Color", "palette", !s.greyscale, (v) => { set("greyscale", !v); colors.classList.toggle("off", !v); }, "Show in color"),
           toggle("IDs", "hashtag", !!s.ids, (v) => set("ids", v), "Show question IDs"),
-          toggle("Date", "calendar", !!s.date, (v) => set("date", v), "Show date generated"),
+          toggle("Date", "calendar", !!s.date, (v) => set("date", v), "Show date published"),
           toggle("Difficulty", "gauge", !!s.difficulty, (v) => set("difficulty", v), "Show packet difficulty"),
           toggle("Tags", "tags", !!s.tags, (v) => set("tags", v), "Show packet tags"),
           toggle("Answers", "key", s.answers !== false, (v) => set("answers", v), "Show answers")),

@@ -328,10 +328,10 @@ export function lint(q) {
     }
     if (x.kind === "IDENTIFY" || x.kind === "ORDER") {
       itemProblems(x.options, [...base, "options"], out);
-      const n = x.options.length;
-      const words = (x.stem.toLowerCase().match(/[a-z]+/g) || []);
-      const said = words.map((w) => COUNT.indexOf(w)).filter((i) => i > 1);
-      if (said.length && !said.includes(n)) out.push({ text: "Number of items doesn't match question text", path: [...base, "stem"] });
+      const n = x.options.length, said = statedCount(x.stem);
+      // fewer items than the question says: the bolt adds the missing (empty) ones
+      if (said && said !== n) out.push({ text: "Number of items doesn't match question text", path: [...base, "stem"],
+        ...(said > n ? { apply: (y) => { while (y.options.length < said) y.options.push(""); } } : {}) });
       if (!x.answer) out.push({ text: "No answer", path: [...base, "answer"] });
       if (x.kind === "ORDER" && x.answer && new Set(x.answer.split("")).size !== n) out.push({ text: "Missing item", path: [...base, "answer"] });
     }
@@ -460,4 +460,12 @@ export function newId() {
   const a = "abcdefghijklmnopqrstuvwxyz0123456789", b = crypto.getRandomValues(new Uint8Array(8));
   return [...b].map((x) => a[x % 36]).join("");
 }
+/** The number of items a list question says it has: the number word right after "following" ("Identify all of the
+ *  following four ...", "Order the following three ..."), or null.  Other number words ("three-body") don't count. */
+export function statedCount(stem) {
+  const m = (stem || "").toLowerCase().match(/\bfollowing\s+([a-z]+)\b/);
+  const i = m ? COUNT.indexOf(m[1]) : -1;
+  return i > 1 ? i : null;
+}
+
 export const emptyPart = (i) => ({ label: String.fromCharCode(65 + i), kind: "SA", stem: "", options: [], answer: "", answer_text: "", accept: [], reject: [] });

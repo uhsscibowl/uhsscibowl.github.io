@@ -95,8 +95,8 @@ export async function peopleScreen(panel) {
           } else toast(errText(e), "bad");
         }
       })), err,
-      h("div.row", btn("btn icon", "person-cane", null, "Remove unc", async () => {
-        if (!(await confirm("Remove unc?"))) return;
+      h("div.row", btn("btn icon", "person-cane", null, "Remove unc(s)", async () => {
+        if (!(await confirm("Remove unc(s)?"))) return;
         try { const x = await api.post("/api/school/remove-unc"); toast(`−${x.removed}`, "ok"); reload(); } catch (e) { fail(e); }
       })));
     if (r.deleted?.length) deleted = h("section.section", h("h3", icon("user-slash")), h("div.row", r.deleted.map((p) =>

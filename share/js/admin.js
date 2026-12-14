@@ -223,8 +223,8 @@ export async function adminScreen(panel) {
 
 /** A school's join code (anyone who types it at sign-in makes their own student account), with copy and reset. */
 export function joinCode(code, reset) {
-  const box = h("span.codebox.sm", code);
-  return h("span.row.nw", { title: "Join code" }, box,
+  const box = h("span.codebox.sm", { title: "Join code" }, code);
+  return h("span.row.nw", box,
     btn("btn flat sm icon", "copy", null, "Copy", () => copyText(box.textContent)),
     btn("btn flat sm icon", "arrows-rotate", null, "New code", async () => {
       if (!(await confirm("The old code stops working"))) return;

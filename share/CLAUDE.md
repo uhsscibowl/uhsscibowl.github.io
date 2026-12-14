@@ -23,7 +23,7 @@ share/
 │   ├── manage.py, ci.py, diag.py, dev.py, setup.ps1, modal.ps1
 │   ├── keys.env        the owner's keys (gitignored): TURSO_PLATFORM_TOKEN, GROQ_API_KEY, GEMINI_API_KEY_1..10, MODAL_PROFILE
 │   └── tests/
-└── docs/   Subcategories.json (loaded at deploy), Commands.md
+└── docs/   Subcategories.json (loaded at deploy), Commands.md, NegBaitPrompt.md (rating toss-ups in any AI chat)
 ```
 
 * **Turso** (libSQL) holds all text. **Modal** runs the API and jobs; a Modal Volume holds images,
@@ -84,7 +84,9 @@ share/
 * Each active school has a **Dump** packet (`packets.kind = 'dump'`, made with the school): questions taken out of
   packets (the archive button under the rail), shown toss-ups then bonuses by subject; never renamed, shared, published or deleted.
 * AI check: Groq models first (fast, streamed), Gemma on Google as fallback (it thinks silently for about
-  a minute before answering). Gemini Decision 1 classifies type, subject, subcategory, difficulty and neg bait.
+  a minute before answering). Gemini Decision 1 classifies subject, subcategory, difficulty and neg-bait (not toss-up/bonus:
+  too often wrong). Out of budget, a check may still try Gemma only (`ai.GEMMA_TRY`, three tries; Gemma 4 31B answered
+  3 of 30 test calls on 2026-12-13, mostly 503/429 for demand, 26B 6 of 12), and the button says "Try Gemma".
   Budgets: one check per person per minute, daily tokens per person and site-wide. A check can be overridden
   (green, no check mark) by anyone who can edit it. When a check calls the key wrong, two other models of the check order
   solve the question independently (`prompts.VERIFY`); if either finds the key right the check shows "Key disputed" with
@@ -105,7 +107,8 @@ share/
   document properties (title, schools and authors, keywords, real creation and change dates) come from `exporter.pdf_meta`.
   Published packets' cards download their snapshot directly. The ZIP download is the TeX project (uploads to Overleaf as is). Publishing
   makes a PDF snapshot with the publisher's settings (`packets.snapshot`); viewers download it unless they change a
-  setting for that download. Copy plain TeX (standard LaTeX) and Copy fancy TeX (the class's commands) per question.
+  setting for that download. Copy plain TeX (standard LaTeX), Copy fancy TeX (the class's commands) and Copy Markdown (`js/markdown.js`: math as
+  Unicode where it can be, read guides' words, or kept with "(Missing read guide)") per question.
 * The admin sees every packet read-only (Packets tab), for troubleshooting.
 
 ## UI rules (from the owner)
@@ -163,8 +166,8 @@ share/
 `Copy prompt to parse using external AI` · `{n} Gemini 4 Hydrogen calls left today` · `End questions with proper punctuation` ·
 `Doesn't seem to follow website format (AI parsing needed)` · `Automatically reorder questions` · `Discard inputs` ·
 `Answer text (if autocapitalization fails)` · `Download original packet` · `Accept all like this` · `Edit access shared with you` ·
-`Show Discord usernames of captains` · `Show in color` · `Show question IDs` · `Show date generated` · `Show packet difficulty` ·
-`Show packet tags` · `{n} suggestions` (and other counts with their noun) · `Leave anytime` · `Key disputed` · `Unused questions`.
+`Show Discord usernames of captains` · `Show in color` · `Show question IDs` · `Show date published` · `Show packet difficulty` ·
+`Show packet tags` · `Missing read guide` · `Try Gemma` · `Remove unc(s)` · `{n} suggestions` (and other counts with their noun) · `Leave anytime` · `Key disputed` · `Unused questions`.
 
 ## Working on it
 

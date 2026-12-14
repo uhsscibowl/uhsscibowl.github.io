@@ -80,7 +80,7 @@ On a saved question, <i class="fa-solid fa-wand-magic-sparkles"></i> (or `ctrl+e
 The chitin question below has already been checked. Here's what each piece means:
 
 * **Minor Issues** is the verdict. The paragraph under it says what the AI found.
-* <i class="fa-solid fa-bolt"></i> **Cell Biology** is a suggested subcategory. A subject change (like `Bio → Phys`) or a toss-up/bonus change shows up the same way. Click one to apply it. If your answer is missing or wrong, the AI's answer shows up the same way too, and clicking it fills it in.
+* <i class="fa-solid fa-bolt"></i> **Cell Biology** is a suggested subcategory. A subject change (like `Bio → Phys`) shows up the same way. Click one to apply it. If your answer is missing or wrong, the AI's answer shows up the same way too, and clicking it fills it in.
 * **+ POLY-N-ACETYLGLUCOSAMINE** is another correct answer the AI thinks you should accept. Clicking it adds it to the accepted answers. Answers have to be exact unless the question asks for rounding, so the AI won't suggest accepting a rounded number.
 * On the right: <i class="fa-solid fa-brain"></i> shows the AI's reasoning (it streams there while the check runs), <i class="fa-solid fa-copy"></i> copies the result, and the gray pill names the model that answered. Click that pill to see the exact instructions the AI was given, and copy them.
 * Any of these suggestions can be hidden with its ×, the same way as the amber pills.
@@ -89,7 +89,7 @@ The chitin question below has already been checked. Here's what each piece means
 
 <div data-demo="editor" data-q="1"></div>
 
-You can check one question a minute, with a daily allowance. The ring on the button shows how much of today's allowance is left; it becomes <i class="fa-solid fa-clock"></i> when it runs out, and resets at midnight Pacific time. If you edit a question after checking it, the old result greys out until you check again.
+You can check one question a minute, with a daily allowance. The ring on the button shows how much of today's allowance is left; when it runs out, the button can still try Gemma, a free AI that is often too busy to answer (try again a little later if it fails), and the allowance resets at midnight Pacific time. If you edit a question after checking it, the old result greys out until you check again.
 
 ## Moving questions
 

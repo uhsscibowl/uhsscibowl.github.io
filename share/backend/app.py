@@ -67,7 +67,7 @@ def boot():
 def web():
     boot()
     from roundshare import api
-    api.jobs["check"] = lambda qid, pid, job: check_job.spawn(qid, pid, job)
+    api.jobs["check"] = lambda qid, pid, job, gemma=False: check_job.spawn(qid, pid, job, gemma)
     api.jobs["review"] = lambda rid, pid, settings: review_job.spawn(rid, pid, settings)
     api.jobs["precompile"] = lambda pid, person_id=None: precompile_job.spawn(pid, person_id)
     api.jobs["import"] = lambda token, pid, text, heavy: import_job.spawn(token, pid, text, heavy)
@@ -82,10 +82,10 @@ def tex_compile(files: dict, mains: list) -> dict:
 
 
 @app.function(**COMMON, cpu=0.125, memory=512, timeout=600)
-def check_job(qid: str, person_id: int, job: str):
+def check_job(qid: str, person_id: int, job: str, gemma: bool = False):
     boot()
     from roundshare import ai
-    ai.run_check(qid, person_id, job)
+    ai.run_check(qid, person_id, job, gemma)
 
 
 @app.function(**COMMON, cpu=0.125, memory=1024, timeout=1800)

@@ -5,12 +5,12 @@ import { ask, btn, clear, closePop, confirm, copyText, debounce, demoRefused, di
 import { uploadImage } from "./images.js";
 import {
   CHECK_FIELDS, LETTERS, SHORT, SUBJECTS, canon, composeAnswer, convertText, dismiss, emptyPart, emptyQuestion, get, hasContent, isDismissed, label, lint,
-  numbers, previewHTML, railWarnings, readPartial, renderText, set, sortQuestions,
+  numbers, previewHTML, railWarnings, readPartial, renderText, set, sortQuestions, statedCount,
 } from "./text.js";
 
 const DIFFS = ["RR", "Early DE", "Mid DE", "Late DE"];
 // packet review: what the AI may change (labels at most two words), as in backend/roundshare/prompts.py CAPS
-export const CAPS = [["type", "Type", "right-left"], ["subject", "Category", "shapes"], ["subcategory", "Subcategory", "tag"],
+export const CAPS = [["subject", "Category", "shapes"], ["subcategory", "Subcategory", "tag"],
   ["difficulty", "Difficulty", "gauge"], ["format", "Format", "list-check"], ["style", "Typos, formatting", "spell-check"],
   ["clarity", "Clarity", "glasses"], ["giveaway", "Giveaways", "eye-slash"], ["negbait", "neg-bait", "hand"],
   ["guides", "Read guides", "volume-high"], ["major", "Major wording", "pen-fancy"], ["accept", "Accept/Reject", "circle-check"],
@@ -758,6 +758,14 @@ export class Editor {
       } });
     };
     draw();
+    // untouched (all blank) items follow the number the question states: "Identify all of the following four ..."
+    (this.listFollow ||= new Map()).set(x, () => {
+      const said = statedCount(x.stem);
+      if (!said || said === x.options.length || x.options.some((o) => o.trim())) return;
+      x.options = Array(said).fill("");
+      x.answer = order ? "" : "NONE";
+      draw();
+    });
     return box;
   }
 
@@ -903,6 +911,11 @@ export class Editor {
     popover(anchor, h("div.menu",
       h("button", { type: "button", onclick: () => { closePop(); this.copyTex(q, "plain"); } }, icon("file-lines"), "Copy plain TeX"),
       h("button", { type: "button", onclick: () => { closePop(); this.copyTex(q); } }, icon("copy"), "Copy fancy TeX"),
+      h("button", { type: "button", onclick: async () => {
+        closePop();
+        const { questionMarkdown } = await import("./markdown.js");
+        await copyText(questionMarkdown(q, numbers(this.qs)[this.qs.indexOf(q)] || 1));
+      } }, icon("paragraph"), "Copy Markdown"),
       h("button", { type: "button", onclick: async () => { closePop(); try { const r = await api.post("/api/questions/snippet", { question: q }); await navigator.clipboard.writeText(r.csv); toast("Copied", "ok"); } catch (e) { fail(e); } } },
         icon("table"), "Copy CSV row"),
       h("button", { type: "button", onclick: async () => { closePop(); try { await copyText((await api.post("/api/prompt", { kind: "check", question: q, level: this.p.level })).text); } catch (e) { fail(e); } } },
@@ -953,8 +966,10 @@ export class Editor {
     if (kind === "SA") { x.options = []; x.answer = ""; x.answer_text = ""; }
     else if (kind === "MC") { x.options = [...x.options.slice(0, 4)]; while (x.options.length < 4) x.options.push(""); x.answer = ""; x.answer_text = ""; }
     else if (kind === "IDENTIFY" || kind === "ORDER") {
-      x.options = from === "MC" ? x.options.filter((o, i) => o.trim() || i < 2) : from === "SA" || from === "VISUAL" ? ["", ""] : x.options;
-      if (x.options.length < 2) x.options = [...x.options, "", ""].slice(0, Math.max(2, x.options.length));
+      // three items to start with, or as many as the question already says ("the following four")
+      const want = statedCount(x.stem) || 3;
+      x.options = from === "MC" ? x.options.filter((o, i) => o.trim() || i < want) : from === "SA" || from === "VISUAL" ? Array(want).fill("") : x.options;
+      while (x.options.length < Math.min(want, 2)) x.options.push("");
       x.answer = ""; x.answer_text = "";
     } else if (kind === "VISUAL") { x.options = []; x.answer = ""; x.answer_text = ""; x.type = "BONUS"; if (!x.parts.length) x.parts = [emptyPart(0)]; }
     if (from === "VISUAL") { x.parts = []; x.image = null; }
@@ -975,6 +990,7 @@ export class Editor {
   refresh() {
     const q = this.q();
     if (!q) return;
+    for (const [x, follow] of this.listFollow || []) if (x === q || q.parts?.includes(x)) follow(); else this.listFollow.delete(x);
     this.status();
     const row = this.rail.querySelector(`li[data-id="${q.id}"]`);
     if (row) { this.drawRail(); }
@@ -1131,6 +1147,8 @@ export class Editor {
     let title = "Check (Ctrl+Enter)", disabled = false, ic = icon("wand-magic-sparkles");
     if (this.streams[q.id] || q.checking) { disabled = true; ic = h("span.pulse.ai"); title = "Checking"; }
     else if (this.isDirty(q)) { disabled = true; title = "Save before checking"; }
+    // over budget: Gemma may still answer (it is often busy), so the button stays usable and says so
+    else if (b.reason === "budget" && b.gemma) { title = "Try Gemma"; }
     else if (b.reason === "budget") { disabled = true; ic = icon("clock"); title = "AI budget resets at midnight"; }
     else if (b.reason === "minute") {
       disabled = true; title = "One check per minute";

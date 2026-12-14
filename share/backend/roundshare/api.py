@@ -44,7 +44,7 @@ async def timing(request, call_next):
 
 # Background work: app.py replaces these with Modal spawns; locally they run in threads.
 jobs = {
-    "check": lambda qid, pid, job: threading.Thread(target=ai.run_check, args=(qid, pid, job), daemon=True).start(),
+    "check": lambda qid, pid, job, gemma=False: threading.Thread(target=ai.run_check, args=(qid, pid, job, gemma), daemon=True).start(),
     "review": lambda rid, pid, settings: threading.Thread(target=ai.run_review, args=(rid, pid, settings), daemon=True).start(),
     "precompile": lambda pid, person_id=None: threading.Thread(target=precompile, args=(pid, person_id), daemon=True).start(),
     "import": lambda token, pid, text, heavy: threading.Thread(target=run_import, args=(token, pid, text, heavy), daemon=True).start(),
@@ -991,7 +991,9 @@ def start_check(qid: str, request: Request):
     if st and not st.get("done"):
         return check_stream(qid)
     b = ai.budget_state(db, me.id)
-    if b["reason"]:
+    # out of budget: the check may still try Gemma on Google (separate free limits), with no promise it answers
+    gemma = b["reason"] == "budget" and b.get("gemma")
+    if b["reason"] and not gemma:
         raise ApiError(429, b["reason"], b)
     if row["kind"] == "VISUAL" and not b["visual"]:
         raise ApiError(429, "visual")
@@ -1001,7 +1003,7 @@ def start_check(qid: str, request: Request):
     db.run("UPDATE questions SET check_started_at = ? WHERE id = ?", iso(), qid)
     job = secrets.token_hex(6)
     shared.put(ai.check_state_key(qid), {"job": job, "text": "", "done": False}, 900)
-    jobs["check"](qid, me.id, job)
+    jobs["check"](qid, me.id, job, bool(gemma))
     return check_stream(qid)
 
 

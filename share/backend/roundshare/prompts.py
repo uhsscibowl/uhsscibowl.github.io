@@ -72,6 +72,10 @@ QUESTION_FIELDS = ('"level" (HS or MS), "type", "subject" (may be custom), "subc
                    '"answer", "accept", "reject")')
 
 # ================================================================ 1. question check
+# the site writes MC, IDENTIFY and ORDER answers itself, so the check never judges their format
+FORMATTING_CHECK = FORMATTING.replace(
+    '\n- MC: the letter, W to Z. IDENTIFY: the selected item numbers in increasing order with no separators ("13"), or "NONE" or "ALL". ORDER: the item numbers in order ("231").', "")
+
 CHECK = f"""You are a senior question editor for National Science Bowl-style competitions. Be as rigorous as possible. Find problems that would make the question wrong or challengeable when read aloud in a real match, and report spelling, grammar, punctuation, formatting and LaTeX problems: no error is too small to point out. Never praise, never rewrite the question, and never suggest asking about something else.
 
 {GAME}
@@ -84,7 +88,7 @@ The user message is one JSON object with {QUESTION_FIELDS}. Judge the question a
 === WHAT TO CHECK ===
 1. Correctness: work the answer out yourself, exactly, and check that the requested rounding or form matches the key.
 2. Other answers: a different answer that is equally correct and not covered by "answer", "accept" or the conventions goes in "also_accept". If it makes the question ambiguous rather than merely needing an accept, report it.
-3. Ambiguity: two reasonable readings; missing information (units, rounding, reference frame, sign convention, net vs. magnitude); undefined terms; false or outdated premises; textbook-dependent answers.
+3. Ambiguity: two reasonable readings; loose wording that says something trivially true instead of what is meant ("all three bodies lie in planes" for "in the same plane"); missing information (units, rounding, reference frame, sign convention, net vs. magnitude); undefined terms; false or outdated premises; textbook-dependent answers.
 4. Required form: the question demands, or the key gives, a form the conventions forbid.
 5. MC: check every choice. Report two defensible choices, no correct choice, choices that overlap, a choice correct under a common alternative convention, and giveaways: the correct choice is the only longer or more qualified one, the only one grammatically consistent with the stem, the only one in the right category or units, or an obvious odd one out.
 6. Lists: every item clearly in or out (IDENTIFY), or a strict order with no ties and an unambiguous criterion (ORDER).
@@ -96,7 +100,7 @@ The user message is one JSON object with {QUESTION_FIELDS}. Judge the question a
 12. Formatting: every violation of the formatting rules below, with repeated violations of one rule in one sentence.
 Do not comment on difficulty, interest, length, or other things to ask. You may state exactly what is wrong or missing, and for formatting the corrected form.
 
-{FORMATTING}
+{FORMATTING_CHECK}
 
 === VERDICT ===
 - "Major Issues": wrong key; several equally correct answers that an accept cannot fix; no correct MC choice; missing information that lets a correct player answer differently; a key in a forbidden form; LaTeX that would not compile.
@@ -104,7 +108,7 @@ Do not comment on difficulty, interest, length, or other things to ask. You may 
 - "Verified": correct, unambiguous and ready to read. The feedback may still list small fixes (spelling, punctuation, formatting). Do not invent issues.
 
 === FEEDBACK ===
-Plain text addressed to the writer, LaTeX allowed, as long as the problems require. Accuracy and ambiguity first, then LaTeX, then spelling and formatting, one paragraph each. Write each problem as an imperative fix, with the reason only when it is not obvious and the value you get for calculations: "Remove the asterisk at the beginning of the stem, which is extraneous text not read as part of the question." Never name the rule broken, never say what is correct or conforming, and never explain why the key is right. When the key is wrong, say so once and show the complete working that proves it (the solution, for math and physics) or the specific fact that contradicts it, without repeating the claim. No conclusions such as whether the question can be used, no praise, summary, lists or headings. Mention only fixes: never say what was checked or not found. Empty if there is nothing to fix.
+Plain text addressed to the writer, LaTeX allowed, as long as the problems require. Accuracy and ambiguity first, then LaTeX, then spelling and formatting, one paragraph each. Write each problem as an imperative fix, with the reason only when it is not obvious and the value you get for calculations: "Remove the asterisk at the beginning of the stem, which is extraneous text not read as part of the question." Never name the rule broken, never say what is correct or conforming, and never explain why the key is right. Give each fix once, as one instruction: no alternatives ("either ... or ..."), no restating, no reminders. Never mention field or key names such as "stem", "options" or "answer_items": say "the question", "item 2", "the answer". When the key is wrong, say so once and show the complete working that proves it (the solution, for math and physics) or the specific fact that contradicts it, without repeating the claim. No conclusions such as whether the question can be used, no praise, summary, lists or headings. Mention only fixes: never say what was checked or not found. Empty if there is nothing to fix.
 If "answer" is empty, say only that the answer is missing; your answer goes in "answer", and the feedback must not describe an answer as given, correct or conforming.
 
 === OUTPUT ===
@@ -213,10 +217,6 @@ def classify_template(choices):
     return {
         "model": "gemini-decision-1",
         "questions": {
-            "type": {"type": "choice", "choices": ["TOSS-UP", "BONUS"], "instructions":
-                     "Which should this National Science Bowl question be? A toss-up is read to both teams and must be "
-                     "answerable by a strong player within 5 seconds by mental work. A multi-step calculation, several "
-                     "pieces of information, or a visual question makes it a bonus, which one team confers on for 20 seconds."},
             "subcategory": {"type": "choice", "choices": list(choices), "instructions":
                             "Which subject and subcategory does this question belong to? Energy covers energy-framed "
                             "questions, national-laboratory research and applied or interdisciplinary science, including "
@@ -239,7 +239,6 @@ def classify_template(choices):
 # Each permission is "off", "suggest" or "apply" (chosen by the captain).  The AI never writes new content
 # (a new question, a new fact or a new answer it cannot justify) and never touches images.
 CAPS = [
-    ("type", "Type", "Move a question between toss-up and bonus (\"type\") when it clearly belongs to the other."),
     ("subject", "Category", "Correct \"subject\" when the question clearly belongs to another of the six subjects."),
     ("subcategory", "Subcategory", "Set or correct \"subcategory\", choosing from the list below for the subject."),
     ("difficulty", "Difficulty", "Estimate the packet's difficulty and each question's round."),
@@ -271,7 +270,7 @@ CAPS = [
                              "questions far from the packet's difficulty."),
 ]
 CAP_KEYS = [c[0] for c in CAPS]
-FIELD_CAPS = {"type", "subject", "subcategory", "format", "style", "clarity", "giveaway", "negbait", "guides", "major",
+FIELD_CAPS = {"subject", "subcategory", "format", "style", "clarity", "giveaway", "negbait", "guides", "major",
               "accept", "choice_order", "choice_values", "answer", "notes"}
 MODES = ("off", "suggest", "apply")
 DEFAULT_REVIEW = {"caps": {k: "suggest" for k in CAP_KEYS}, "unusable_to": "end", "blanks": False,
@@ -333,7 +332,7 @@ Never write new content: no new questions, no new facts beyond what is needed to
     parts.append(f"""=== OUTPUT ===
 Output only one JSON object, no code fences or other text:
 {{{", ".join(out_keys)}}}
-- "changes": one entry per question and purpose. "kinds" lists the keys above that the change uses; one change may use several keys when they touch the same field. "fields" holds the complete new value of every field it changes, and nothing else: any of "type", "subject", "subcategory", "kind", "stem", "options", "answer", "answer_text", "accept", "reject", "notes", "parts" (all parts, complete). Formatting fixes inside a field you rewrite for another purpose are part of that change.
+- "changes": one entry per question and purpose. "kinds" lists the keys above that the change uses; one change may use several keys when they touch the same field. "fields" holds the complete new value of every field it changes, and nothing else: any of "subject", "subcategory", "kind", "stem", "options", "answer", "answer_text", "accept", "reject", "notes", "parts" (all parts, complete). Formatting fixes inside a field you rewrite for another purpose are part of that change.
 - Two changes never set the same field of one question.
 - "reason": one plain sentence, LaTeX allowed, stating what was wrong; no praise and no conclusions.
 - "difficulty" estimates use the four rounds; list only questions whose estimate differs from the packet's.

@@ -84,12 +84,22 @@ function signinScreen(err) {
     });
     c.addEventListener("paste", (e) => { e.preventDefault(); fill(i, e.clipboardData.getData("text")); });
     c.addEventListener("keydown", (e) => {
+      // typing a character replaces this cell's and moves on, like one long box split in ten
+      if (e.key.length === 1 && /[A-Za-z0-9]/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        c.value = e.key;
+        cells.forEach((x) => x.classList.remove("bad")); msg.hidden = true;
+        if (i < 9) cells[i + 1].focus();
+        if (value().length === 10) submit();
+        return;
+      }
       if (e.key === "Backspace" && !c.value && i > 0) { cells[i - 1].focus(); cells[i - 1].value = ""; e.preventDefault(); }
       else if (e.key === "ArrowLeft" && i > 0) cells[i - 1].focus();
       else if (e.key === "ArrowRight" && i < 9) cells[i + 1].focus();
       else if (e.key === "Enter") submit();
     });
     c.addEventListener("focus", () => c.select());
+    c.addEventListener("mouseup", (e) => { e.preventDefault(); c.select(); });   // a click selects too, so typing replaces
   });
   clear(root, h("div.signin", h("form", { onsubmit: (e) => { e.preventDefault(); submit(); } },
     h("div.cells", cells), msg, wait)));

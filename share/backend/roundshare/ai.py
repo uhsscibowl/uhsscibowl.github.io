@@ -64,6 +64,8 @@ def status(db, person_id, captain=False):
     elif not free(st["ai_order_check"]):
         b["reason"] = "budget"
     b["visual"] = free(st["ai_order_visual"])
+    if b["reason"] == "budget":   # Gemma may still be tried (separate Google limits)
+        b["gemma"] = free([m for m in GEMMA_TRY if m in st["ai_models"]])
     review = None
     used = rv_mine[0]["n"] + (u.get("heavy") or 0)
     if captain:
@@ -514,7 +516,10 @@ def second_opinions(db, user, image, first_model, order, person_id):
     return out
 
 
-def run_check(qid, person_id, job):
+GEMMA_TRY = ["gemma-4-26b-a4b-it", "gemma-4-31b-it"]   # out-of-budget checks: the one that answered more often first
+
+
+def run_check(qid, person_id, job, gemma=False):
     """Runs in its own Modal function (or a thread locally); independent of the browser."""
     db = get_db()
     key = check_state_key(qid)
@@ -547,6 +552,8 @@ def run_check(qid, person_id, job):
         t = threading.Thread(target=run_classify, daemon=True)
         t.start()
         order = s["ai_order_visual"] if q["kind"] == "VISUAL" else s["ai_order_check"]
+        if gemma:   # over budget: only Gemma, a few tries (it is often busy), and no second opinions
+            order = [m for m in GEMMA_TRY if m in s["ai_models"]]
 
         def on_text(txt, model):
             if state.get("model") != model:
@@ -560,8 +567,15 @@ def run_check(qid, person_id, job):
 
         result, spent = None, 0
         try:
-            text, tokens, model = run_with_fallback(db, order, P.check, user, image, P.check_settings["temperature"],
-                                                    P.check_settings["max_tokens"], on_text, on_thought=on_thought)
+            for attempt in range(3 if gemma else 1):
+                try:
+                    text, tokens, model = run_with_fallback(db, order, P.check, user, image, P.check_settings["temperature"],
+                                                            P.check_settings["max_tokens"], on_text, on_thought=on_thought)
+                    break
+                except Exhausted:
+                    if attempt == (2 if gemma else 0):
+                        raise
+                    time.sleep(4)
             spent += tokens
             try:
                 result = extract_json(text)
@@ -589,7 +603,7 @@ def run_check(qid, person_id, job):
             sug = suggested_answer(q, result.get("answer"))
             # the check says the key is wrong: two other models solve the question on their own first
             dispute = None
-            if sug and verdict == "Major Issues" and q["kind"] != "VISUAL" and q["answer"].strip():
+            if sug and verdict == "Major Issues" and q["kind"] != "VISUAL" and q["answer"].strip() and not gemma:
                 state.update(verdict=verdict, feedback=fb, model=model, verifying=True)
                 put(True)
                 ops = second_opinions(db, user, image, model, order, person_id)
