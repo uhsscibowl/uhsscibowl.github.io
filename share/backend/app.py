@@ -41,6 +41,15 @@ state = modal.Dict.from_name("roundshare-state", create_if_missing=True)
 secret = modal.Secret.from_name("roundshare")
 pepper = modal.Secret.from_name("roundshare-pepper")   # separate, so it can be rotated alone
 COMMON = dict(volumes={"/data": volume}, secrets=[secret, pepper])
+# The AI jobs start from a memory snapshot with the backend already imported (a faster cold start), and stay warm two
+# minutes after each run, so a second check or import in a row starts at once.
+JOB = dict(enable_memory_snapshot=True, scaledown_window=120)
+
+with slim.imports():   # imported here, before the snapshot is taken
+    import fastapi  # noqa: F401
+    import httpx  # noqa: F401
+    import roundshare.ai  # noqa: F401
+    import roundshare.api  # noqa: F401
 
 
 def boot():
@@ -81,7 +90,7 @@ def tex_compile(files: dict, mains: list) -> dict:
     return exporter.compile_files(files, mains)
 
 
-@app.function(**COMMON, cpu=0.125, memory=512, timeout=600)
+@app.function(**COMMON, **JOB, cpu=0.125, memory=512, timeout=600)
 def check_job(qid: str, person_id: int, job: str, gemma: bool = False):
     boot()
     from roundshare import ai
@@ -95,7 +104,7 @@ def review_job(review_id: int, packet_id: int, settings: dict):
     ai.run_review(review_id, packet_id, settings)
 
 
-@app.function(**COMMON, cpu=0.125, memory=512, timeout=1800)
+@app.function(**COMMON, **JOB, cpu=0.125, memory=512, timeout=1800)
 def import_job(token: str, person_id: int, text: str, heavy: bool):
     boot()
     from roundshare import api

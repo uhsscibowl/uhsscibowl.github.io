@@ -395,6 +395,22 @@ def _raw(raw, typ="TOSS-UP"):
     return {"q": q, "flags": ["couldnt_parse"], "raw": raw, "needs_ai": True}
 
 
+def ai_result(got):
+    """The customizable parse prompt's object -> {rows, changes, applied, cannot}; changes and applied point at rows."""
+    items = [x for x in got.get("questions") or [] if isinstance(x, dict)]
+    refs = {str(x.get("ref")): i for i, x in enumerate(items) if x.get("ref")}
+    ok = lambda e: isinstance(e, dict) and str(e.get("ref")) in refs
+    kinds = lambda e: [str(k) for k in e.get("kinds") or []]
+    return {"rows": ai_rows(items),
+            "changes": [{"row": refs[str(e["ref"])], "kinds": kinds(e), "reason": str(e.get("reason") or "")[:500],
+                         "fields": e["fields"] if isinstance(e.get("fields"), dict) else {}}
+                        for e in got.get("changes") or [] if ok(e)],
+            "applied": [{"row": refs[str(e["ref"])], "kinds": kinds(e), "reason": str(e.get("reason") or "")[:500],
+                         "before": e["before"] if isinstance(e.get("before"), dict) else {}}
+                        for e in got.get("applied") or [] if ok(e)],
+            "cannot": [str(c.get("note") or "")[:500] for c in got.get("cannot") or [] if isinstance(c, dict)]}
+
+
 def ai_rows(items):
     """The paste-parsing prompt's JSON objects -> staged rows."""
     out = []
@@ -408,5 +424,7 @@ def ai_rows(items):
             out.append(_raw(str(a)))
             continue
         flags = [f for f in (a.get("flags") or []) if isinstance(f, str)]
-        out.append({"q": q, "flags": flags, "raw": "", "needs_ai": False, "ai": True})
+        rnd = a.get("round")
+        out.append({"q": q, "flags": flags, "raw": "", "needs_ai": False, "ai": True,
+                    "round": str(rnd).strip()[:60] if isinstance(rnd, (str, int)) and str(rnd).strip() else ""})
     return out

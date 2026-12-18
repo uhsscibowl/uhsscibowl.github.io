@@ -214,10 +214,13 @@ export async function adminScreen(panel) {
     num("Rows written", "allowances", "turso_rows_written"), num("Modal dollars", "allowances", "modal_credit_usd"),
     num("Volume GiB", "allowances", "volume_gib"),
     Object.keys(set.guards).map((k) => num(`Guard ${k}`, "guards", k)));
+  // shown with errors and in the tutorial: who to contact about bugs
+  const contact = h("section.section", h("h3", icon("comment"), "Admin Discord"),
+    h("input.box.mono", { value: set.admin_discord || "", placeholder: "Discord", onchange: async (e) => { await saveSetting({ admin_discord: e.target.value.trim() }, e.target); } }));
   const code = h("section.section", h("h3", icon("key"), "Admin code"),
     btn("btn", "rotate", null, "Rotate", async () => { if (await confirm("The old code stops working")) { try { showCode((await api.post("/api/admin/code")).code); } catch (e) { fail(e); } } }));
 
-  clear(panel, h("div.masonry", schools, captains, students, deleted, community, usage, ai, aiSettings, limits, code));
+  clear(panel, h("div.masonry", schools, captains, students, deleted, community, usage, ai, aiSettings, limits, contact, code));
   void seg;
 }
 

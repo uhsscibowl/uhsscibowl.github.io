@@ -10,7 +10,7 @@ export const code = {
 };
 
 export class ApiErr extends Error {
-  constructor(status, code, detail) { super(code); this.status = status; this.code = code; this.detail = detail; }
+  constructor(status, code, detail, ref) { super(code); this.status = status; this.code = code; this.detail = detail; this.ref = ref; }
 }
 
 // Demo mode (the tutorial): `demo.handle(method, path, body)` answers from fixtures; anything it
@@ -52,7 +52,7 @@ async function req(method, path, body, opts = {}) {
 async function asErr(r) {
   let d = {};
   try { d = await r.json(); } catch { /* not JSON */ }
-  return new ApiErr(r.status, d.error || "failed", d.detail);
+  return new ApiErr(r.status, d.error || "failed", d.detail, d.ref || d.detail?.ref);
 }
 
 export const api = {

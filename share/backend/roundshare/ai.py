@@ -418,26 +418,56 @@ def _call_groq(model, m, system, user, image, temperature, max_tokens, on_text, 
         return _strip_think(text), _groq_usage(usage), limits
 
 
+class Cancelled(Exception):
+    """The person stopped the work (the import window's cancel)."""
+
+
+# Long AI work can report its steps (the import window shows them): set _PROGRESS.fn in the thread doing the work.
+_PROGRESS = threading.local()
+
+
+def report(**ev):
+    fn = getattr(_PROGRESS, "fn", None)
+    if fn:
+        fn(ev)   # may raise Cancelled
+
+
 def run_with_fallback(db, order, system, user, image=None, temperature=0.2, max_tokens=1500, on_text=None,
                       small_max=None, on_thought=None):
     """Try each model in order until one answers.  Returns (text, tokens, model)."""
     est = prompts.get().estimate(system + user) + (2048 if image else 0) + max_tokens
     tried = set()
     while True:
+        report(step="finding")
         model, m, k = pick(db, [o for o in order if o not in tried], est)
         tried.add(model)
+        report(step="generating", model=model, key=k + 1)
         mt = small_max if (small_max and m["provider"] == "groq" and "qwen" in model) else max_tokens
         try:
             if on_text:
                 on_text("", model)
             text, tokens, limits = call(model, m, system, user, image, temperature, mt,
                                         on_text and (lambda t: on_text(t, model)), on_thought, key=k)
-        except (ModelFailed, httpx.HTTPError):
+        except (ModelFailed, httpx.HTTPError) as e:
+            report(failed=model, key=k + 1, why=str(e)[:3] if str(e)[:3].isdigit() else "error")
             if len(tried) >= len(order):
                 raise Exhausted()
             continue
         record_model(db, model, tokens, limits, k)
+        report(step="parsing", model=model)
         return text, tokens, model
+
+
+def with_retries(fn, tries=3, pause=6):
+    """Run fn(); when every model is busy, wait and try again (the import window shows the retries left)."""
+    for attempt in range(tries):
+        try:
+            return fn()
+        except Exhausted:
+            if attempt == tries - 1:
+                raise
+            report(step="finding", retries_left=tries - 1 - attempt)
+            time.sleep(pause)
 
 
 def extract_json(text, opener="{"):
@@ -447,7 +477,14 @@ def extract_json(text, opener="{"):
     i, j = t.find(opener), t.rfind(closer)
     if i < 0 or j < i:
         raise ValueError("no json")
-    return json.loads(t[i:j + 1])
+    try:
+        return json.loads(t[i:j + 1])
+    except ValueError:   # LaTeX with single backslashes, several objects ...: read it leniently
+        from .lenient import loads
+        v = loads(t[i:])
+        if opener == "[" and isinstance(v, dict):
+            v = [v]
+        return v
 
 
 # ------------------------------------------------------------ the question check
@@ -644,8 +681,9 @@ def run_check(qid, person_id, job, gemma=False):
 NEG_VALUES = [0.0, 0.15, 0.45, 0.9, 1.0]
 
 
-def classify(db, q, user):
-    """Decisions API (prompts.classify_template).  Returns the suggestion fields, or None on failure."""
+def classify(db, q, user, only=None):
+    """Decisions API (prompts.classify_template).  Returns the suggestion fields, or None on failure.
+    `only`: the questions to ask (say {"neg_bait"}), else all."""
     s = all_settings(db)
     usage, pace = day_usage(db), pace_state()
     model, kk = None, None
@@ -661,7 +699,7 @@ def classify(db, q, user):
     keymap = {}
     questions = {}
     for name, qq in tpl["questions"].items():
-        if name == "neg_bait" and q["type"] != "TOSS-UP":
+        if (name == "neg_bait" and q["type"] != "TOSS-UP") or (only and name not in only):
             continue
         crit = {}
         for c in qq.get("choices", []):
@@ -724,9 +762,9 @@ def parse_text(db, person_id, text):
         est = P.estimate(chunk)
         max_tokens = min(2 * est + 200, P.parse_settings["cap"])
         try:
-            reply, tokens, model = run_with_fallback(db, s["ai_order_check"], P.parse, chunk,
-                                                     temperature=P.parse_settings["temperature"], max_tokens=max_tokens,
-                                                     small_max=min(2 * est + 200, P.parse_settings["cap_small"]))
+            reply, tokens, model = with_retries(lambda: run_with_fallback(
+                db, s["ai_order_check"], P.parse, chunk, temperature=P.parse_settings["temperature"], max_tokens=max_tokens,
+                small_max=min(2 * est + 200, P.parse_settings["cap_small"])))
         except Exhausted:
             raise ApiError(429, "exhausted")
         charge(db, person_id, tokens)
@@ -812,8 +850,9 @@ def import_text(db, person_id, text):
     out = []
     for chunk in chunk_text(text, P.import_settings["chunk_tokens"]):
         try:
-            reply, tokens, model = run_with_fallback(db, order, P.importer, chunk, temperature=P.import_settings["temperature"],
-                                                     max_tokens=P.import_settings["max_tokens"], on_text=lambda t, m: None)
+            reply, tokens, model = with_retries(lambda: run_with_fallback(
+                db, order, P.importer, chunk, temperature=P.import_settings["temperature"],
+                max_tokens=P.import_settings["max_tokens"], on_text=lambda t, m: None))
         except Exhausted:
             raise ApiError(429, "exhausted")
         charge(db, person_id, tokens)

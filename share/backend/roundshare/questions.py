@@ -184,8 +184,13 @@ def to_cols(q):
 
 
 def check_info(r):
-    """The stored AI check of a row, with `stale` if the content changed since."""
+    """The stored AI check of a row, with `stale` if the content changed since.  A toss-up rated for neg-bait only
+    (the packet's batch rating) has just that."""
     if not r.get("checked_at"):
+        if r.get("check_neg_bait") is not None:
+            return dict(verdict=None, feedback="", type=None, subject=None, subcategory=None, also_accept=[],
+                        neg_bait=r["check_neg_bait"], difficulty=r.get("check_difficulty"), at=None, stale=False,
+                        model=None, thoughts="", suggested=None, prompt=False, override=False, dispute=None)
         return None
     q = from_row(r)
     h = check_hash(q)

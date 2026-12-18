@@ -109,8 +109,9 @@ export function demoRefused(el) {
 }
 
 /** Copy text and say so. */
-export async function copyText(text) {
-  try { await navigator.clipboard.writeText(text); toast("Copied", "ok", 1200); } catch { toast("Failed", "bad"); }
+export async function copyText(text, detail = null) {
+  try { await navigator.clipboard.writeText(text); message("Copied", { kind: "ok", detail, ms: detail ? 4000 : 1400 }); }
+  catch { message("Failed", { kind: "bad" }); }
 }
 
 export const icon = (name, style = "solid") => h(`i.fa-${style}.fa-${name}`, { "aria-hidden": "true" });
@@ -125,15 +126,27 @@ export function btn(cls, ic, label, title, onClick, extra = {}) {
 export function clear(el, ...kids) { el.replaceChildren(); add(el, kids); return el; }
 
 // ---------------------------------------------------------------- toasts
-export function toast(text, kind = "", ms = 2600) {
-  const t = h("div.pill." + (kind || "tint"), text);
-  // inside the topmost open dialog if there is one: dialogs sit above the page
-  const top = [...document.querySelectorAll("dialog[open]")].pop();
-  let box = document.getElementById("toasts");
-  if (top) box = top.querySelector(":scope > .toasts") || top.appendChild(h("div.toasts", { "aria-live": "polite" }));
-  box.append(t);
-  setTimeout(() => t.remove(), ms);
+// ---------------------------------------------------------------- messages
+// Every message is a small popup in the middle of the window, never a line at the bottom.  Good news closes itself
+// after a moment (or on any click); warnings stay a little longer; errors stay until closed and say what to do.
+const ICONS = { ok: "circle-check", tint: "circle-info", warn: "triangle-exclamation", bad: "circle-xmark" };
+export function message(text, { kind = "tint", detail = null, extra = null, ms = null, ref = null } = {}) {
+  const stays = kind === "bad" || extra;
+  const close = btn("btn icon flat sm", "xmark", null, "Close", () => d.close());
+  const d = dialog({ class: "msg " + kind, role: kind === "bad" ? "alertdialog" : "status" },
+    h("div.row.nw", h("span.msgicon", icon(ICONS[kind] || ICONS.tint)), h("b.grow", text), stays ? close : null),
+    detail ? h("p.soft", detail) : null,
+    extra,
+    ref ? h("p.soft.mono.ref", "Error code " + ref) : null);
+  if (!stays) {
+    d.addEventListener("click", () => d.close());
+    setTimeout(() => d.open && d.close(), ms ?? (kind === "warn" ? 3500 : 1800));
+  }
+  return d;
 }
+export function toast(text, kind = "", ms) { message(text, { kind: kind || "tint", ms }); }
+let contact = "";   // the admin's Discord (admin settings), for errors that need a person
+export function setContact(c) { contact = c || ""; }
 
 // Every refused or failed operation says what did not happen (spec §5.6).  Two words at most.
 const MESSAGES = {
@@ -150,7 +163,18 @@ const MESSAGES = {
   dump: "Dump packet", stale: "Changed since",
 };
 export function errText(e) { return MESSAGES[e?.code] || (e?.status >= 500 ? "Server error" : "Failed"); }
-export function fail(e) { if (e?.code === "demo") return; console.warn(e); toast(errText(e), "bad", 4000); }
+const SERVER = new Set(["db_error", "server_error", "latex_failed", "ai_failed", "failed", "code_collision"]);
+/** An error popup: what did not happen, what to do about it, and the error code to quote (also in the Modal logs).
+ *  `fix` adds a way out (the import window passes its external-AI route for AI errors). */
+export function fail(e, { fix = null } = {}) {
+  if (e?.code === "demo") return;
+  console.warn(e);
+  const ai = ["exhausted", "ai_failed", "cancelled_ai"].includes(e?.code);
+  const person = !ai && (SERVER.has(e?.code) || e?.status >= 500 || !MESSAGES[e?.code]) && contact;
+  message(errText(e), { kind: "bad", ref: e?.ref,
+    extra: (ai && fix) || person ? h("div.col.fixes", ai && fix ? fix() : null,
+      person ? h("p", "DM ", h("b.mono", contact), " on Discord") : null) : null });
+}
 
 // The control last pressed, so a refused action (e.g. in the tutorial) can shake it.
 export let lastPressed = null;
@@ -168,6 +192,12 @@ export function dialog(...kids) {
   let down = false;
   d.addEventListener("mousedown", (e) => { down = e.target === d && out(e) && !openPop && !document.body.classList.contains("busy-all"); });
   d.addEventListener("click", (e) => { if (down && e.target === d && out(e) && d.dispatchEvent(new Event("cancel", { cancelable: true }))) d.close(); down = false; });
+  // a window with work in progress (data-sticky) ignores Escape and clicks outside: only its own buttons close it;
+  // a window with a guard (d.guard) gets one refusal first (its guard shakes the confirm button), then closes normally
+  d.addEventListener("cancel", (e) => {
+    if (d.dataset.sticky) { e.preventDefault(); return; }
+    if (d.guard && d.guard()) e.preventDefault();
+  });
   d.showModal();
   return d;
 }
@@ -255,20 +285,22 @@ export function sortable(el, opts) {
 }
 
 /** Type-to-search picker.  options: [{key, label, icon}] ; onPick(option). */
-export function picker(placeholder, getOptions, onPick) {
+export function picker(placeholder, getOptions, onPick, current = null) {
+  // `current`: the key chosen now, highlighted first (and marked) until something is typed
   const inp = h("input.box", { placeholder, style: { width: "100%" } });
   const list = h("div.list", { hidden: true });
-  let hi = 0, shown = [];
+  let hi = 0, shown = [], typed = false;
   const render = () => {
     const q = inp.value.trim().toLowerCase();
     shown = getOptions().filter((o) => !q || o.label.toLowerCase().includes(q)).slice(0, 40);
+    if (!typed && current != null) hi = Math.max(0, shown.findIndex((o) => o.key === current));
     hi = Math.min(hi, Math.max(0, shown.length - 1));
     clear(list, shown.map((o, i) => h("button" + (i === hi ? ".hi" : ""), { type: "button", onmousedown: (e) => { e.preventDefault(); pick(o); } },
-      o.icon ? icon(o.icon) : null, o.label)));
+      o.key === current ? icon("check") : o.icon ? icon(o.icon) : null, o.label)));
     list.hidden = !shown.length || document.activeElement !== inp;
   };
   const pick = (o) => { onPick(o); inp.value = ""; render(); };
-  inp.addEventListener("input", render);
+  inp.addEventListener("input", () => { typed = true; render(); });
   inp.addEventListener("focus", render);
   inp.addEventListener("blur", () => setTimeout(() => (list.hidden = true), 100));
   inp.addEventListener("keydown", (e) => {
@@ -276,6 +308,7 @@ export function picker(placeholder, getOptions, onPick) {
     else if (e.key === "ArrowUp") { hi = Math.max(hi - 1, 0); render(); e.preventDefault(); }
     else if (e.key === "Enter" && shown[hi]) { pick(shown[hi]); e.preventDefault(); }
   });
+  if (current != null) setTimeout(() => inp.focus(), 0);
   return h("div.picker", inp, list);
 }
 
@@ -311,32 +344,40 @@ export function debounce(fn, ms) {
 }
 
 // ---------------------------------------------------------------- tooltips
-// Every `title` shows as a small ink pill above its element (below it near the top of the window) instead of
-// the browser's own tooltip.  The title moves to data-tip while the pointer is over the element, so the
-// browser shows nothing, and comes back when it leaves.
-let tipEl = null, tipFor = null, tipTimer = null;
-let tipMuted = [];   // ancestors whose own titles are hidden meanwhile: one tooltip at a time
-function hideTip() {
-  clearTimeout(tipTimer);
-  if (tipFor && tipFor.dataset.tip !== undefined) { if (!tipFor.hasAttribute("title")) tipFor.setAttribute("title", tipFor.dataset.tip); delete tipFor.dataset.tip; }
-  for (const [el, t] of tipMuted) if (!el.hasAttribute("title")) el.setAttribute("title", t);
-  tipMuted = [];
-  tipEl?.remove(); tipEl = null; tipFor = null;
-}
-document.addEventListener("mouseover", (e) => {
-  const el = e.target.closest?.("[title]");
-  if (!el || el === tipFor) return;
-  hideTip();
-  const text = el.getAttribute("title");
-  if (!text) return;
-  tipFor = el;
-  el.dataset.tip = text;
+// Every `title` becomes data-tip the moment it reaches the page (so the browser never shows its own tooltip, even on
+// a control redrawn under a still pointer), and shows as a small ink pill above its element (below it near the top of
+// the window).  Only the innermost element with a tip shows one.
+const toTip = (el) => {
+  const t = el.getAttribute("title");
   el.removeAttribute("title");
-  for (let p = el.parentElement?.closest("[title]"); p; p = p.parentElement?.closest("[title]")) { tipMuted.push([p, p.getAttribute("title")]); p.removeAttribute("title"); }
+  if (!t) return;
+  el.dataset.tip = t;
+  if (!el.hasAttribute("aria-label") && !el.textContent.trim()) el.setAttribute("aria-label", t);
+};
+new MutationObserver((ms) => {
+  for (const m of ms) {
+    if (m.type === "attributes") { if (m.target.hasAttribute?.("title")) toTip(m.target); continue; }
+    for (const n of m.addedNodes) {
+      if (n.nodeType !== 1) continue;
+      if (n.hasAttribute("title")) toTip(n);
+      n.querySelectorAll("[title]").forEach(toTip);
+    }
+  }
+}).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ["title"] });
+document.querySelectorAll("[title]").forEach(toTip);
+
+let tipEl = null, tipFor = null, tipTimer = null;
+function hideTip() { clearTimeout(tipTimer); tipEl?.remove(); tipEl = null; tipFor = null; }
+document.addEventListener("mouseover", (e) => {
+  const el = e.target.closest?.("[data-tip]");
+  if (el === tipFor) return;
+  hideTip();
+  if (!el || !el.dataset.tip) return;
+  tipFor = el;
   tipTimer = setTimeout(() => {
-    if (tipFor !== el || !el.isConnected) return;
+    if (tipFor !== el || !el.isConnected || !el.dataset.tip) return;
     const host = [...document.querySelectorAll("dialog[open]")].pop() || document.body;
-    tipEl = h("div.tip", { role: "tooltip" }, text);
+    tipEl = h("div.tip", { role: "tooltip" }, el.dataset.tip);
     host.append(tipEl);
     const r = el.getBoundingClientRect(), w = tipEl.offsetWidth, ht = tipEl.offsetHeight;
     const top = r.top - ht - 6 >= 4 ? r.top - ht - 6 : r.bottom + 6;

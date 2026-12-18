@@ -32,7 +32,8 @@ share/
   `GEMINI_API_KEY_n` (one key per project) and counts pacing and daily use per model and key (`model#n`). Everything stays on free tiers (Modal: $30 credit
   with a $30 workspace budget). The backend refuses work at 95% of each allowance (admin settings).
 * Two Modal images: a slim one for the API and jobs (fast cold starts) and a TeX Live 2024 one
-  (Debian trixie) used only by `tex_compile`. The web container stays warm 20 minutes after a request.
+  (Debian trixie) used only by `tex_compile`. The web container stays warm 20 minutes after a request; the check and
+  import jobs start from memory snapshots with the backend imported and stay warm 2 minutes.
 * **Latency:** the API container is in Modal's us-east and Turso in aws-us-east-1. Every database
   round trip costs time, so endpoints batch queries with `db.many()` (one HTTP request) and keep
   settings and usage meters in process caches. The `Server-Timing` header reports each request's
@@ -56,6 +57,9 @@ share/
   (`/api/join`), throttled like sign-in. Personal codes never start with JOIN.
 * Deleting a person freezes them (code voided, hidden everywhere, data kept); captains (for their
   school) and the admin can undelete, which issues a new code, or erase them for good (captains: students only).
+* A packet can be transferred (`/api/packets/{id}/transfer`) to a school on its edit list (or a captain's school): the
+  new school owns it and its captains manage it (its single-person entries are dropped for a school entry); the old
+  school stays on the edit list as an editor. Not for published or Dump packets.
 * **Packet access:** each packet has an edit list (schools and people), starting with its own school.
   Managers are the owning school's captains on that list, or all its captains if none is. Managers share,
   publish, tag, rename and delete; at least one captain must stay on the list. A published packet is
@@ -96,11 +100,25 @@ share/
   plus their own instructions; the prompt is built from those choices. "Apply" edits are written at once (originals
   kept in the review, downloadable as CSV); suggestions wait for anyone with edit access to accept or reject them.
   The AI never writes new content or touches images. AI import (captains) also uses Hydrogen: it copies questions
-  verbatim and fields not found in the source get the "Text changed" flag; it runs as a job (`import_job`), and
-  the request waits up to 7 minutes before the page polls `/api/import/ai/{token}` instead. Ten Hydrogen uses per captain per day
+  verbatim and fields not found in the source get the "Text changed" flag; it runs as a job (`import_job`, which
+  answers with a token at once). The page polls `/api/import/ai/{token}` for its steps (`ai.report`: finding an AI,
+  the models that were busy, retries left via `ai.with_retries`, generating, parsing) in a window that only its Cancel
+  closes (`/cancel`). Ten Hydrogen uses per captain per day
   (reviews + imports), site-wide 20 per Google key. The review keeps the model's reasoning (download) and a `not_ready`
   list; when every suggestion for a question is accepted and it isn't on that list, the question is marked Verified.
-* Export: CSV (standard columns + author, difficulty, neg_bait, check), TeX ZIP (`Main.tex` + class +
+* Import inputs: files and any number of paste boxes, each with "Skip AI parsing?" (Yes: the site's parser reads it;
+  set automatically from whether the parser can read it, and No is forced when it can't). The parser also reads AI
+  chats' JSON leniently (`roundshare/lenient.py`: LaTeX written with single backslashes, code fences, one object per
+  line). Copy prompt builds the parse prompt from the import window's AI Options (`prompts.parse_prompt`): with any
+  kind of change on, the reply is an object with "changes" (suggestions, accepted or rejected in the import window like
+  a review) and "applied" (made, with the old values). Create packet per round takes rounds from a CSV's round column,
+  a ZIP, or the round headings an AI finds; AI feedback reviews every new packet.
+* Packet-order problems (a toss-up with no bonus, a bonus with no toss-up, a pair with two subjects) show as a red star
+  by the question number (`text.orderProblems`), with fixes and Ignore (once, "subject:<id>", or for the packet,
+  "subject"; `packets.ignored`). Rate neg-bait (`/api/packets/{id}/negbait`) rates every toss-up with the Decisions API
+  (a toss-up rated only that way has a check with just neg-bait); Clear AI output (`/clear-ai`) keeps the verdict.
+* Export: CSV (standard columns + author, difficulty, neg_bait, check), plain TeX (one standard LaTeX document,
+  `exporter.plain_tex_document`), Markdown (made in the browser by `js/markdown.js`), TeX ZIP (`Main.tex` + class +
   `Packets/*.tex` + images), PDF (compiled in the TeX image, cached on the Volume for published packets).
   PDF options: logo, info text, font (10), size, paper, toss-up and bonus colors, color on/off, Discord names,
   IDs, date (`\PacketDate`), difficulty, tags (`\PacketTags`), answers (class option `noanswers` leaves them out). The PDF's
@@ -121,8 +139,15 @@ share/
   the approved strings are listed below. Ask the owner in chat before shipping a new one (there is no
   pending list), then add it below once approved.
 * Dialogs close with Escape or a click on the backdrop (`dialog()` in dom.js); an open menu closes first. A popover's own
-  button closes it again.
-* Tooltips: every `title` shows as a small ink pill (dom.js), never the browser's own. A tooltip says more than the
+  button closes it again. A window with work in progress (`data-sticky`) closes only with its own buttons; a window with
+  unsaved changes (`d.guard`, e.g. sharing) refuses the first Escape or outside click by shaking its confirm button and
+  showing "Unsaved changes".
+* Messages are popups in the middle of the window (`message()`/`toast()` in dom.js), never lines at the bottom: good
+  news closes itself, errors stay and say what to do (`fail(e, {fix})`): the admin's Discord (admin setting
+  `admin_discord`, "timothyc.") for server errors, the external-AI route for AI errors, and the error code (`ref`, also
+  printed with the request in the Modal logs as `ERR <ref> ...`).
+* Tooltips: every `title` becomes `data-tip` as soon as it reaches the page (a MutationObserver in dom.js) and shows as
+  a small ink pill, never the browser's own; only the innermost one shows. A tooltip says more than the
   label or isn't there (`btn`, `seg` and `toggle` drop a title equal to the label); a count's tooltip names it ("39 suggestions").
 * AI at work shows a pulsing purple dot (`span.pulse`); the spinner is for everything else. Hints (`hint()`) are off for
   the admin and on read-only screens (`hints.off`).
@@ -167,7 +192,17 @@ share/
 `Doesn't seem to follow website format (AI parsing needed)` · `Automatically reorder questions` · `Discard inputs` ·
 `Answer text (if autocapitalization fails)` · `Download original packet` · `Accept all like this` · `Edit access shared with you` ·
 `Show Discord usernames of captains` · `Show in color` · `Show question IDs` · `Show date published` · `Show packet difficulty` ·
-`Show packet tags` · `Missing read guide` · `Try Gemma` · `Remove unc(s)` · `{n} suggestions` (and other counts with their noun) · `Leave anytime` · `Key disputed` · `Unused questions`.
+`Show packet tags` · `Missing read guide` · `Try Gemma` · `Remove unc(s)` · `{n} suggestions` (and other counts with their noun) · `Leave anytime` · `Key disputed` · `Unused questions` ·
+`Skip AI parsing?` · `Finding AI` · `Generating` · `Parsing response` · `{n} retries left` · `Error code {code}` · `DM {discord} on Discord` ·
+`Use external AI instead:` · `Then paste reply (with Skip AI parsing: Yes)` ·
+`Copied prompt with {n} AI customizations ({a} suggest, {b} apply, {c} off)` · `Paste to your favorite AI (add or upload raw questions)` ·
+`Edit answer text (if autocapitalization fails)` · `Clear AI output` · `Rate neg-bait` · `Transfer ownership` · `Transfer {packet} to {school}?` ·
+`Make TU{n} {subject}` · `Make B{n} {subject}` · `Add bonus` · `Add toss-up` · `Ignore` · `Ignore in this packet` ·
+`Discard inputs and reset settings` · `Select all (Ctrl+A)` · `Add packet` · `Same layout` · AI option tooltips: `Change question type (e.g., SA → Identify)` ·
+`Fix spelling, grammar, LaTeX, and house style` · `Reword for reading aloud` · `Remove clues that give answer away` · `Reword to reduce neg-bait` ·
+`Add or fix pronunciation guides` · `Rewrite broken or ambiguous questions` · `Add correct alternatives and common wrong answers` ·
+`Shuffle choices so answer isn't predictable` · `Change values of numerical choices` · `Fix wrong or missing answers` · `Add or fix moderator notes` ·
+`Set aside unsalvageable questions` · `Estimate packet/question difficulty`. Style: no articles, "e.g.,", Oxford commas.
 
 ## Working on it
 

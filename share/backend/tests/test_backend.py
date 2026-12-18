@@ -266,6 +266,49 @@ def test_import_and_move(client, monkeypatch):
     assert len(staged) == 14 and staged[2]["q"]["kind"] == "MC" and staged[13]["q"]["kind"] == "VISUAL"
     assert staged[1]["q"]["kind"] == "ORDER" and staged[11]["q"]["kind"] == "ORDER"
     assert c.post("/api/import/commit", json={"packet_id": a, "rows": staged}, headers=H(cap)).json()["created"] == 14
+    # an AI chat's reply with LaTeX in single backslashes ($180^\circ$), and one object per line
+    chat = ('[{"type": "TOSS-UP", "num": 1, "subject": "Mathematics", "kind": "IDENTIFY", "stem": "Identify all of the following '
+            'three statements that are true about a cyclic quadrilateral.", "options": ["Opposite angles sum to $180^\\circ$", '
+            '"B", "C"], "answer": "3", "accept": [], "reject": [], "notes": "", "parts": [], "flags": []}]')
+    got = c.post("/api/import/parse", data={"text": chat}, headers=H(cap)).json()
+    assert got["source"] == "json" and got["rows"][0]["q"]["options"][0].endswith("$180^\\circ$")
+    jl = '{"type": "TOSS-UP", "subject": "Physics", "kind": "SA", "stem": "A?", "answer": "X"}\n\n  {"type": "BONUS", "subject": "Physics", "kind": "SA", "stem": "B?", "answer": "Y"}'
+    assert len(c.post("/api/import/parse", data={"text": jl}, headers=H(cap)).json()["rows"]) == 2
+    # the customizable prompt's reply: suggestions and applied changes point at rows
+    obj = ('{"questions": [{"ref": "Q1", "type": "TOSS-UP", "subject": "Physics", "kind": "SA", "stem": "What is 2+2?", "answer": "4"}], '
+           '"changes": [{"ref": "Q1", "kinds": ["clarity"], "fields": {"stem": "What is two plus two?"}, "reason": "r"}], '
+           '"applied": [{"ref": "Q1", "kinds": ["style"], "before": {"stem": "what is 2+2"}, "reason": "s"}], "cannot": []}')
+    got = c.post("/api/import/parse", data={"text": obj}, headers=H(cap)).json()
+    assert got["changes"][0]["row"] == 0 and got["applied"][0]["kinds"] == ["style"]
+    pr = c.post("/api/prompt", json={"kind": "parse", "settings": {"caps": {"style": "apply", "answer": "suggest"}}}, headers=H(cap)).json()
+    assert "=== IMPROVEMENTS ===" in pr["text"] and pr["counts"]["apply"] >= 1
+    # every error carries a short code (also in the logs)
+    assert len(c.post("/api/packets/999999/negbait", headers=H(cap)).json()["ref"]) == 6
+    # plain TeX download of a whole packet
+    r = c.post("/api/export", json={"packet_ids": [a], "format": "plaintex"}, headers=H(cap))
+    assert r.status_code == 200 and b"\\begin{document}" in r.content
+    # batch neg-bait (Decisions API) and clearing AI output
+    from roundshare import api as apimod
+    monkeypatch.setattr(apimod.ai, "classify", lambda db, q, user, only=None: {"neg_bait": 0.45} if only == {"neg_bait"} else None)
+    rated = c.post(f"/api/packets/{a}/negbait", headers=H(cap)).json()["rated"]
+    assert rated and set(rated.values()) == {0.45}
+    qa = c.get(f"/api/packets/{a}", headers=H(cap)).json()["questions"]
+    some = next(q for q in qa if q["id"] in rated)
+    assert some["check"]["neg_bait"] == 0.45 and some["check"]["verdict"] is None
+    assert c.post(f"/api/questions/{some['id']}/clear-ai", headers=H(cap)).json()["check"]["neg_bait"] == 0.45
+    # ignored packet-order warnings
+    assert c.put(f"/api/packets/{a}/ignored", json={"ignored": ["subject", "no_bonus:x"]}, headers=H(cap)).json()["ignored"] == ["no_bonus:x", "subject"]
+    assert c.get(f"/api/packets/{a}", headers=H(cap)).json()["ignored"] == ["no_bonus:x", "subject"]
+    # transfer to another school on the edit list: its captains manage, the old school stays an editor
+    sid2 = c.post("/api/admin/schools", json={"name": "T"}, headers=H(c.admin)).json()["id"]
+    cap2 = c.post("/api/admin/captains", json={"school_id": sid2, "username": "captwo", "discord": "c2"}, headers=H(c.admin)).json()["code"]
+    assert c.post(f"/api/packets/{b}/transfer", json={"school_id": sid2}, headers=H(cap)).status_code == 409   # not shared yet
+    c.put(f"/api/packets/{b}/access", json={"entries": [{"school_id": sid}, {"school_id": sid2}]}, headers=H(cap))
+    assert c.post(f"/api/packets/{b}/transfer", json={"school_id": sid2}, headers=H(cap)).json()["ok"]
+    pb = c.get(f"/api/packets/{b}", headers=H(cap2)).json()
+    assert pb["can_manage"] and pb["school_name"] == "T"
+    pb1 = c.get(f"/api/packets/{b}", headers=H(cap)).json()
+    assert pb1["can_edit"] and not pb1["can_manage"]
     p = c.get(f"/api/packets/{a}", headers=H(cap)).json()
     ids = [q["id"] for q in p["questions"][:2]]
     c.post("/api/questions/move", json={"ids": ids, "packet_id": b}, headers=H(cap))

@@ -79,6 +79,25 @@ export function railWarnings(qs) {
   return out;
 }
 
+/** Packet-order problems for the rail's red stars: {index: [{code, key, text, ...}]}, without the ignored ones
+ *  (`ignored` holds whole kinds, "subject", or single problems, "subject:<question id>").
+ *  no_bonus: a toss-up with no bonus after it; no_tossup: a bonus with no toss-up before it; subject: a pair whose
+ *  subjects differ (on the bonus). */
+export function orderProblems(qs, ignored = []) {
+  const nums = numbers(qs), out = {}, skip = new Set(ignored);
+  const put = (i, p) => { if (!skip.has(p.code) && !skip.has(p.key)) (out[i] ||= []).push(p); };
+  qs.forEach((q, i) => {
+    const nx = qs[i + 1], pv = qs[i - 1];
+    if (q.type === "TOSS-UP" && (!nx || nx.type === "TOSS-UP"))
+      put(i, { code: "no_bonus", key: `no_bonus:${q.id}`, text: `${label(q, nums[i])} → ${nx ? label(nx, nums[i + 1]) : "∎"}`, n: nums[i] });
+    if (q.type === "BONUS" && (!pv || pv.type === "BONUS"))
+      put(i, { code: "no_tossup", key: `no_tossup:${q.id}`, text: `${pv ? label(pv, nums[i - 1]) : "∎"} → ${label(q, nums[i])}`, n: nums[i] });
+    if (q.type === "BONUS" && pv && pv.type === "TOSS-UP" && pv.subject !== q.subject)
+      put(i, { code: "subject", key: `subject:${q.id}`, text: `${label(pv, nums[i - 1])} → ${label(q, nums[i])}`, n: nums[i], tu: pv, b: q });
+  });
+  return out;
+}
+
 // ---------------------------------------------------------------- canonical content
 export const FIELDS = ["type", "subject", "subcategory", "kind", "stem", "options", "answer", "answer_text", "accept", "reject", "notes", "image", "parts", "dismissed"];
 export const CHECK_FIELDS = ["type", "kind", "stem", "options", "answer", "answer_text", "accept", "reject", "parts", "image"];

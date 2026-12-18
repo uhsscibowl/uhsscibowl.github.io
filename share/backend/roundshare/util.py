@@ -123,6 +123,8 @@ DEFAULT_SETTINGS = {
     # Gemini 4 Hydrogen (packet reviews and AI imports): per captain, and site-wide (20 a day per Google key)
     "review_daily_person": 10,
     "review_daily_site": 200,
+    # who people contact about bugs and other technical problems (shown with errors and in the tutorial)
+    "admin_discord": "timothyc.",
     # Every model the site can call, with its free-tier limits (edit in the admin dashboard).
     "ai_models": {
         "gemma-4-31b-it": dict(provider="google", rpm=30, tpm=16000, rpd=14400, tpd=0, vision=True, reasoning=""),

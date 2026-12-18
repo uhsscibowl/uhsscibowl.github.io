@@ -99,27 +99,54 @@ You can check one question a minute, with a daily allowance. The ring on the but
 
 ## Importing questions
 
-<i class="fa-solid fa-file-import"></i> in a packet's top bar brings in questions you already have. Paste them in any format (from a Google Doc, an email or a PDF), or drop in CSVs, ZIPs exported from this site, Word documents or text files. You can add several files at once; if you have several things to paste, paste them all into the one box. With more than one, the grips put them in the order they should end up in. Closing the window keeps what you put in; **Discard inputs** starts over. For a PDF or another file the site can't open, <i class="fa-solid fa-robot"></i> **Copy prompt** copies instructions for any AI chat; paste its reply into the box.
+<i class="fa-solid fa-file-import"></i> in a packet's top bar brings in questions you already have. Drop in CSVs, ZIPs exported from this site, Word documents or text files, or press **Paste** for a box to paste into (from a Google Doc, an email or a PDF). Add as many files and paste boxes as you like; with more than one, the grips put them in the order they should end up in. Closing the window keeps what you put in, and <i class="fa-solid fa-trash-can-arrow-up"></i> starts over.
 
-Then choose where they go: an existing packet (at the end, at the start, or after a question you pick), or, for captains, a new packet, or one new packet per round (the AI finds the rounds). <i class="fa-solid fa-arrow-down-wide-short"></i> sorts them into a subject order as they come in, and <i class="fa-solid fa-eraser"></i> leaves out empty questions.
+**Skip AI parsing?** sits under each paste box and document. The site tries to read each one itself as soon as you add it:
 
-**Differing format?** is asked for each paste and document. Say **No** when it came from this site's downloads or follows the site's format, and it's read exactly. Say **Yes** and an AI splits it up; if the site can't read it at all, it stays on **Yes**. For captains this is the strong review AI, which copies every question word for word (anything it changed gets a red **Text changed** pill). **AI?** then decides whether that AI also gives feedback: under **AI Options** you pick what it may change, the same choices as a packet review. Each of these counts as one of your daily Gemini 4 Hydrogen calls.
+* **Yes** means the site reads it exactly as it is, and shows how many questions it found. This works for this site's own downloads, for anything written in the site's format (a marker such as TOSS-UP or BONUS, a number and a subject, then the question and ANSWER:), and for the reply of an outside AI chat that used the site's prompt.
+* **No** means an AI splits it up. If the site can't read an input at all, it stays on **No**. For captains this is the strong review AI, which copies every question word for word; anything it changed anyway gets a red **Text changed** pill.
+
+While an AI works, a small window shows what it's doing: finding an AI that's free right now (and which ones were busy, with the retries left), generating, then reading its reply. Cancel stops it. If no AI is free, the error offers the way around it: <i class="fa-solid fa-robot"></i> **Copy prompt** copies the site's instructions for any AI chat. Paste them into a chat (ChatGPT, Gemini, Claude...), add or upload your questions, then paste the chat's reply into a paste box with **Skip AI parsing?** on **Yes**. That's also the way to bring in a PDF or a scan the site can't open.
+
+Then choose where the questions go:
+
+* an existing packet: at the end, at the start, or after a question you pick;
+* a new packet (captains), with a name and difficulty;
+* **Create packet per round (AI)** (captains): one new packet for each round in what you import. The rounds come from the inputs themselves: a CSV's round column, the round of each question in a ZIP, or, for pasted text, the round headings an AI finds ("Round 3", "RR2", a new set's title). Text with no round headings ends up as one packet.
+
+<i class="fa-solid fa-arrow-down-wide-short"></i> sorts the questions into a subject order as they come in, and <i class="fa-solid fa-eraser"></i> leaves out empty ones.
+
+**AI?** decides whether the review AI gives feedback after the import: under **AI Options** you pick what it may change, the same choices as a packet review. Each new packet gets its own review, and each review is one of your daily Gemini 4 Hydrogen calls. The same choices also go into **Copy prompt**, so an outside AI chat can suggest the same kinds of changes: its suggestions show up on the questions before you import, to accept or reject, and changes you set to apply are already made.
 
 Nothing gets added right away. Every question shows up first, editable like any other, with red and amber pills on the ones that look like duplicates or didn't come through cleanly. <i class="fa-solid fa-wand-magic-sparkles"></i> hands the messy ones to the AI. Press **Import** when they look right.
 
-If you'd rather use your own AI chat, <i class="fa-solid fa-robot"></i> copies the instructions this site gives its AI. Paste them into the chat with your questions, then paste the chat's reply here.
+Tips for a smooth import:
 
-The same <i class="fa-solid fa-robot"></i> sits in a question's <i class="fa-solid fa-ellipsis"></i> menu and in the download window: it copies the AI check's instructions together with that question or the whole packet, which helps when you've used up today's checks. The <i class="fa-solid fa-ellipsis"></i> menu also copies a question as LaTeX: **plain** works in any document, and **fancy** uses this site's own LaTeX commands, as in the ZIP download.
+* Keep each question's parts together and in the usual order: the marker and number, the subject and format, the question, the choices W) to Z), then ANSWER:. Accepts and rejects in parentheses after the answer are kept.
+* Big documents work, but split very long ones (several full packets) into a few imports, so one problem doesn't hold up the rest.
+* Check the amber and red pills before pressing Import: they point at what the site wasn't sure of.
+
+The same <i class="fa-solid fa-robot"></i> sits in a question's <i class="fa-solid fa-ellipsis"></i> menu and in the download window: it copies the AI check's instructions together with that question or the whole packet, which helps when you've used up today's checks. The <i class="fa-solid fa-ellipsis"></i> menu also copies a question as LaTeX (**plain** works in any document, **fancy** uses this site's own LaTeX commands, as in the ZIP download) or as **Markdown**, for chats and documents: simple math becomes ordinary text (x², H₂O), and an expression with a read guide becomes the guide's words.
 
 ## Downloading
 
-<i class="fa-solid fa-download"></i> downloads a packet as a **PDF** for reading, as a **ZIP** you can upload straight to Overleaf (or compile with `pdflatex`), or as a **CSV** spreadsheet. Here's what the first page of a PDF looks like:
+<i class="fa-solid fa-download"></i> downloads a packet as:
+
+* a **PDF** for reading,
+* a **ZIP** you can upload straight to Overleaf (or compile with `pdflatex`),
+* a **CSV** spreadsheet,
+* **TeX**: one plain LaTeX document that works in any editor,
+* **MD**: Markdown, for chats, notes and documents.
+
+Here's what the first page of a PDF looks like:
 
 ![The first page of a PDF](img/tutorial/pdf.png)
 
 Before downloading, the window lists anything that looks off. In the sample packet you'd see <i class="fa-solid fa-file"></i> `2`, meaning two empty slots (they're left out of the PDF), and <span class="badge"></span> `8`, meaning eight questions that haven't been AI-checked, or changed since. Neither stops the download; they're there so you can decide. A heading reading "Invalid packet order" lists questions in the wrong order, like two toss-ups in a row.
 
 <i class="fa-solid fa-gear"></i> changes the PDF's look for one download: the logo, fonts, colors, and what to print (captains' Discord names, question IDs, the date, the packet's difficulty and tags). Turning off **Answers** makes a copy for players, with only the questions. <i class="fa-solid fa-thumbtack"></i> makes those choices your usual ones, and **Reset to default** goes back to the site's. A published packet's PDF is made once, when it's published, so it downloads right away (unless you change a setting for that download).
+
+On the shelf, tick packets (or press Ctrl+A, or <i class="fa-solid fa-check-double"></i>, to pick every packet shown) to download several at once. Picking a tag first narrows it down: everything tagged **#practice** in one go.
 
 ## Search
 
@@ -162,11 +189,13 @@ These are the extra tools you get as a captain, for packets your school owns.
 
 ### New packets
 
-The <i class="fa-solid fa-plus"></i> card on your school's shelf makes a packet. Give it a name, maybe a difficulty (**Show difficulty** in the PDF settings prints it), and how many toss-up/bonus pairs to set up. You get that many empty slots with their subjects already filled in. <i class="fa-solid fa-arrow-right-long"></i> goes through the subjects in the order you drag them into; <i class="fa-solid fa-shuffle"></i> picks a subject at random for each pair. The <i class="fa-solid fa-file-import"></i> card next to it imports a file with several rounds as one packet per round.
+The <i class="fa-solid fa-plus"></i> card on your school's shelf makes packets. Give each a name and maybe a difficulty (**Add packet** adds another row, to make several at once), add tags (type to find an existing one, or a new one and Enter), and choose how many toss-up/bonus pairs to set up. Every packet gets that many empty slots with their subjects already filled in. <i class="fa-solid fa-arrow-right-long"></i> goes through the subjects in the order you drag them into; <i class="fa-solid fa-shuffle"></i> picks a subject at random for each pair, separately for each packet. The <i class="fa-solid fa-file-import"></i> card next to it imports a file with several rounds as one packet per round.
 
 ### Sharing
 
 <i class="fa-solid fa-user-group"></i> chooses who can **edit** a packet. A new packet starts with your whole school. Take your school off and add people one at a time to keep a packet private, like a practice your own team shouldn't see yet. You can add other schools and people too: ctimothy could invite yrc to help with a University packet. The list always needs at least one of your captains. Open it in the sample packet below to see the real list of schools and people.
+
+To give a packet to another school, share it with that school (or one of its captains) first, then click its pill in the same window. The other school's captains then manage it (sharing, publishing, renaming); your school stays on the list and can still edit the questions. If you close the window with changes you haven't saved, it asks once by shaking <i class="fa-solid fa-check"></i>.
 
 <div data-demo="editor" data-q="4"></div>
 
@@ -192,7 +221,10 @@ Suggestions appear on each question with the old and new text side by side. Anyo
 
 * <i class="fa-solid fa-hashtag"></i> adds tags, which everyone can filter by.
 * <i class="fa-solid fa-arrow-down-wide-short"></i> sorts a packet into a subject order, a toss-up and a bonus of each subject in turn. It can fill gaps with empty questions, or leave them out.
-* <i class="fa-solid fa-clone"></i> copies a packet's layout (the same slots and subjects, but empty), handy for a weekly practice.
+* <i class="fa-solid fa-clone"></i> opens the new-packet window set to this packet: the same layout (slots and subjects, but empty), difficulty and tags, so you can change just the difficulty, or make several copies at once.
+* A red <i class="fa-solid fa-star"></i> next to a question's number marks a problem with the packet's order: a toss-up with no bonus after it, a bonus with no toss-up before it, or a pair whose subjects differ. Click it to fix it in one step (add the missing question, or make the pair's subjects match), or to ignore it, once or for the whole packet.
+* <i class="fa-solid fa-hand"></i> rates every toss-up's neg-bait at once, without a full AI check.
+* <i class="fa-solid fa-eraser"></i> in a question's AI box clears the AI's feedback and suggestions; the verdict stays.
 * <i class="fa-solid fa-trash"></i> deletes a packet after offering a download first. Unpublish it before deleting.
 * Select cards on the shelf to download, publish, unpublish, tag or delete several packets at once.
 
@@ -207,3 +239,5 @@ Suggestions appear on each question with the old and new text side by side. Anyo
 ## Questions?
 
 Ask your captain. Captains can reach each other on Discord; their names are on every published packet.
+
+For technical problems (something on the site doesn't work, an error, a bug), message the site's admin, **timothyc.**, on Discord. Errors show a short error code: include it, since it points straight to what happened.

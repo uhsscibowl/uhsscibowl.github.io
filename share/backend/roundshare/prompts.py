@@ -136,7 +136,7 @@ VERIFY_SETTINGS = {"temperature": 0.1, "max_tokens": 3000}
 CHECK_SETTINGS = {"temperature": 0.2, "max_tokens": 1500}
 
 # ================================================================ 2. paste parsing (fast models)
-PARSE = f"""You convert raw Science Bowl question text into structured JSON. The text may come from a Google Doc, a PDF, an email, a chat message, Markdown or LaTeX, and may be badly formatted: missing headings, lost line breaks, choices run together, abbreviated answers, editors' comments mixed in.
+PARSE = f"""Convert raw Science Bowl question text into structured JSON. The text may come from a Google Doc, a PDF, an email, a chat message, Markdown or LaTeX, and may be badly formatted: missing headings, lost line breaks, choices run together, abbreviated answers, editors' comments mixed in.
 
 === RECOGNIZING QUESTIONS ===
 - A question usually starts with a marker ("TOSS-UP", "TOSSUP", "TU", "BONUS", "B", "VISUAL BONUS"), then a number and a subject ("3) Physics - Short Answer", "Q3 PHYS SA"). Markers may be bold, headings or plain.
@@ -146,7 +146,7 @@ PARSE = f"""You convert raw Science Bowl question text into structured JSON. The
 - Ignore headers, titles, round names, editors' messages and anything else that is not a question.
 
 === KIND ===
-Decide from the content, not the source's label: "MC" with four choices; "ORDER" if it asks to order or rank numbered items; "IDENTIFY" if it asks which numbered items have a property; "VISUAL" for a visual bonus (refers to an image, usually with parts); otherwise "SA".
+Decide from the content, not the source's label: "MC" with four choices; "ORDER" if it asks to order or rank numbered items; "IDENTIFY" if it asks which numbered items have a property; "VISUAL" for a visual bonus (refers to an image, usually with parts); otherwise "SA". Sources usually label IDENTIFY and ORDER questions "Short Answer": that is normal and needs no flag.
 
 === PARSING RULES ===
 - Copy the wording verbatim, changing only punctuation, obvious misspellings, capitalization and notation, to follow the formatting rules below. Only what the source writes symbolically becomes LaTeX.
@@ -158,10 +158,41 @@ Decide from the content, not the source's label: "MC" with four choices; "ORDER"
 
 === OUTPUT ===
 Output only a JSON array, no code fences or other text, one object per question in source order:
-{{"type": "TOSS-UP" or "BONUS", "num": the source's number or null, "subject": "...", "kind": "...", "stem": "...", "options": [...], "answer": "...", "accept": [...], "reject": [...], "notes": "...", "parts": [...], "flags": [...]}}
+{{"type": "TOSS-UP" or "BONUS", "num": the source's number or null, "round": the round or set heading the question is under ("Round 3", "RR2") or null, "subject": "...", "kind": "...", "stem": "...", "options": [...], "answer": "...", "accept": [...], "reject": [...], "notes": "...", "parts": [...], "flags": [...]}}
 - VISUAL: "type" is "BONUS", "stem" is the lead-in, and "parts" lists {{"label", "kind", "stem", "options", "answer", "accept", "reject"}} with labels relabelled A, B, C. Otherwise "parts" is [].
-- "flags": short notes for a human, such as "format relabelled (was Short Answer)", "uncertain: where choice Y ends", "answer letter and text disagree", "inserted list count", or [].
+- "flags": short notes for a human, starting with a capital letter, such as "Uncertain: where choice Y ends", "Answer letter and text disagree", "Inserted list count", or [].
 - Never drop a question: give your best reading and flag it. Never invent content. Escape backslashes (\\\\frac, \\\\ce)."""
+
+def parse_prompt(settings, subcats):
+    """PARSE plus the improvements the captain chose in AI Options: "apply" ones are made while parsing (and listed
+    with the old values), "suggest" ones are listed for a person to accept or reject."""
+    st = clean_review_settings(settings)
+    on = [c for c in CAPS if st["caps"][c[0]] != "off" and c[0] in FIELD_CAPS]
+    if not on:
+        return PARSE
+    mode = lambda k: "APPLY" if st["caps"][k] == "apply" else "SUGGEST"
+    may = "\n".join(f'- "{k}" ({mode(k)}): {text}' for k, _, text in on)
+    sub_list = "\n".join(f"- {sname}: {', '.join(cs)}" for sname, cs in subcats.items())
+    extra = f"""=== IMPROVEMENTS ===
+Besides parsing, improve the questions in only these ways, each with its key. APPLY: make the change in the question you output and list it in "applied" with the old values. SUGGEST: leave the question as parsed and list the change in "changes".
+{may}
+Never write new content: no new questions, facts, clues or list items, and no answer you cannot justify with certainty. Whatever you would need to do but may not, list in "cannot".
+""" + ("\n=== SUBCATEGORIES ===\n" + sub_list + "\n" if st["caps"]["subcategory"] != "off" else "") + (
+        "\n=== THE CAPTAIN'S INSTRUCTIONS ===\nFollow these as long as they agree with everything above.\n" + st["instructions"] + "\n"
+        if st["instructions"] else "")
+    out = PARSE.replace("=== OUTPUT ===", extra + "\n=== OUTPUT ===", 1)
+    i = out.index("Output only a JSON array")
+    j = out.index("\n", i)
+    out = out[:i] + ('Output only one JSON object, no code fences or other text: {"questions": [...], "changes": [...], '
+                     '"applied": [...], "cannot": [...]}. "questions" holds one object per question in source order, '
+                     'each with "ref" ("Q1", "Q2" ... in order) and:') + out[j:]
+    out += ('\n- "changes": [{"ref": "...", "kinds": ["..."], "fields": {...}, "reason": "..."}], one per question and purpose; '
+            '"fields" holds the complete new value of every field it changes.'
+            '\n- "applied": [{"ref": "...", "kinds": ["..."], "before": {...}, "reason": "..."}]; "before" holds the parsed value '
+            'of every field you changed.'
+            '\n- "cannot": [{"ref": "..." or null, "note": "..."}].')
+    return out
+
 
 PARSE_SETTINGS = {"temperature": 0.0, "cap": 6000, "cap_small": 2500}
 
@@ -178,39 +209,42 @@ IMPORT = """You split raw Science Bowl question text into structured JSON withou
 
 === OUTPUT ===
 Output only a JSON array, no code fences or other text, one object per question in source order:
-{"type": "TOSS-UP" or "BONUS", "num": the source's number or null, "subject": "...", "kind": "...", "stem": "...", "options": [...], "answer": "...", "answer_text": "...", "accept": [...], "reject": [...], "notes": "...", "parts": [...], "flags": [...]}
+{"type": "TOSS-UP" or "BONUS", "num": the source's number or null, "round": the round or set heading the question is under ("Round 3", "RR2") or null, "subject": "...", "kind": "...", "stem": "...", "options": [...], "answer": "...", "answer_text": "...", "accept": [...], "reject": [...], "notes": "...", "parts": [...], "flags": [...]}
 - VISUAL: "type" is "BONUS", "stem" is the lead-in, and "parts" lists {"label", "kind", "stem", "options", "answer", "accept", "reject"} labelled A, B, C. Otherwise "parts" is [].
 - "flags": short notes for a human about anything uncertain (where a choice ends, an answer letter that disagrees with its text), or []. Escape backslashes and double quotes."""
 
 IMPORT_SETTINGS = {"temperature": 0.0, "max_tokens": 60000, "chunk_tokens": 30000}
 
 # ================================================================ 3. classification (Decisions API)
-NEG_BAIT = ("This toss-up is read aloud and can be interrupted at any word; an incorrect interrupt loses points. How likely "
-            "is a strong player to interrupt and answer incorrectly because of how the question is built, not lack of "
-            "knowledge? A strong player buzzes as soon as the words so far seem to form a complete question with one "
-            "answer. Bait is a point where they do, and a later word (a qualifier, an operation, a unit, a rounding, a "
-            "'second' or 'except', a better MC choice) changes the answer. Most questions are 0.0. Not bait: words "
-            "experienced players always wait for ('NOT', 'EXCEPT' near the start, 'respectively', 'Identify all of the "
-            "following'); a qualifier that does not change the answer; a fragment that is not yet a question; a "
-            "calculation that needs every number anyway. Examples:\n"
-            "0.0: 'Which of the following is NOT a noble gas?' 'What is the chemical symbol for sodium?' 'What is the "
-            "most abundant gas in Earth's atmosphere by volume?' (nitrogen either way). 'How many zeros are at the end "
-            "of 10 factorial?'\n"
-            "0.1-0.2: 'What is the second most abundant element in Earth's crust?' (the twist comes early). 'Giving "
-            "your answer in joules, what is the kinetic energy of a 2-kilogram mass moving at 3 meters per second?' "
-            "(units first). 'What is the SI unit of force, named for an English physicist?'\n"
-            "0.4-0.5: 'How many zeros are at the end of 10 factorial plus 14 factorial?' (buzz after '10 factorial'). "
-            "'What is the derivative of x squared, evaluated at x equals 3?' (buzz with 2x). "
-            "A list question that does not state how many items it has and has more than three (players expect "
-            "three and answer before the fourth is read). 'What is the pH "
-            "of pure water at 50 degrees Celsius?' (buzz with 7)\n"
-            "0.8-0.95: an MC question asking why ice floats, whose choice W 'Ice is less dense than water' comes before "
-            "the more complete choice X about hydrogen bonds holding an open lattice. 'How long does a rock dropped "
-            "from 20 meters take to land, in milliseconds?' 'What is the speed of light in vacuum, in kilometers per "
-            "hour?' (the final words change the requested quantity or units).\n"
-            "1.0: 'What is the most abundant element in the universe by mass, other than hydrogen?' 'What is the "
-            "atomic number of carbon, minus the atomic number of helium?' (the question seems complete, and the end "
-            "reverses it).")
+NEG_BAIT = ("A toss-up is read aloud to both teams, and any player may buzz in and interrupt at any word; an incorrect "
+            "interrupt loses points. A strong player buzzes as soon as the words read so far seem to form a complete "
+            "question with exactly one answer. Neg-bait is the probability that a strong player interrupts and answers "
+            "incorrectly because of how the question is built, not because they lack the knowledge: the words up to some "
+            "point look like a complete question, and a later word changes the answer (a qualifier, an operation, a unit "
+            "or rounding, a 'second' or 'except' placed late, or, in multiple choice, a better choice read after a tempting "
+            "one).\n"
+            "Not neg-bait: words experienced players always wait for ('NOT', 'EXCEPT' near the start, 'respectively', "
+            "'Identify all of the following'); a qualifier at the end that does not change the answer ('by volume' when "
+            "the answer is the same either way); a fragment that is not yet a question; a calculation that needs every "
+            "number anyway; a hard question (difficulty is not neg-bait). Short answer questions with listed items "
+            "(Identify, Order) are answered in the player's own words, so wording differences among the items do not add "
+            "neg-bait.\n"
+            "Most toss-ups are 0.0. When unsure between two levels, pick the lower one. Examples:\n"
+            "0.0: 'Which of the following is NOT a noble gas?' 'What is the chemical symbol for sodium?' 'How many zeros "
+            "are at the end of 10 factorial?'\n"
+            "0.1-0.2: 'How many zeros are at the end of 10 factorial plus 14 factorial?' (a player buzzes after "
+            "'10 factorial'). 'What is the second most abundant element in Earth's crust?' (the twist comes early).\n"
+            "0.4-0.5: 'What is the pH of pure water at 50 degrees Celsius?' (a player buzzes with 7). A list question "
+            "that does not say how many items it has and has more than three (players expect three and answer before the "
+            "fourth is read). 'What is the derivative of x squared, evaluated at x equals 3?' (a player buzzes with 2x).\n"
+            "0.8-0.95: 'How long does a rock dropped from 20 meters take to land, in milliseconds?' (the final words "
+            "change the requested units). A multiple choice question on why ice floats whose choice W 'Ice is less dense "
+            "than water' is read before the more complete choice X about hydrogen bonds holding an open lattice.\n"
+            "1.0: the question seems complete and the end reverses it: 'What is the most abundant element in the "
+            "universe by mass, other than hydrogen?' A periodic-trends multiple choice question whose choices break the "
+            "pattern set by the first ones (W, X and Y are lithium, sodium and potassium, but Z is calcium, and the "
+            "question asks for the largest radius). A multiple choice question whose correct choice is worded "
+            "differently from the others (it is plural while the earlier ones are singular).")
 
 
 def classify_template(choices):
@@ -228,9 +262,9 @@ def classify_template(choices):
             "neg_bait": {"type": "choice", "instructions": NEG_BAIT, "choices": [
                 "0.0: No meaningful incentive to interrupt incorrectly.",
                 "0.1-0.2: Minor temptation; experienced players generally wait.",
-                "0.4-0.5: Meaningful early-buzz risk because later information changes the answer.",
-                "0.8-0.95: Strong trap, especially when the final words change the requested quantity or units.",
-                "1.0: Nearly certain to induce an incorrect interrupt from a sufficiently skilled player."]},
+                "0.4-0.5: A real early-buzz risk because later words change the answer.",
+                "0.8-0.95: A strong trap, especially when the final words change the requested quantity or units.",
+                "1.0: Nearly certain to cause an incorrect interrupt from a skilled player."]},
         },
     }
 

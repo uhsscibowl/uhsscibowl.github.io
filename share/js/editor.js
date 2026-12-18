@@ -5,7 +5,7 @@ import { ask, btn, clear, closePop, confirm, copyText, debounce, demoRefused, di
 import { uploadImage } from "./images.js";
 import {
   CHECK_FIELDS, LETTERS, SHORT, SUBJECTS, canon, composeAnswer, convertText, dismiss, emptyPart, emptyQuestion, get, hasContent, isDismissed, label, lint,
-  numbers, previewHTML, railWarnings, readPartial, renderText, set, sortQuestions, statedCount,
+  numbers, orderProblems, previewHTML, readPartial, renderText, set, sortQuestions, statedCount,
 } from "./text.js";
 
 const DIFFS = ["RR", "Early DE", "Mid DE", "Late DE"];
@@ -16,6 +16,15 @@ export const CAPS = [["subject", "Category", "shapes"], ["subcategory", "Subcate
   ["guides", "Read guides", "volume-high"], ["major", "Major wording", "pen-fancy"], ["accept", "Accept/Reject", "circle-check"],
   ["choice_order", "Choice order", "shuffle"], ["choice_values", "New choices", "dice"], ["answer", "Answers", "key"],
   ["notes", "Notes", "note-sticky"], ["unusable", "Unusable", "ban"]];
+// what the less obvious kinds of change do (tooltips on their rows)
+const CAP_TIP = {
+  format: "Change question type (e.g., SA → Identify)", style: "Fix spelling, grammar, LaTeX, and house style",
+  clarity: "Reword for reading aloud", giveaway: "Remove clues that give answer away", negbait: "Reword to reduce neg-bait",
+  guides: "Add or fix pronunciation guides", major: "Rewrite broken or ambiguous questions",
+  accept: "Add correct alternatives and common wrong answers", choice_order: "Shuffle choices so answer isn't predictable",
+  choice_values: "Change values of numerical choices", answer: "Fix wrong or missing answers", notes: "Add or fix moderator notes",
+  unusable: "Set aside unsalvageable questions", difficulty: "Estimate packet/question difficulty",
+};
 const CAP_LABEL = Object.fromEntries(CAPS.map(([k, l]) => [k, l]));
 const CAP_ICON = Object.fromEntries(CAPS.map(([k, , i]) => [k, i]));
 const FIELD_LABEL = { stem: "Question", options: "Choices", answer: "Answer", answer_text: "Answer text", accept: "Accept", reject: "Reject",
@@ -38,7 +47,7 @@ export function reviewControls(st) {
     const extra = k === "unusable" && st.caps.unusable !== "off" ? h("span.row",
         seg([{ value: "end", icon: "arrow-down", title: "Move to end" }, { value: "packet", icon: "folder-plus", title: "New packet" }], st.unusable_to, (v) => (st.unusable_to = v), "sm"),
         toggle(null, "square-plus", st.blanks, (v) => (st.blanks = v), "Fill gaps with blanks")) : null;
-    return h("div.caprow" + (off ? ".off" : ""), h("span.capname", icon(ic), label),
+    return h("div.caprow" + (off ? ".off" : ""), h("span.capname", { title: CAP_TIP[k] || null }, icon(ic), label),
       seg(MODES.map((m) => ({ ...m, disabled: off })), off ? "off" : st.caps[k], (v) => { st.caps[k] = v; if (k === "choice_order" || k === "unusable") draw(); }, "sm"), extra);
   }));
   draw();
@@ -168,6 +177,7 @@ export class Editor {
       review,
       pending ? hint(btn("btn icon purple" + (this.walk ? " solid" : ""), "forward", String(pending), "Go through all AI suggestions", () => this.toggleWalk()), "walk") : null,
       this.editable && m && !dump ? hint(btn("btn icon", "arrow-down-wide-short", null, "Sort", () => this.sortDialog()), "sort") : null,
+      this.editable && !dump ? btn("btn icon", "hand", null, "Rate neg-bait", () => this.rateNegbait()) : null,
       m && !p.community && !dump ? btn("btn icon", "clone", null, "Duplicate template", () => this.template()) : null,
       this.editable ? btn("btn icon", "file-import", null, "Import", async () => (await import("./importer.js")).importDialog({ packetId: p.id, onDone: () => this.reloadAll() })) : null,
       btn("btn icon", "download", null, "Export", async () => (await import("./exportdlg.js")).exportDialog([p], this.dirty())),
@@ -310,7 +320,7 @@ export class Editor {
     const dump = this.p.kind === "dump";
     // a Dump packet has no order: toss-ups, then bonuses, each by subject
     if (dump) this.qs.sort((a, b) => (a.type === b.type ? 0 : a.type === "TOSS-UP" ? -1 : 1) || a.subject.localeCompare(b.subject));
-    const warn = dump ? {} : railWarnings(this.qs);
+    const probs = dump ? {} : orderProblems(this.qs, this.p.ignored || []);
     const nums = numbers(this.qs);
     const pend = new Set(this.pendingIds());
     const auto = new Set((this.rv()?.result.applied || []).map((a) => a.qid));
@@ -319,10 +329,13 @@ export class Editor {
       const badge = this.badge(q);
       // unsaved changes: an amber dot inside the status circle
       if (this.isDirty(q) && !(q._conflict || q._locked)) { badge.classList.add("dirty"); if (badge.textContent) badge.classList.add("marked"); badge.append(h("span.dot")); badge.title = "Unsaved"; }
-      return h("li" + (q.type === "BONUS" ? ".bonus" : "") + (q.id === this.cur ? ".on" : "") + (this.sel.has(q.id) ? ".sel" : "") + (warn[i] ? ".warn-above" : ""),
-        { "data-id": q.id, title: warn[i] || null, onclick: (e) => this.pick(q.id, e) },
+      return h("li" + (q.type === "BONUS" ? ".bonus" : "") + (q.id === this.cur ? ".on" : "") + (this.sel.has(q.id) ? ".sel" : "") ,
+        { "data-id": q.id, onclick: (e) => this.pick(q.id, e) },
         h("span.pill.sm." + (q.type === "TOSS-UP" ? "tu" : "b"), q.type === "TOSS-UP" ? "TU" : q.kind === "VISUAL" ? "VB" : "B"),
-        h("span.num", dump ? SHORT[q.subject] || "" : nums[i]),
+        h("span.num", dump ? SHORT[q.subject] || "" : nums[i],
+          // a packet-order problem: a red star with the problem as its tooltip; a click offers fixes
+          probs[i] ? h("button.star", { type: "button", title: probs[i].map((p) => p.text).join("\n"),
+            onclick: (e) => { e.stopPropagation(); this.orderPop(e.currentTarget, probs[i]); } }, icon("star")) : null),
         q.stem.trim() ? h("span.snip", pend.has(q.id) ? icon("bolt") : null, auto.has(q.id) ? h("span", { title: "AI-edited" }, icon("robot")) : null, q.stem.replace(/\$[^$]*\$/g, "…").slice(0, 60)) : h("span.snip.empty"),
         badge,
         q._conflict || q._locked ? h("span", { title: "Problem", style: { color: "var(--red)" } }, icon("circle-exclamation"))
@@ -361,6 +374,52 @@ export class Editor {
         },
       });
     }
+  }
+
+  /** Rate every toss-up for neg-bait at once (the Decisions API); the numbers show on each toss-up. */
+  async rateNegbait() {
+    if (this.dirty()) { toast("Save first", "warn"); return; }
+    try {
+      const r = await api.post(`/api/packets/${this.p.id}/negbait`);
+      for (const [id, v] of Object.entries(r.rated)) {
+        const q = this.qs.find((x) => x.id === id);
+        if (q) q.check = q.check ? { ...q.check, neg_bait: v } : { verdict: null, feedback: "", also_accept: [], neg_bait: v, stale: false };
+      }
+      toast(`${Object.keys(r.rated).length} rated`, "ok");
+      this.drawCard();
+    } catch (e) { fail(e); }
+  }
+
+  /** Clear a question's AI feedback and suggestions; its verdict (and neg-bait, round) stay. */
+  async clearAI(q) {
+    try { const r = await api.post(`/api/questions/${q.id}/clear-ai`); q.check = r.check; q._live = null; this.drawAI(q); }
+    catch (e) { fail(e); }
+  }
+
+  /** The fixes for a packet-order problem: change a subject, add the missing question, or ignore it (once, or every
+   *  problem of that kind in this packet). */
+  orderPop(anchor, list) {
+    const ro = !this.editable;
+    const blank = (type, subject) => { const q = emptyQuestion(type, subject); q._orig = null; q._checked = null; q.contributors = []; return q; };
+    const done = () => { closePop(); this.changed(true); this.drawRail(); this.drawCard(); };
+    const ignore = async (key) => {
+      closePop();
+      const next = [...new Set([...(this.p.ignored || []), key])];
+      try { this.p.ignored = (await api.put(`/api/packets/${this.p.id}/ignored`, { ignored: next })).ignored; } catch (e) { fail(e); }
+      this.drawRail();
+    };
+    const fixes = (p) => {
+      const i = this.qs.findIndex((q) => q.id === p.key.split(":")[1]);
+      const q = this.qs[i];
+      if (p.code === "no_bonus") return [btn("btn sm", "plus", "Add bonus", null, () => { this.qs.splice(i + 1, 0, blank("BONUS", q.subject)); done(); })];
+      if (p.code === "no_tossup") return [btn("btn sm", "plus", "Add toss-up", null, () => { this.qs.splice(i, 0, blank("TOSS-UP", q.subject)); done(); })];
+      return [btn("btn sm", "pen", `Make TU${p.n} ${p.b.subject}`, null, () => { p.tu.subject = p.b.subject; done(); }),
+        btn("btn sm", "pen", `Make B${p.n} ${p.tu.subject}`, null, () => { p.b.subject = p.tu.subject; done(); })];
+    };
+    popover(anchor, h("div.col.orderpop", list.map((p) => h("div.col",
+      h("div.row", h("span.star.on", icon("star")), h("b", p.text)),
+      ro ? null : h("div.row", fixes(p), btn("btn sm flat", "eye-slash", "Ignore", null, () => ignore(p.key)),
+        btn("btn sm flat", "eye-slash", "Ignore in this packet", null, () => ignore(p.code)))))));
   }
 
   badge(q) {
@@ -667,7 +726,7 @@ export class Editor {
     const box = h("div.col");
     const draw = () => {
       const name = "mc-" + this.cur + base.join("-") + "-" + Math.random().toString(36).slice(2, 6);
-      const pillEl = h("button.pill.wrap", { type: "button", title: "Answer text (if autocapitalization fails)", onclick: async () => {
+      const pillEl = h("button.pill.wrap", { type: "button", title: "Edit answer text (if autocapitalization fails)", onclick: async () => {
         const v = await ask(null, composeAnswer(x), x.answer_text);
         if (v !== null) { x.answer_text = convertText(v).text.trim(); this.changed(); pillEl.replaceChildren(icon("check"), h("span", { html: renderText(composeAnswer(x) || "–") })); }
       } }, icon("check"), h("span", { html: renderText(composeAnswer(x) || "–") }));
@@ -927,7 +986,7 @@ export class Editor {
     popover(anchor, picker("Author", () => this.p.authors.map((a) => ({ key: a.id, label: a.username, icon: "user" })), async (o) => {
       closePop();
       try { await api.put(`/api/questions/${q.id}/author`, { person_id: o.key }); q.author = { id: o.key, name: o.label }; this.drawCard(); } catch (e) { fail(e); }
-    }));
+    }, q.author?.id ?? null));
   }
 
   async copyTex(q, kind = "tex") {
@@ -1249,7 +1308,9 @@ export class Editor {
     clear(this.aiBox, h("div.ai" + (!live && this.stale(q) ? ".stale" : ""),
       h("div.row", verdict || (live ? h("span.pill.sm.purple", { title: "Checking" }, h("span.pulse")) : null), dispute, pills,
         h("span.grow"),
-        h("span.aitools", thoughts ? hint(btn("btn icon flat sm" + (this.showThoughts ? " on" : ""), "brain", null, "Reasoning", () => { this.showThoughts = !this.showThoughts; this.drawAI(q); }), "brain") : null,
+        h("span.aitools", !live && this.editable && !q._locked && q.check && (q.check.feedback || q.check.also_accept?.length || q.check.suggested || q.check.subcategory || q.check.subject || thoughts)
+          ? btn("btn icon flat sm", "eraser", null, "Clear AI output", () => this.clearAI(q)) : null,
+          thoughts ? hint(btn("btn icon flat sm" + (this.showThoughts ? " on" : ""), "brain", null, "Reasoning", () => { this.showThoughts = !this.showThoughts; this.drawAI(q); }), "brain") : null,
           copy, model)),
       thoughtBox,
       fb.length ? h("div.fb", fb) : null,
@@ -1482,7 +1543,7 @@ export class Editor {
     // random order draws from every subject, so the sequence is hidden
     const strip = subjectStrip(s.seq, (v) => (s.seq = v));
     strip.hidden = s.random;
-    const d = dialog(h("h2", icon("arrow-down-wide-short")),
+    const d = dialog({ class: "roomy" }, h("h2", icon("arrow-down-wide-short")),
       h("div.col",
         seg([{ value: false, icon: "arrow-right-long", title: "Sequence" }, { value: true, icon: "shuffle", title: "Random" }], s.random, (v) => { s.random = v; strip.hidden = v; }, "sm"),
         strip,
@@ -1518,12 +1579,20 @@ export class Editor {
     setTimeout(() => pk.querySelector("input").focus(), 0);
   }
 
-  async entryPicker(entries, onChange) {
+  /** Schools and people as pills with a remove button, plus a picker to add more.  `onPill(entry, school)`, if
+   *  given, makes the pills of other schools clickable (the share window transfers ownership that way). */
+  async entryPicker(entries, onChange, onPill = null) {
     const dir = await directory();
     const list = h("div.row");
     const name = (e) => e.name || (e.school_id ? dir.schools.find((s) => s.id === e.school_id)?.name : dir.people.find((p) => p.id === e.person_id)?.username) || "?";
-    const draw = () => clear(list, entries.map((e, i) => h("span.pill.sm" + (e.school_id ? ".b" : ""), icon(e.school_id ? "school" : "user"), name(e),
-      h("button.btn.flat.sm", { type: "button", title: "Remove", style: { color: "inherit" }, onclick: () => { entries.splice(i, 1); draw(); onChange(); } }, "×"))));
+    const schoolOf = (e) => e.school_id || dir.people.find((p) => p.id === e.person_id)?.school_id || null;
+    const draw = () => clear(list, entries.map((e, i) => {
+      const sid = schoolOf(e), click = onPill && sid && sid !== this.p.school_id && e.saved;
+      return h((click ? "button" : "span") + ".pill.sm.entry" + (e.school_id ? ".b" : "") + (click ? ".click" : ""),
+        { type: click ? "button" : undefined, title: click ? "Transfer ownership" : null, onclick: click ? () => onPill(e, sid) : null },
+        icon(e.school_id ? "school" : "user"), name(e),
+        h("span.x", { role: "button", tabindex: 0, title: "Remove", onclick: (ev) => { ev.stopPropagation(); entries.splice(i, 1); draw(); onChange(); } }, icon("xmark")));
+    }));
     const opts = () => [
       ...dir.schools.filter((s) => !entries.some((e) => e.school_id === s.id)).map((s) => ({ key: "s" + s.id, label: s.name, icon: "school", e: { school_id: s.id, name: s.name } })),
       ...dir.people.filter((p) => !entries.some((e) => e.person_id === p.id)).map((p) => ({ key: "p" + p.id, label: p.username, icon: p.role === "captain" ? "star" : "user", e: { person_id: p.id, name: p.username } })),
@@ -1533,15 +1602,29 @@ export class Editor {
   }
 
   async shareDialog() {
-    const entries = (this.p.editors || []).map((e) => ({ ...e }));
+    const entries = (this.p.editors || []).map((e) => ({ ...e, saved: true }));
+    const before = JSON.stringify(entries.map(({ school_id, person_id }) => [school_id, person_id]));
     const err = h("span.pill.bad", { hidden: true });
-    const box = await this.entryPicker(entries, () => (err.hidden = true));
+    const unsaved = h("span.pill.warn.sm", { hidden: true }, "Unsaved changes");
+    const changed = () => JSON.stringify(entries.map(({ school_id, person_id }) => [school_id, person_id])) !== before;
+    // a school on the list (or a captain of one) can be given the packet: its captains then manage it
+    const transfer = async (e, sid) => {
+      const dir = await directory();
+      const school = dir.schools.find((x) => x.id === sid)?.name || "?";
+      if (!(await confirm(`Transfer ${this.p.name} to ${school}?`, null, "purple"))) return;
+      try { await api.post(`/api/packets/${this.p.id}/transfer`, { school_id: sid }); d.close(); await this.load(); }
+      catch (er) { fail(er); }
+    };
+    const box = await this.entryPicker(entries, () => { err.hidden = true; unsaved.hidden = !changed(); }, this.p.can_manage && !this.p.published_at ? transfer : null);
+    const save = btn("btn solid icon", "check", null, "Save", async () => {
+      try { await api.put(`/api/packets/${this.p.id}/access`, { entries: entries.map(({ saved, ...e }) => e) }); d.close(); await this.load(); }
+      catch (e) { err.hidden = false; err.textContent = errText(e); }
+    });
     const d = dialog(h("h2", icon("user-group")), box,
-      h("div.actions", err, btn("btn icon", "xmark", null, "Cancel", () => d.close()),
-        btn("btn solid icon", "check", null, "Save", async () => {
-          try { await api.put(`/api/packets/${this.p.id}/access`, { entries }); d.close(); await this.load(); }
-          catch (e) { err.hidden = false; err.textContent = errText(e); }
-        })));
+      h("div.actions", err, unsaved, h("span.grow"), btn("btn icon", "xmark", null, "Cancel", () => d.close()), save));
+    // unsaved changes: the first Escape or click outside shakes Save instead of closing (× always closes)
+    let warned = false;
+    d.guard = () => { if (!changed() || warned) return false; warned = true; unsaved.hidden = false; shake(save); return true; };
   }
 
   async publishDialog() {
@@ -1579,10 +1662,9 @@ export class Editor {
     try { await api.post(`/api/packets/${this.p.id}/unpublish`); await this.load(); } catch (e) { fail(e); }
   }
 
+  /** The new-packet window, set to this packet: same layout, difficulty and tags (several copies at once are fine). */
   async template() {
-    const name = await ask(null, "Name", this.p.name + " (2)");
-    if (!name) return;
-    try { const r = await api.post(`/api/packets/${this.p.id}/template`, { name }); location.hash = `#/p/${r.id}`; } catch (e) { fail(e); }
+    (await import("./packets.js")).createDialog({ from: this.p });
   }
 
   async deletePacket() {

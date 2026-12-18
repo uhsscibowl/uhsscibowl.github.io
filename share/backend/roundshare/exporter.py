@@ -160,6 +160,22 @@ def question_snippets(q, packet=None, num="1"):
     return SB.question_tex(row), buf.getvalue().rstrip("\n")
 
 
+def plain_tex_document(pkts):
+    """Whole packets in plain TeX: one standard LaTeX document (amsmath, mhchem), a section per packet."""
+    from .questions import numbers as nums
+    head = ("\\documentclass[11pt]{article}\n\\usepackage[margin=1in]{geometry}\n\\usepackage{amsmath,amssymb}\n"
+            "\\usepackage[version=4]{mhchem}\n\\setlength{\\parindent}{0pt}\n\\setlength{\\parskip}{0.5em}\n"
+            "\\begin{document}\n")
+    body = []
+    for p in pkts:
+        body.append(f"\\section*{{{SB.tex_text(p['name'])}}}")
+        qs = [q for q in p["questions"] if (q.get("stem") or "").strip()]
+        for q, n in zip(qs, nums(qs)):
+            body.append(plain_tex(q, str(n)) +
+                        "\n\\medskip\\hrule\\medskip")
+    return head + "\n\n".join(body) + "\n\\end{document}\n"
+
+
 def plain_tex(q, num="1"):
     """Copy plain TeX: the question in standard LaTeX (needs only amsmath and mhchem), for any document."""
     import re

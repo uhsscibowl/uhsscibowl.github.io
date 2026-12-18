@@ -482,3 +482,37 @@ table.people .bulk select.box, table.people .bulk .btn { padding-top: 0; padding
 .diff .before.words del { text-decoration: line-through; color: var(--red); background: var(--red-tint); border-radius: 4px; }
 .diff .after.words { background: none; padding: 0; }
 .diff .after.words ins { text-decoration: none; background: var(--green-tint); color: var(--green); border-radius: 4px; font-weight: 650; }
+/* messages: small popups in the middle of the window (dom.js message) */
+dialog.msg { min-width: 260px; max-width: min(460px, 92vw); padding: 14px 16px; }
+dialog.msg .msgicon { font-size: 1.2rem; }
+dialog.msg.ok .msgicon { color: var(--green); }
+dialog.msg.warn .msgicon { color: var(--amber); }
+dialog.msg.bad { border-color: var(--red); }
+dialog.msg.bad .msgicon { color: var(--red); }
+dialog.msg p { margin: 8px 0 0; }
+dialog.msg .ref { font-size: .8rem; user-select: all; }
+dialog.msg .fixes { margin-top: 10px; gap: 6px; }
+dialog.msg::backdrop { background: rgba(27, 21, 48, .12); }
+/* packet-order problems: a red star right of the question number (its tooltip says what; a click offers fixes) */
+.rail li .num { display: inline-flex; align-items: center; gap: 2px; }
+.rail li .star, .orderpop .star { border: 0; background: none; padding: 0 1px; color: var(--red); font-size: .72rem; cursor: pointer; line-height: 1; }
+.orderpop { gap: 10px; max-width: 420px; }
+.orderpop .row { flex-wrap: wrap; }
+/* the remove × on a school/person pill: the pill's own color, a light ring on hover, a ring in the pill's color on focus */
+.pill.entry .x { display: inline-grid; place-items: center; width: 1.25em; height: 1.25em; border-radius: 50%; cursor: pointer; margin-left: .15em; color: inherit; }
+.pill.entry .x:hover { background: rgba(255, 255, 255, .28); }
+.pill.entry:not(.b) .x:hover { background: var(--grey-tint); }
+.pill.entry .x:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+button.pill.entry.click { cursor: pointer; }
+/* checkboxes: the same border as everything else */
+input[type=checkbox] { appearance: none; width: 1.05em; height: 1.05em; border: var(--line); border-radius: 4px; background: var(--white);
+  display: inline-grid; place-items: center; cursor: pointer; margin: 0; vertical-align: middle; }
+input[type=checkbox]:checked { background: var(--ink); }
+input[type=checkbox]:checked::after { content: ""; width: .32em; height: .58em; border: solid var(--white); border-width: 0 2px 2px 0; transform: rotate(45deg) translate(-1px, -1px); }
+dialog.roomy { width: min(640px, 94vw); max-width: min(640px, 94vw); }
+.demo-panel.loading { background: var(--grey-tint); border-radius: var(--r); display: grid; place-items: center; color: var(--ink-soft); overflow: hidden; }
+.demo-panel.loading > :not(span) { visibility: hidden; }
+/* a segmented control's buttons always fill it, so the ink behind them never shows as a thicker edge */
+.seg { align-items: stretch; vertical-align: middle; }
+.seg > button { align-self: stretch; margin: 0; }
+.row > .seg { align-self: center; }

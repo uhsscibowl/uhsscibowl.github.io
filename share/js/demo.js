@@ -184,10 +184,17 @@ export async function mountAll(root) {
     const a = e.target.closest(".demo a[href^='#']");
     if (a) { e.preventDefault(); demoRefused(a); }
   }, true);
-  for (const el of root.querySelectorAll("[data-demo]")) {
-    const kind = el.dataset.demo;
-    const box = h("div.demo-panel");
+  // every panel takes its height at once (what it measured last time, or a typical height), grey with "Loading..."
+  // until it is ready, so nothing below it moves
+  const TYPICAL = { signin: 90, shelf: 320, editor: 720, search: 460, board: 230, settings: 520, people: 420 };
+  const boxes = [...root.querySelectorAll("[data-demo]")].map((el) => {
+    const id = "share.demoh." + el.dataset.demo + (el.dataset.q || "") + (el.dataset.review ? "r" : "");
+    const box = h("div.demo-panel.loading", { style: { height: `${Number(localStorage.getItem(id)) || TYPICAL[el.dataset.demo] || 300}px` } }, h("span", "Loading..."));
     el.append(box);
+    return [el, box, id];
+  });
+  for (const [el, box, id] of boxes) {
+    const kind = el.dataset.demo;
     try {
       if (kind === "signin") clear(box, h("div.cells", [...Array(10)].map((_, i) => h("input.cell", { maxlength: 1, value: "Ab3xY9qT"[i] || "", "aria-label": "Code" }))));
       else if (kind === "shelf") await (await import("./packets.js")).packetsScreen(box);
@@ -201,6 +208,9 @@ export async function mountAll(root) {
       else if (kind === "people") await (await import("./people.js")).peopleScreen(box);
       else if (kind === "settings") await (await import("./settings.js")).settingsScreen(box);
     } catch (e) { console.warn("demo", kind, e); }
+    box.classList.remove("loading");
+    box.style.height = "";
+    requestAnimationFrame(() => { if (box.offsetHeight) localStorage.setItem(id, String(box.offsetHeight)); });
   }
 }
 

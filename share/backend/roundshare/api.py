@@ -13,7 +13,7 @@ from fastapi import Body, FastAPI, File, Form, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
-from . import ai, auth, exporter, guards, importer, prompts, search, shared, storage
+from . import ai, auth, exporter, guards, importer, lenient, prompts, search, shared, storage
 from .access import Perms, require_admin, require_captain, require_person
 from .auth import Me
 from .db import DBError, get_db, jdump, jload
@@ -51,16 +51,30 @@ jobs = {
 }
 
 
+# Every refusal and failure carries a short error code ("ref"); the page shows it, and the same code is in the Modal
+# logs with the request, so a report like "error code 3fa9c1" finds the line.
+def _err(request, status, code, detail=None, ref=None):
+    ref = ref or secrets.token_hex(3)
+    print(f"ERR {ref} {status} {code} {request.method} {request.url.path} {str(detail)[:300] if detail else ''}")
+    return JSONResponse({"error": code, "detail": detail, "ref": ref}, status_code=status)
+
+
 @app.exception_handler(ApiError)
 def _api_error(request, e):
-    return JSONResponse({"error": e.code, "detail": e.detail}, status_code=e.status)
+    ref = e.detail.get("ref") if isinstance(e.detail, dict) else None
+    return _err(request, e.status, e.code, e.detail, ref)
 
 
 @app.exception_handler(DBError)
 def _db_error(request, e):
     msg = str(e)
     code = "conflict" if "UNIQUE" in msg else "db_error"
-    return JSONResponse({"error": code, "detail": msg[:300]}, status_code=409 if code == "conflict" else 500)
+    return _err(request, 409 if code == "conflict" else 500, code, msg[:300])
+
+
+@app.exception_handler(Exception)
+def _any_error(request, e):
+    return _err(request, 500, "server_error", repr(e)[:300])
 
 
 def me_of(request: Request) -> Me:
@@ -148,7 +162,7 @@ def me_route(request: Request):
 
 def me_payload(me):
     db = get_db()
-    out = {"admin": me.admin, "flags": guards.flags(db)}
+    out = {"admin": me.admin, "flags": guards.flags(db), "admin_discord": all_settings(db).get("admin_discord") or ""}
     if me.admin:
         return out
     p = me.p
@@ -378,6 +392,7 @@ def packet_detail(db, perms, p):
         out["viewers"] = [entry(e, names) for e in lists["aud"]]
         out["managers"] = perms.managers(p) if not p["community"] else []
     out["questions"] = qs
+    out["ignored"] = jload(p.get("ignored"), []) if p.get("ignored") else []
     if rv and (p["can_manage"] or (me.captain and p["is_editor"])):
         rv = rv[0]
         out["review"] = {"id": rv["id"], "status": rv["status"], "result": jload(rv["result"]), "at": rv["created_at"],
@@ -494,10 +509,12 @@ def template(pid: int, request: Request, data: dict = Body(default={})):
     not_dump(p)
     guards.require_writes(db)
     name = unique_name(db, p["school_id"], data.get("name"))
+    # the new-packet window can change the difficulty while copying the layout
+    diff = data["difficulty"] if "difficulty" in data and data["difficulty"] in (None, "RR", "Early DE", "Mid DE", "Late DE") else p["difficulty"]
     t = iso()
     with db.tx() as tx:
         new = tx.run("INSERT INTO packets (school_id, name, level, difficulty, print_difficulty, created_by, created_at, "
-                     "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", p["school_id"], name, p["level"], p["difficulty"],
+                     "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", p["school_id"], name, p["level"], diff,
                      p["print_difficulty"], me.id, t, t).rowid
         tx.run("INSERT INTO packet_editors (packet_id, school_id, person_id) SELECT ?, school_id, person_id "
                "FROM packet_editors WHERE packet_id = ?", new, pid)
@@ -923,8 +940,12 @@ def ai_prompt(request: Request, data: dict = Body(default={})):
     if not me.admin:   # the admin may read every prompt too (it costs nothing)
         require_person(me)
     P = prompts.get()
-    if data.get("kind") == "parse":
-        return {"text": P.parse + "\n\n=== RAW TEXT ===\n(paste the questions here)\n"}
+    if data.get("kind") == "parse":   # with the import window's AI Options, if any
+        st = prompts.clean_review_settings(data.get("settings")) if data.get("settings") else None
+        text = prompts.parse_prompt(st, P.subcategories) if st else P.parse
+        counts = ({m: sum(1 for k in prompts.CAP_KEYS if k in prompts.FIELD_CAPS and st["caps"][k] == m) for m in prompts.MODES}
+                  if st else None)
+        return {"text": text + "\n\n=== RAW TEXT ===\n(paste the questions here)\n", "counts": counts}
     if data.get("kind") == "review":
         db = get_db()
         pkt = export_packets(db, me, [int(data.get("packet_id") or 0)])[0]
@@ -1019,6 +1040,86 @@ def watch_check(qid: str, request: Request):
     if st and not st.get("done"):
         return check_stream(qid)
     return JSONResponse({"check": check_info(row), "done": True})
+
+
+@app.post("/api/packets/{pid}/negbait")
+def rate_negbait(pid: int, request: Request):
+    """Rate every toss-up of a packet for neg-bait at once (Decisions API, one call per toss-up, a few at a time)."""
+    me = me_of(request)
+    require_person(me)
+    db = get_db()
+    pkt = Perms(db, me).packet(pid, "edit")
+    rows = db.all("SELECT * FROM questions WHERE packet_id = ? AND type = 'TOSS-UP' ORDER BY position", pid)
+    todo = [r for r in rows if has_content(from_row(r))]
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(r):
+        q = from_row(r)
+        got = ai.classify(db, q, ai.check_payload(q, pkt["level"]), only={"neg_bait"}) or {}
+        return r["id"], got.get("neg_bait")
+    with ThreadPoolExecutor(4) as ex:
+        found = [x for x in ex.map(one, todo) if x[1] is not None]
+    if found:
+        db.many([("UPDATE questions SET check_neg_bait = ? WHERE id = ?", (v, i)) for i, v in found])
+    return {"rated": dict(found), "missed": len(todo) - len(found)}
+
+
+@app.post("/api/questions/{qid}/clear-ai")
+def clear_ai(qid: str, request: Request):
+    """Clear a question's AI feedback, suggestions, reasoning and disputes; the verdict, neg-bait and round stay."""
+    me = me_of(request)
+    require_person(me)
+    db = get_db()
+    row = db.one("SELECT packet_id FROM questions WHERE id = ?", qid)
+    if not row:
+        raise ApiError(404, "gone")
+    Perms(db, me).packet(row["packet_id"], "edit")
+    db.run("UPDATE questions SET check_feedback = '', check_also_accept = '[]', check_answer = NULL, check_thoughts = NULL, "
+           "check_dispute = NULL, check_type = NULL, check_subject = NULL, check_subcategory = NULL WHERE id = ?", qid)
+    return {"check": check_info(db.one("SELECT * FROM questions WHERE id = ?", qid))}
+
+
+@app.post("/api/packets/{pid}/transfer")
+def transfer_packet(pid: int, request: Request, data: dict = Body(default={})):
+    """Give a packet to another school on its edit list.  The new school's captains manage it; the old school stays
+    on the edit list as an editor."""
+    me = me_of(request)
+    db = get_db()
+    guards.require_writes(db)
+    pkt = Perms(db, me).packet(pid, "manage")
+    if pkt.get("kind") == "dump" or pkt.get("published_at") or not pkt.get("school_id"):
+        raise ApiError(409, "no_transfer")
+    to = int(data.get("school_id") or 0)
+    on_list = db.one("SELECT 1 FROM packet_editors e LEFT JOIN people p ON p.id = e.person_id WHERE e.packet_id = ? AND "
+                     "(e.school_id = ? OR p.school_id = ?)", pid, to, to)
+    sch = db.one("SELECT id, level FROM schools WHERE id = ? AND active = 1", to)
+    if not on_list or not sch or to == pkt["school_id"]:
+        raise ApiError(409, "not_shared")
+    name = pkt["name"]
+    if db.one("SELECT 1 FROM packets WHERE school_id = ? AND name = ?", to, name):
+        name = unique_free(db, to, name)
+    old = pkt["school_id"]
+    stmts = [("UPDATE packets SET school_id = ?, name = ?, level = ?, updated_at = ? WHERE id = ?", (to, name, sch["level"] or "HS", iso(), pid)),
+             # all the new school's captains manage it: a school entry, and no entries for its single people
+             ("DELETE FROM packet_editors WHERE packet_id = ? AND person_id IN (SELECT id FROM people WHERE school_id = ?)", (pid, to))]
+    if not db.one("SELECT 1 FROM packet_editors WHERE packet_id = ? AND school_id = ?", pid, to):
+        stmts.append(("INSERT INTO packet_editors (packet_id, school_id) VALUES (?, ?)", (pid, to)))
+    if not db.one("SELECT 1 FROM packet_editors WHERE packet_id = ? AND school_id = ?", pid, old):
+        stmts.append(("INSERT INTO packet_editors (packet_id, school_id) VALUES (?, ?)", (pid, old)))
+    db.many(stmts)
+    return {"ok": True, "name": name}
+
+
+@app.put("/api/packets/{pid}/ignored")
+def set_ignored(pid: int, request: Request, data: dict = Body(default={})):
+    """Packet-order warnings someone chose to ignore: kinds for the whole packet ("subject") or single ones
+    ("subject:<toss-up id>")."""
+    me = me_of(request)
+    db = get_db()
+    Perms(db, me).packet(pid, "edit")
+    keys = sorted({str(k)[:60] for k in data.get("ignored") or []})[:500]
+    db.run("UPDATE packets SET ignored = ? WHERE id = ?", jdump(keys), pid)
+    return {"ignored": keys}
 
 
 @app.get("/api/budget")
@@ -1146,13 +1247,20 @@ def import_parse(request: Request, kind: str = Form("text"), text: str = Form(""
         return {"rows": staged, "source": "zip"}
     content = data.decode("utf-8", "replace") if data else text
     # the paste-parsing prompt's output, made by any AI chat (see /api/prompt)
-    if content.strip()[:1] == "[" or content.strip().startswith("```"):
+    # the paste-parsing prompt's output, made by any AI chat: an array, objects one per line, or (with AI Options) an
+    # object with "questions" plus "changes" (suggestions), "applied" (made, with old values) and "cannot"
+    head = content.strip()[:300]
+    if head[:1] in "[{" or "```" in head:
         try:
-            items = ai.extract_json(content, "[")
-            if isinstance(items, list) and items and all(isinstance(x, dict) and "stem" in x for x in items):
-                return {"rows": importer.ai_rows(items), "source": "json"}
+            got = lenient.loads(content)
         except ValueError:
-            pass
+            got = None
+        if isinstance(got, dict) and isinstance(got.get("questions"), list):
+            return {"source": "json", **importer.ai_result(got)}
+        if isinstance(got, dict) and "stem" in got:
+            got = [got]
+        if isinstance(got, list) and got and all(isinstance(x, dict) and "stem" in x for x in got):
+            return {"rows": importer.ai_rows(got), "source": "json"}
     if name.endswith(".csv") or kind == "csv":
         return {"rows": importer.rows_to_staged(importer.read_csv_text(content)), "source": "csv"}
     if name.endswith(".tex") or kind == "tex" or re.search(r"\\(TossUp|Bonus)(MC|Visual)?\s*[\[{]", content):
@@ -1176,21 +1284,40 @@ def scale_image(data, long_side=1920):
     return buf.getvalue()
 
 
-IMPORT_WAIT = 420   # an AI import answers in the request for up to 7 minutes, then the page polls for it
+IMPORT_WAIT = 0   # the import answers with a token at once; the page polls it for the steps and the result
 
 
 def run_import(token, person_id, text, heavy):
-    """AI import as a job (it can outlast a request): the result goes to the shared store under `imp:<token>`."""
+    """AI import as a job (it can outlast a request): its steps and then its result go to the shared store under
+    `imp:<token>`; `imp:<token>:cancel` stops it at the next step."""
     db = get_db()
+    prog = {"step": "finding", "tried": [], "retries_left": None, "model": None}
+
+    def on_event(ev):
+        if shared.get("imp:" + token + ":cancel"):
+            raise ai.Cancelled()
+        if ev.get("failed"):
+            prog["tried"].append({"model": ev["failed"], "key": ev.get("key"), "why": ev.get("why")})
+        for k in ("step", "model", "retries_left"):
+            if k in ev:
+                prog[k] = ev[k]
+        shared.put("imp:" + token, {"person": person_id, "done": False, "progress": prog}, 3600)
+
+    ai._PROGRESS.fn = on_event
     try:
         items = ai.import_text(db, person_id, text) if heavy else ai.parse_text(db, person_id, text)
         out = {"rows": importer.ai_rows(items)}
+    except ai.Cancelled:
+        out = {"error": "cancelled", "status": 409}
     except ApiError as e:
         out = {"error": e.code, "status": e.status}
     except Exception as e:   # noqa: BLE001
-        print("import job failed", repr(e))
-        out = {"error": "ai_failed", "status": 502}
-    shared.put("imp:" + token, {"person": person_id, "done": True, **out}, 3600)
+        ref = secrets.token_hex(3)
+        print(f"ERR {ref} import job failed: {e!r}")
+        out = {"error": "ai_failed", "status": 502, "ref": ref}
+    finally:
+        ai._PROGRESS.fn = None
+    shared.put("imp:" + token, {"person": person_id, "done": True, "progress": prog, **out}, 3600)
 
 
 def import_result(db, me, token):
@@ -1198,10 +1325,10 @@ def import_result(db, me, token):
     if not r or r.get("person") != me.id:
         raise ApiError(404, "not_found")
     if not r.get("done"):
-        return {"job": token}
+        return {"job": token, "progress": r.get("progress")}
     shared.delete("imp:" + token)
     if r.get("error"):
-        raise ApiError(r.get("status") or 502, r["error"])
+        raise ApiError(r.get("status") or 502, r["error"], {"ref": r.get("ref"), "progress": r.get("progress")})
     st = ai.status(db, me.id, me.captain)
     return {"rows": r["rows"], "budget": st["budget"], "review": st["review"], "reviews_left": st["reviews_left"]}
 
@@ -1222,13 +1349,25 @@ def import_ai(request: Request, data: dict = Body(default={})):
     token = secrets.token_urlsafe(12)
     shared.put("imp:" + token, {"person": me.id, "done": False}, 3600)
     jobs["import"](token, me.id, text, heavy)
-    end = time.time() + IMPORT_WAIT
-    while time.time() < end:
-        r = shared.get("imp:" + token)
-        if r and r.get("done"):
-            break
-        time.sleep(1.5)
+    # the page polls for the steps and the result (and can cancel)
+    if IMPORT_WAIT:
+        end = time.time() + IMPORT_WAIT
+        while time.time() < end:
+            r = shared.get("imp:" + token)
+            if r and r.get("done"):
+                break
+            time.sleep(0.2)
     return import_result(db, me, token)
+
+
+@app.post("/api/import/ai/{token}/cancel")
+def import_ai_cancel(request: Request, token: str):
+    me = me_of(request)
+    r = shared.get("imp:" + token)
+    if not r or r.get("person") != me.id:
+        raise ApiError(404, "not_found")
+    shared.put("imp:" + token + ":cancel", True, 3600)
+    return {"ok": True}
 
 
 @app.get("/api/import/ai/{token}")
@@ -1374,6 +1513,9 @@ def export(request: Request, data: dict = Body(default={})):
         for p in pkts:
             files[f"{names[p['id']]}.csv"] = exporter.csv_bytes([r for r in rows if r["round"] == names[p["id"]]])
         return download(exporter.bundle(files), f"packets-{day}.zip", "application/zip")
+    if fmt == "plaintex":   # one standard LaTeX document for any editor
+        nm = f"{names[pkts[0]['id']]}.tex" if len(pkts) == 1 else f"packets-{day}.tex"
+        return download(exporter.plain_tex_document(pkts).encode("utf-8"), nm, "application/x-tex; charset=utf-8")
     if fmt in ("zip", "tex"):   # the TeX project as a ZIP (compiles on Overleaf or with pdflatex)
         nm = f"{names[pkts[0]['id']]}.zip" if len(pkts) == 1 else f"packets-{day}.zip"
         return download(exporter.tex_zip(db, pkts, s), nm, "application/zip")
@@ -1653,7 +1795,7 @@ def undelete_person(pid: int, request: Request):
 
 
 # ================================================================ admin
-ADMIN_SETTINGS = {"ai_user_daily_tokens", "ai_global_daily_tokens", "review_daily_site", "review_daily_person", "ai_models", "ai_order_check",
+ADMIN_SETTINGS = {"admin_discord", "ai_user_daily_tokens", "ai_global_daily_tokens", "review_daily_site", "review_daily_person", "ai_models", "ai_order_check",
                   "ai_order_visual", "ai_model_classify", "ai_model_review", "allowances", "guards"}
 
 

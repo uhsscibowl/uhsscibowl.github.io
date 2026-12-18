@@ -23,8 +23,22 @@ export async function exportDialog(packets, unsaved = false, opts = {}) {
   const settingsBox = h("div", { hidden: true });
   const go = btn("btn solid", "download", null, "Download", async () => {
     try {
-      const { blob, name } = await fetchFile("/api/export", { packet_ids: packets.map((p) => p.id), format, csv_mode: csvMode, settings: overrides });
-      download(blob, name);
+      if (format === "md") {   // Markdown is made here, from the same converter as Copy Markdown
+        const { questionMarkdown } = await import("./markdown.js");
+        const { numbers } = await import("./text.js");
+        const parts = [];
+        for (const p of packets) {
+          const full = await api.get(`/api/packets/${p.id}`);
+          const qs = full.questions.filter((q) => q.stem.trim());
+          const nums = numbers(qs);
+          parts.push(`# ${full.name}\n\n` + qs.map((q, i) => questionMarkdown(q, nums[i])).join("\n---\n\n"));
+        }
+        const name = (packets.length === 1 ? packets[0].name : "packets").replace(/[^\w .-]+/g, "_") + ".md";
+        download(new Blob([parts.join("\n\n")], { type: "text/markdown" }), name);
+      } else {
+        const { blob, name } = await fetchFile("/api/export", { packet_ids: packets.map((p) => p.id), format, csv_mode: csvMode, settings: overrides });
+        download(blob, name);
+      }
       d.close();
     } catch (e) { fail(e); }
   });
@@ -38,14 +52,15 @@ export async function exportDialog(packets, unsaved = false, opts = {}) {
     h("h2", icon(opts.published ? "bullhorn" : "download"), " ", packets.length === 1 ? packets[0].name : `${packets.length}`),
     unsaved ? h("div.pill.warn", "Unsaved changes") : null,
     h("div.row",
-      seg([{ value: "pdf", icon: "file-pdf", label: "PDF" }, { value: "zip", icon: "file-zipper", label: "ZIP", title: "ZIP (Overleaf)" }, { value: "csv", icon: "file-csv", label: "CSV" }],
-        format, (v) => { format = v; localStorage.setItem("share.exportFormat", v); csvSeg.hidden = v !== "csv" || packets.length < 2; gear.hidden = v === "csv"; if (v === "csv") settingsBox.hidden = true; }),
+      seg([{ value: "pdf", icon: "file-pdf", label: "PDF" }, { value: "zip", icon: "file-zipper", label: "ZIP", title: "ZIP (Overleaf)" }, { value: "csv", icon: "file-csv", label: "CSV" },
+        { value: "plaintex", icon: "file-lines", label: "TeX", title: "Plain TeX" }, { value: "md", icon: "paragraph", label: "MD", title: "Markdown" }],
+        format, (v) => { format = v; localStorage.setItem("share.exportFormat", v); csvSeg.hidden = v !== "csv" || packets.length < 2; gear.hidden = v !== "pdf" && v !== "zip"; if (gear.hidden) settingsBox.hidden = true; }),
       csvSeg, h("span.grow")),
     warnBox,
     settingsBox,
     h("div.actions", prompt, h("span.grow"), btn("btn icon", "xmark", null, "Cancel", () => d.close()), go));
   const gear = hint(btn("btn icon", "gear", null, "Settings", () => { settingsBox.hidden = !settingsBox.hidden; }), "export-settings");
-  gear.hidden = format === "csv";
+  gear.hidden = format !== "pdf" && format !== "zip";
   d.querySelector(".row").append(gear);
   const drawSettings = (base) => clear(settingsBox, settingsControls({ ...base, ...overrides }, (k, v) => (overrides[k] = v)),
     h("div.row", { style: { justifyContent: "flex-end", marginTop: "6px" } },

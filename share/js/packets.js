@@ -1,7 +1,7 @@
 // The shelf of packet cards (spec §5.1) and the create-packet dialog (§5.9, §6.1).
 import { api } from "./api.js";
 import { go, state } from "./app.js";
-import { ask, btn, busy, clear, confirm, dialog, download, fail, h, icon, seg, toggle } from "./dom.js";
+import { ask, btn, busy, clear, confirm, dialog, download, fail, h, icon, seg, shake, toggle } from "./dom.js";
 import { fetchFile } from "./api.js";
 import { SHORT, SUBJECTS } from "./text.js";
 
@@ -13,7 +13,8 @@ export async function packetsScreen(panel) {
   const captain = me.person.role === "captain" && me.person.school_id;
   const tabKey = "share.shelfTab";
   const groups = {
-    own: packets.filter((p) => p.own && (p.can_edit || p.can_manage || p.published_at)),
+    // published packets live on the Published tab only
+    own: packets.filter((p) => p.own && !p.published_at && (p.can_edit || p.can_manage)),
     shared: packets.filter((p) => !p.own && !p.published_at),
     published: packets.filter((p) => p.published_at),
   };
@@ -22,7 +23,10 @@ export async function packetsScreen(panel) {
   const filters = { tag: null, level: null };
 
   const bulkBar = h("div.row");
-  const sel = () => [...picked].map((id) => packets.find((p) => p.id === id));
+  // a picked packet hidden by a filter is left out of what the buttons do, and comes back when the filter goes
+  let visible = new Set();
+  const sel = () => [...picked].filter((id) => visible.has(id)).map((id) => packets.find((p) => p.id === id));
+  const selectAll = () => { for (const id of visible) if (packets.find((p) => p.id === id)?.kind !== "dump") picked.add(id); draw(); drawBulk(); };
   const bulk = async (action, extra = {}) => {
     try { await api.post("/api/packets/bulk", { ids: [...picked], action, ...extra }); picked.clear(); return packetsScreen(panel); }
     catch (e) { fail(e); }
@@ -48,7 +52,7 @@ export async function packetsScreen(panel) {
           return bulk("delete");
       }) : null,
       btn("btn icon flat", "xmark", null, "Clear", () => { picked.clear(); draw(); drawBulk(); }),
-    ] : null);
+    ] : visible.size ? btn("btn icon flat", "check-double", null, "Select all (Ctrl+A)", selectAll) : null);
   };
   const shelf = h("div");
   const chips = h("div.row");
@@ -56,6 +60,8 @@ export async function packetsScreen(panel) {
   const draw = () => {
     localStorage.setItem(tabKey, tab);
     const list = groups[tab].filter((p) => (!filters.tag || p.tags.includes(filters.tag)) && (!filters.level || p.level === filters.level));
+    visible = new Set(list.map((p) => p.id));
+    drawBulk();
     const tags = [...new Set(groups[tab].flatMap((p) => p.tags))].sort();
     clear(chips,
       tab !== "own" ? ["HS", "MS"].map((l) => h("button.pill.sm" + (filters.level === l ? ".tu" : ""), { type: "button", onclick: () => { filters.level = filters.level === l ? null : l; draw(); } }, l)) : null,
@@ -76,7 +82,7 @@ export async function packetsScreen(panel) {
 
   const card = (p, pdf = false) => {
     const box = h("input.pick", { type: "checkbox", title: "Select", checked: picked.has(p.id), onclick: (e) => e.stopPropagation(),
-      onchange: (e) => { e.target.checked ? picked.add(p.id) : picked.delete(p.id); drawBulk(); } });
+      onchange: (e) => { e.target.checked ? picked.add(p.id) : picked.delete(p.id); e.target.closest(".card")?.classList.toggle("picked", e.target.checked); drawBulk(); } });
     return h("a.card" + (picked.has(p.id) ? ".picked" : "") + (p.kind === "dump" ? ".dump" : ""), { href: `#/p/${p.id}` },
       p.kind === "dump" ? null : box,
       h("div.name", p.kind === "dump" ? h("span", { title: "Unused questions" }, icon("box-archive")) : null, p.kind === "dump" ? " " : null, p.name),
@@ -104,6 +110,14 @@ export async function packetsScreen(panel) {
 
   clear(panel, h("div.toolbar", tabs, chips, h("span.grow"), bulkBar), shelf);
   draw();
+  // Ctrl+A picks every packet shown (not while typing)
+  const keys = (e) => {
+    if (!panel.isConnected) { document.removeEventListener("keydown", keys); return; }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a" && !e.target.closest("input, textarea, [contenteditable]") && !document.querySelector("dialog[open]")) {
+      e.preventDefault(); selectAll();
+    }
+  };
+  document.addEventListener("keydown", keys);
 }
 
 async function exportNow(ps, format) {
@@ -111,12 +125,40 @@ async function exportNow(ps, format) {
   catch (e) { fail(e); }
 }
 
-export function createDialog() {
-  const s = { name: "", difficulty: null, n: "24", mode: "sequence", seq: [...SUBJECTS], pick: new Set(SUBJECTS) };
-  const name = h("input.box", { placeholder: "Name", style: { width: "100%" }, oninput: (e) => (s.name = e.target.value) });
+/** New packets: one row per packet (name and difficulty), shared tags, and how to fill them: a subject sequence,
+ *  random subjects (each packet drawn on its own), or, when duplicating a packet, its own layout.
+ *  `from`: the packet being duplicated (its name, difficulty, tags and layout are the defaults). */
+export function createDialog({ from = null } = {}) {
+  const s = { n: "24", mode: from ? "copy" : "sequence", seq: [...SUBJECTS], pick: new Set(SUBJECTS), tags: [...(from?.tags || [])] };
+  const rows = [{ name: from ? `${from.name} (2)` : "", difficulty: from?.difficulty ?? null }];
+  const rowBox = h("div.col");
+  const drawRows = () => clear(rowBox, rows.map((r, i) => h("div.row.nw",
+    h("input.box", { placeholder: "Name", value: r.name, style: { flex: "1", minWidth: "12em" }, oninput: (e) => (r.name = e.target.value) }),
+    seg([{ value: null, label: "–", title: "No difficulty" }, ...DIFFS.map((x) => ({ value: x, label: x }))], r.difficulty, (v) => (r.difficulty = v), "sm"),
+    rows.length > 1 ? btn("btn flat sm icon", "xmark", null, "Remove", () => { rows.splice(i, 1); drawRows(); }) : null)));
+  const addRow = btn("btn sm", "plus", "Add packet", null, () => {
+    const last = rows[rows.length - 1];
+    rows.push({ name: "", difficulty: last?.difficulty ?? null });
+    drawRows();
+    rowBox.querySelectorAll("input")[rows.length - 1]?.focus();
+  });
+  // tags: existing ones are offered as you type; Enter adds a new one
+  const tagBox = h("div.row");
+  const tagList = h("datalist", { id: "newtags" });
+  api.get("/api/tags").then((r) => clear(tagList, (r.tags || []).map((t) => h("option", { value: t.name || t })))).catch(() => {});
+  const tagIn = h("input.box.sm", { placeholder: "#", list: "newtags", style: { width: "9em" }, onkeydown: (e) => {
+    if (e.key !== "Enter" && e.key !== ",") return;
+    e.preventDefault();
+    const t = e.target.value.trim().replace(/^#/, "");
+    if (t && !s.tags.some((x) => x.toLowerCase() === t.toLowerCase())) s.tags.push(t);
+    e.target.value = ""; drawTags();
+  } });
+  const drawTags = () => clear(tagBox, s.tags.map((t, i) => h("span.pill.sm.tint", "#" + t,
+    h("button.btn.flat.sm", { type: "button", title: "Remove", onclick: () => { s.tags.splice(i, 1); drawTags(); } }, icon("xmark")))), tagIn, tagList);
   const seqBox = h("div.row");
   const drawSeq = () => {
-    clear(seqBox, s.mode === "sequence"
+    pairs.hidden = s.mode === "copy";
+    clear(seqBox, s.mode === "copy" ? null : s.mode === "sequence"
       ? h("div.strip", { id: "seqstrip" }, s.seq.map((x, i) => h("span.pill", { "data-s": x },
         SHORT[x] || x, h("button.btn.flat.sm", { type: "button", title: "Remove", onclick: () => { s.seq.splice(i, 1); drawSeq(); } }, icon("xmark")))),
         h("select.box", { title: "Add", onchange: (e) => { if (e.target.value) { s.seq.push(e.target.value); drawSeq(); } } },
@@ -125,31 +167,34 @@ export function createDialog() {
     const strip = seqBox.querySelector("#seqstrip");
     if (strip && window.Sortable) window.Sortable.create(strip, { draggable: ".pill", onEnd: () => { s.seq = [...strip.querySelectorAll(".pill")].map((p) => p.dataset.s); } });
   };
-  const err = h("span.pill.bad", { hidden: true });
-  const d = dialog(h("h2", icon("plus"), " ", icon("layer-group")),
-    h("div.col",
-      name,
-      h("div.row",
-        seg([{ value: null, label: "–", title: "None" }, ...DIFFS.map((x) => ({ value: x, label: x }))], null, (v) => (s.difficulty = v), "sm")),
-      h("div.row", { style: { marginTop: ".5rem" } },
-        h("label.row", h("input.box.mono", { type: "number", min: 0, value: "24", title: "Pairs", style: { width: "6em" }, oninput: (e) => (s.n = e.target.value) }), h("span.soft", "Pairs")),
-        seg([{ value: "sequence", icon: "arrow-right-long", title: "Sequence" }, { value: "random", icon: "shuffle", title: "Random" }], "sequence",
-          (v) => { s.mode = v; drawSeq(); })),
+  const pairs = h("label.row", h("input.box.mono", { type: "number", min: 0, value: "24", title: "Pairs", style: { width: "6em" }, oninput: (e) => (s.n = e.target.value) }), h("span.soft", "Pairs"));
+  const modes = [from ? { value: "copy", icon: "clone", title: "Same layout" } : null,
+    { value: "sequence", icon: "arrow-right-long", title: "Sequence" }, { value: "random", icon: "shuffle", title: "Random" }].filter(Boolean);
+  const create = btn("btn solid", "check", null, "Create", async (e) => {
+    const empty = [...rowBox.querySelectorAll("input")].filter((x, i) => !rows[i].name.trim());
+    if (empty.length) { shake(e.currentTarget, empty); return; }
+    const subjects = s.mode === "sequence" ? s.seq : [...s.pick];
+    const made = [];
+    try {
+      for (const r of rows) {
+        const res = s.mode === "copy"
+          ? await api.post(`/api/packets/${from.id}/template`, { name: r.name.trim(), difficulty: r.difficulty })
+          : await api.post("/api/packets", { name: r.name.trim(), difficulty: r.difficulty, preload: { n: Number(s.n) || 0, mode: s.mode, subjects } });
+        made.push(res.id);
+        if (s.tags.length || from) await api.put(`/api/packets/${res.id}/tags`, { tags: s.tags });
+      }
+      // stay on this window, busy, until the new packet (or the shelf) has loaded
+      await go(made.length === 1 ? `#/p/${made[0]}` : "#/packets?" + Date.now());
+      d.close();
+    } catch (er) { fail(er); if (made.length) { d.close(); go("#/packets?" + Date.now()); } }
+  });
+  const d = dialog({ class: "roomy" }, h("h2", icon(from ? "clone" : "plus")),
+    h("div.col", rowBox, h("div.row", addRow), tagBox,
+      h("div.row", { style: { marginTop: ".5rem" } }, pairs, seg(modes, s.mode, (v) => { s.mode = v; drawSeq(); })),
       seqBox),
-    h("div.actions", err, btn("btn icon", "xmark", null, "Cancel", () => d.close()),
-      btn("btn solid", "check", null, "Create", async () => {
-        try {
-          const subjects = s.mode === "sequence" ? s.seq : [...s.pick];
-          if (!s.name.trim()) { err.hidden = false; err.textContent = "Name needed"; return; }
-          const r = await api.post("/api/packets", { name: s.name, difficulty: s.difficulty,
-            preload: { n: Number(s.n) || 0, mode: s.mode, subjects } });
-          // stay on this window, busy, until the new packet has loaded
-          await go(`#/p/${r.id}`);
-          d.close();
-        } catch (e) { err.hidden = false; err.textContent = (await import("./dom.js")).errText(e); }
-      })));
-  drawSeq();
-  setTimeout(() => name.focus(), 0);
+    h("div.actions", btn("btn icon", "xmark", null, "Cancel", () => d.close()), create));
+  drawRows(); drawTags(); drawSeq();
+  setTimeout(() => rowBox.querySelector("input")?.focus(), 0);
   return d;
 }
 

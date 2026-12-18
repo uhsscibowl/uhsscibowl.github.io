@@ -1,6 +1,6 @@
 // Shell: sign-in, folder-tab navigation and the hash router.
 import { api, code } from "./api.js";
-import { btn, clear, errText, fail, h, hints, icon, shake, showCode } from "./dom.js";
+import { btn, clear, errText, fail, h, hints, icon, setContact, shake, showCode } from "./dom.js";
 
 export const state = { me: null, directory: null, guard: null };
 
@@ -168,6 +168,7 @@ export async function route() {
   if (state.me.admin) { if (!["admin", "all", "p"].includes(key)) key = "admin"; }
   else if (key === "admin" || key === "all" || !routes[key]) key = "packets";
   hints.off = !!state.me.admin;
+  setContact(state.me.admin_discord);
   const screen = await routes[key]();
   const panel = shell(key === "p" ? (state.me.admin ? "all" : "packets") : key);
   if (!state.me.admin && (state.justSignedIn || !localStorage.getItem("share.tutorialSeen"))) {
