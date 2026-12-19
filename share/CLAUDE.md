@@ -41,6 +41,10 @@ share/
 * CI (`.github/workflows/share-backend.yml`) runs on pushes touching `share/backend/**` or the two
   prompt files: unit tests, tests in the TeX image, deploy, migrate.
 * Every localStorage key starts with `share.`. Nothing is public: every endpoint needs a code.
+* The browser keeps the last answers to the main reads (`api.cache`, `share.cache`, about 3 MB): the site opens from them
+  at once, read-only (a thin pulsing bar; changes are refused with "Still loading"), and redraws when /api/me returns.
+* Usage meters (Turso, Modal billing, Volume) are refreshed in the background (`shared.cached`: an expired value is
+  returned at once while a thread fetches the new one), so no request waits for outside APIs.
 
 ## People, codes, permissions
 
@@ -116,7 +120,11 @@ share/
 * Packet-order problems (a toss-up with no bonus, a bonus with no toss-up, a pair with two subjects) show as a red star
   by the question number (`text.orderProblems`), with fixes and Ignore (once, "subject:<id>", or for the packet,
   "subject"; `packets.ignored`). Rate neg-bait (`/api/packets/{id}/negbait`) rates every toss-up with the Decisions API
-  (a toss-up rated only that way has a check with just neg-bait); Clear AI output (`/clear-ai`) keeps the verdict.
+  (a toss-up rated only that way has a check with just neg-bait). The × on a check (`/clear-ai`) or a packet review
+  (`DELETE /api/reviews/{id}`) closes it for everyone who can edit: everything it said is erased.
+* Deleted questions move to their school's **Deleted** packet (`packets.kind = 'deleted'`, made on first use, captains
+  only; `questions.deleted_at`), newest first with the date; moving one out restores it (and drops its tombstone), deleting
+  it there is for good. Deleting a packet sends its non-empty questions there too. Leaderboard and search skip them.
 * Export: CSV (standard columns + author, difficulty, neg_bait, check), plain TeX (one standard LaTeX document,
   `exporter.plain_tex_document`), Markdown (made in the browser by `js/markdown.js`), TeX ZIP (`Main.tex` + class +
   `Packets/*.tex` + images), PDF (compiled in the TeX image, cached on the Volume for published packets).
@@ -125,7 +133,7 @@ share/
   document properties (title, schools and authors, keywords, real creation and change dates) come from `exporter.pdf_meta`.
   Published packets' cards download their snapshot directly. The ZIP download is the TeX project (uploads to Overleaf as is). Publishing
   makes a PDF snapshot with the publisher's settings (`packets.snapshot`); viewers download it unless they change a
-  setting for that download. Copy plain TeX (standard LaTeX), Copy fancy TeX (the class's commands) and Copy Markdown (`js/markdown.js`: math as
+  setting for that download. Model pills' tooltips give the request's time ("Prompt (12/18/26 10:04 PM PT)", `editor.ptTime`). Copy plain TeX (standard LaTeX), Copy fancy TeX (the class's commands) and Copy Markdown (`js/markdown.js`: math as
   Unicode where it can be, read guides' words, or kept with "(Missing read guide)") per question.
 * The admin sees every packet read-only (Packets tab), for troubleshooting.
 
@@ -144,7 +152,7 @@ share/
   showing "Unsaved changes".
 * Messages are popups in the middle of the window (`message()`/`toast()` in dom.js), never lines at the bottom: good
   news closes itself, errors stay and say what to do (`fail(e, {fix})`): the admin's Discord (admin setting
-  `admin_discord`, "timothyc.") for server errors, the external-AI route for AI errors, and the error code (`ref`, also
+  `admin_discord`, also filled into the tutorial's `<b data-admin-discord>`) for server errors, the external-AI route for AI errors, and the error code (`ref`, also
   printed with the request in the Modal logs as `ERR <ref> ...`).
 * Tooltips: every `title` becomes `data-tip` as soon as it reaches the page (a MutationObserver in dom.js) and shows as
   a small ink pill, never the browser's own; only the innermost one shows. A tooltip says more than the
@@ -202,7 +210,8 @@ share/
 `Fix spelling, grammar, LaTeX, and house style` · `Reword for reading aloud` · `Remove clues that give answer away` · `Reword to reduce neg-bait` ·
 `Add or fix pronunciation guides` · `Rewrite broken or ambiguous questions` · `Add correct alternatives and common wrong answers` ·
 `Shuffle choices so answer isn't predictable` · `Change values of numerical choices` · `Fix wrong or missing answers` · `Add or fix moderator notes` ·
-`Set aside unsalvageable questions` · `Estimate packet/question difficulty`. Style: no articles, "e.g.,", Oxford commas.
+`Set aside unsalvageable questions` · `Estimate packet/question difficulty` · `Copy AI prompt` · `Reset question?` · `Delete permanently?` ·
+`Still loading` · `Prompt ({time})`. Style: no articles, "e.g.,", Oxford commas.
 
 ## Working on it
 

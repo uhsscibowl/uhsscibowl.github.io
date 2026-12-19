@@ -224,7 +224,8 @@ Suggestions appear on each question with the old and new text side by side. Anyo
 * <i class="fa-solid fa-clone"></i> opens the new-packet window set to this packet: the same layout (slots and subjects, but empty), difficulty and tags, so you can change just the difficulty, or make several copies at once.
 * A red <i class="fa-solid fa-star"></i> next to a question's number marks a problem with the packet's order: a toss-up with no bonus after it, a bonus with no toss-up before it, or a pair whose subjects differ. Click it to fix it in one step (add the missing question, or make the pair's subjects match), or to ignore it, once or for the whole packet.
 * <i class="fa-solid fa-hand"></i> rates every toss-up's neg-bait at once, without a full AI check.
-* <i class="fa-solid fa-eraser"></i> in a question's AI box clears the AI's feedback and suggestions; the verdict stays.
+* <i class="fa-solid fa-xmark"></i> on a question's AI check, or on a packet review, closes it for everyone (anyone can run it again), handy once it's out of date.
+* Deleted questions wait in your school's **Deleted** packet (captains only), newest first with the date they were deleted. Move one back into a packet to restore it, or delete it there for good.
 * <i class="fa-solid fa-trash"></i> deletes a packet after offering a download first. Unpublish it before deleting.
 * Select cards on the shelf to download, publish, unpublish, tag or delete several packets at once.
 
@@ -240,4 +241,4 @@ Suggestions appear on each question with the old and new text side by side. Anyo
 
 Ask your captain. Captains can reach each other on Discord; their names are on every published packet.
 
-For technical problems (something on the site doesn't work, an error, a bug), message the site's admin, **timothyc.**, on Discord. Errors show a short error code: include it, since it points straight to what happened.
+For technical problems (something on the site doesn't work, an error, a bug), message the site's admin, <b data-admin-discord></b>, on Discord. Errors show a short error code: include it, since it points straight to what happened.

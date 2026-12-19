@@ -5,8 +5,33 @@ export const BASE = (localStorage.getItem("share.api") || window.SHARE_API || ""
 
 export const code = {
   get: () => localStorage.getItem("share.code"),
-  set: (c) => localStorage.setItem("share.code", c),
-  clear: () => localStorage.removeItem("share.code"),
+  set: (c) => { if (c !== localStorage.getItem("share.code")) cache.clear(); localStorage.setItem("share.code", c); },
+  clear: () => { localStorage.removeItem("share.code"); cache.clear(); },
+};
+
+// The last answers to the main reads, kept in this browser so the site opens at once.  While the fresh answers load
+// (`cache.stale`), reads come from here and every change is refused: the screens can be browsed but are out of date.
+const CACHED = [/^\/api\/(me|packets|school|leaderboard|tags|directory)$/, /^\/api\/packets\/\d+$/];
+export const cache = {
+  stale: false,
+  data: (() => { try { return JSON.parse(localStorage.getItem("share.cache") || "{}"); } catch { return {}; } })(),
+  ok: (path) => CACHED.some((re) => re.test(path)),
+  get(path) { return this.data[path]; },
+  put(path, v) {
+    if (!this.ok(path)) return;
+    this.data[path] = v;
+    // packets visited most recently stay; the rest go when the store grows past ~3 MB
+    let keys = Object.keys(this.data);
+    let text = JSON.stringify(this.data);
+    while (text.length > 3e6 && keys.length > 1) {
+      const old = keys.find((k) => /^\/api\/packets\/\d+$/.test(k) && k !== path) || keys.find((k) => k !== path);
+      delete this.data[old];
+      keys = Object.keys(this.data);
+      text = JSON.stringify(this.data);
+    }
+    try { localStorage.setItem("share.cache", text); } catch { /* full: keep it in memory only */ }
+  },
+  clear() { this.data = {}; this.stale = false; localStorage.removeItem("share.cache"); },
 };
 
 export class ApiErr extends Error {
@@ -23,6 +48,10 @@ async function req(method, path, body, opts = {}) {
     const v = await demo.handle(method, path, body);
     if (v !== undefined) return opts.raw ? new Response(JSON.stringify(v), { headers: { "content-type": "application/json" } }) : v;
     if (!(method === "GET" && READS.some((re) => re.test(path)))) { demo.refuse?.(); throw new ApiErr(0, "demo"); }
+  }
+  if (cache.stale && !opts.fresh) {   // still loading: cached reads, no changes
+    if (method === "GET" && cache.get(path) !== undefined && !opts.raw) return structuredClone(cache.get(path));
+    if (method !== "GET") { cache.refuse?.(); throw new ApiErr(0, "loading"); }
   }
   const headers = {};
   const c = code.get();
@@ -46,7 +75,10 @@ async function req(method, path, body, opts = {}) {
     if (e.status === 401 && path !== "/api/signin") window.dispatchEvent(new Event("share:signedout"));
     throw e;
   }
-  return r.headers.get("content-type")?.includes("json") ? r.json() : r;
+  if (!r.headers.get("content-type")?.includes("json")) return r;
+  const v = await r.json();
+  if (method === "GET") cache.put(path, v);
+  return v;
 }
 
 async function asErr(r) {

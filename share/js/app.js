@@ -1,6 +1,6 @@
 // Shell: sign-in, folder-tab navigation and the hash router.
-import { api, code } from "./api.js";
-import { btn, clear, errText, fail, h, hints, icon, setContact, shake, showCode } from "./dom.js";
+import { api, cache, code } from "./api.js";
+import { btn, clear, errText, fail, h, hints, icon, lastPressed, setContact, shake, showCode } from "./dom.js";
 
 export const state = { me: null, directory: null, guard: null };
 
@@ -28,9 +28,11 @@ export async function directory(force) {
 }
 
 export async function refreshMe() {
-  state.me = await api.get("/api/me");
+  state.me = await api.get("/api/me", { fresh: true });   // always from the server, even while the cache is showing
   return state.me;
 }
+// a change tried while the site still shows the last visit's answers: the control shakes and says why
+cache.refuse = () => shake(lastPressed?.closest ? lastPressed.closest("button, a, .toggle, label, input, select, textarea") || lastPressed : null);
 
 function signinScreen(err) {
   const cells = [...Array(10)].map((_, i) => h("input.cell", { maxlength: 1, autocomplete: "off", spellcheck: "false",
@@ -57,6 +59,7 @@ function signinScreen(err) {
     try {
       code.set(c);
       state.me = await api.post("/api/signin", { code: c });
+      cache.put("/api/me", state.me);   // the next visit opens from it
       state.justSignedIn = true;
       route();
     } catch (e2) {
@@ -116,7 +119,7 @@ function signinScreen(err) {
         const d = showCode(r.code, r.username);
         d.addEventListener("close", async () => {
           code.set(r.code);
-          try { state.me = await api.post("/api/signin", { code: r.code }); state.justSignedIn = true; route(); } catch { signinScreen(); }
+          try { state.me = await api.post("/api/signin", { code: r.code }); cache.put("/api/me", state.me); state.justSignedIn = true; route(); } catch { signinScreen(); }
         });
       } catch (er) { err.hidden = false; err.textContent = er.code === "taken" ? "Username taken" : errText(er); shake(go, user); }
     });
@@ -160,8 +163,22 @@ let lastHash = location.hash;
 export async function route() {
   if (!code.get()) return signinScreen();
   if (!state.me) {
-    clear(root, h("div.signin", h("div.pill", icon("spinner"))));
-    try { await refreshMe(); } catch (e) { if (e.code === "bad_code") { code.clear(); return signinScreen("Code not recognized"); } return failScreen(e); }
+    // the last visit's answers open the site at once, read-only, while the fresh ones load; then it redraws
+    const kept = cache.get("/api/me");
+    if (kept && !cache.stale) {
+      state.me = structuredClone(kept);
+      cache.stale = true;
+      document.body.classList.add("stale");
+      refreshMe().then(() => { cache.stale = false; document.body.classList.remove("stale"); route(); })
+        .catch((e) => {
+          cache.stale = false; document.body.classList.remove("stale");
+          if (e.code === "bad_code") { code.clear(); state.me = null; signinScreen("Code not recognized"); }
+          else { state.me = null; failScreen(e); }
+        });
+    } else {
+      clear(root, h("div.signin", h("div.pill", icon("spinner"))));
+      try { await refreshMe(); } catch (e) { if (e.code === "bad_code") { code.clear(); return signinScreen("Code not recognized"); } return failScreen(e); }
+    }
   }
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   let key = parts[0] || (state.me.admin ? "admin" : "packets");

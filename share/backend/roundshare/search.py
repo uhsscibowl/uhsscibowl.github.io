@@ -90,7 +90,7 @@ def search(db, packet_ids, q, limit=200):
             post.append((neg, v))
     rows = db.all("SELECT q.*, p.name AS packet_name, p.school_id, s.name AS school_name, a.username AS author_name "
                   "FROM questions q JOIN packets p ON p.id = q.packet_id JOIN schools s ON s.id = p.school_id "
-                  "LEFT JOIN people a ON a.id = q.author_id WHERE " + " AND ".join(where) +
+                  "LEFT JOIN people a ON a.id = q.author_id WHERE q.deleted_at IS NULL AND " + " AND ".join(where) +
                   " ORDER BY q.updated_at DESC LIMIT ?", *args, limit * (3 if post else 1))
     out = []
     for r in rows:

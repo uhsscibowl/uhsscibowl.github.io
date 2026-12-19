@@ -45,16 +45,33 @@ def delete(key):
 _memo = {}
 
 
+_refreshing = set()
+
+
 def cached(key, ttl, fn):
     """A value computed at most once per `ttl` seconds across containers; kept in this process
-    for up to a minute so hot paths never wait on the shared Dict."""
+    for up to a minute so hot paths never wait on the shared Dict.  Once a value exists, an expired one is
+    still returned at once while a background thread computes the new one (usage meters call slow outside APIs,
+    and a request should never wait for them); only the very first computation is inline."""
     hit = _memo.get(key)
     if hit and hit[0] > time.time():
         return hit[1]
-    v = get(key)
-    if v is None:
+    entry = get("stale:" + key)   # {"v": value, "t": when computed}, kept a day
+    if entry is None:
         v = fn()
-        put(key, v, ttl)
+        put("stale:" + key, {"v": v, "t": time.time()}, max(ttl * 24, 86400))
+    else:
+        v = entry["v"]
+        if time.time() - entry["t"] > ttl and key not in _refreshing:
+            _refreshing.add(key)
+
+            def refresh():
+                try:
+                    put("stale:" + key, {"v": fn(), "t": time.time()}, max(ttl * 24, 86400))
+                finally:
+                    _refreshing.discard(key)
+                    _memo.pop(key, None)
+            threading.Thread(target=refresh, daemon=True).start()
     _memo[key] = (time.time() + min(60, ttl), v)
     return v
 

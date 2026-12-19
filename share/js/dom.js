@@ -160,7 +160,7 @@ const MESSAGES = {
   running: "Already running", gone: "Question gone", self: "Not yourself", not_empty: "Not empty", not_deleted: "Delete first",
   has_people: "Has members", no_school: "No school", conflict: "Already exists", offline: "Offline", empty: "Empty question",
   community: "Community packet", demo: "", bad_question: "Invalid question", db_error: "Server error", nothing: "Nothing selected",
-  dump: "Dump packet", stale: "Changed since",
+  dump: "Dump packet", stale: "Changed since", loading: "Still loading",
 };
 export function errText(e) { return MESSAGES[e?.code] || (e?.status >= 500 ? "Server error" : "Failed"); }
 const SERVER = new Set(["db_error", "server_error", "latex_failed", "ai_failed", "failed", "code_collision"]);

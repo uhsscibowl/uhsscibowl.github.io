@@ -294,6 +294,22 @@ def ensure_dump(db, school_id):
     return pid
 
 
+def ensure_deleted(db, school_id):
+    """A school's Deleted packet (made the first time a question is deleted); None for an inactive school."""
+    r = db.one("SELECT id FROM packets WHERE school_id = ? AND kind = 'deleted'", school_id)
+    if r:
+        return r["id"]
+    s = db.one("SELECT level, active FROM schools WHERE id = ?", school_id)
+    if not s or not s["active"]:
+        return None
+    t = iso()
+    with db.tx() as tx:
+        pid = tx.run("INSERT INTO packets (school_id, name, level, kind, created_at, updated_at) VALUES (?, ?, ?, 'deleted', ?, ?)",
+                     school_id, unique_free(db, school_id, "Deleted"), s["level"] or "HS", t, t).rowid
+        tx.run("INSERT INTO packet_editors (packet_id, school_id) VALUES (?, ?)", pid, school_id)
+    return pid
+
+
 def unique_free(db, school_id, base):
     name, k = base, 2
     while db.one("SELECT 1 FROM packets WHERE school_id = ? AND name = ?", school_id, name):
@@ -379,7 +395,7 @@ def packet_detail(db, perms, p):
     qs = []
     for r in rows:
         q = from_row(r)
-        q.update(position=r["position"], version=r["version"], author={"id": r["author_id"], "name": r["author_name"]}
+        q.update(position=r["position"], version=r["version"], deleted_at=r.get("deleted_at"), author={"id": r["author_id"], "name": r["author_name"]}
                  if r["author_id"] else None, contributors=contrib.get(r["id"], []), check=check_info(r),
                  checking=bool(r.get("check_started_at") and r["check_started_at"] > recent))
         qs.append(q)
@@ -483,8 +499,14 @@ def delete_packets(db, me, pids):
     stmts = []
     for pid in pids:
         sub = "SELECT id FROM questions WHERE packet_id = ?"
+        t = iso()
         stmts += [("INSERT OR REPLACE INTO deleted_questions (id, packet_id, deleted_by, deleted_at) "
-                   "SELECT id, packet_id, ?, ? FROM questions WHERE packet_id = ?", (me.id, iso(), pid))]
+                   "SELECT id, packet_id, ?, ? FROM questions WHERE packet_id = ?", (me.id, t, pid))]
+        owner = db.one("SELECT school_id FROM packets WHERE id = ?", pid)
+        to = ensure_deleted(db, owner["school_id"]) if owner else None
+        if to:   # questions with something in them are kept in the school's Deleted packet
+            stmts.append(("UPDATE questions SET packet_id = ?, deleted_at = ?, position = 0, updated_at = ? WHERE packet_id = ? AND "
+                          "(trim(stem) != '' OR trim(answer) != '' OR image_id IS NOT NULL)", (to, t, t, pid)))
         if fts_enabled(db):
             stmts.append((f"DELETE FROM question_fts WHERE id IN ({sub})", (pid,)))
         stmts += [(f"DELETE FROM contributors WHERE question_id IN ({sub})", (pid,)),
@@ -707,8 +729,8 @@ def save(pid: int, request: Request, data: dict = Body(default={})):
     results = {}
     with db.tx() as tx:
         rows, tombs, images, order = tx.many([
-            (f"SELECT q.*, u.username AS updated_name FROM questions q LEFT JOIN people u ON u.id = q.updated_by "
-             f"WHERE q.id IN ({mk(ids)})", ids),
+            (f"SELECT q.*, u.username AS updated_name, k.kind AS packet_kind FROM questions q LEFT JOIN people u ON u.id = q.updated_by "
+             f"LEFT JOIN packets k ON k.id = q.packet_id WHERE q.id IN ({mk(ids)})", ids),
             (f"SELECT d.id, p.username FROM deleted_questions d LEFT JOIN people p ON p.id = d.deleted_by WHERE d.id IN ({mk(ids)})", ids),
             (f"SELECT id FROM images WHERE id IN ({mk(imgs)})", imgs),
             ("SELECT id, position FROM questions WHERE packet_id = ?", (pid,)),
@@ -729,6 +751,12 @@ def save(pid: int, request: Request, data: dict = Body(default={})):
                 q["image"] = None
             row = rows.get(qid)
             restore = raw.get("restore")
+            if row is not None and row.get("packet_kind") == "deleted" and pid != row["packet_id"]:
+                if not restore:
+                    results[qid] = {"status": "deleted", "by": tombs.get(qid)}
+                    continue
+                writes.append(("DELETE FROM questions WHERE id = ?", (qid,)))   # brought back: the saved copy replaces it
+                row = None
             if row is None:
                 if qid in tombs and not restore:
                     results[qid] = {"status": "deleted", "by": tombs[qid]}
@@ -814,8 +842,11 @@ def move(request: Request, data: dict = Body(default={})):
     t = iso()
     with db.tx() as tx:
         top = tx.one("SELECT MAX(position) AS m FROM questions WHERE packet_id = ?", target)["m"] or 0
-        tx.many([("UPDATE questions SET packet_id = ?, position = ?, version = version + 1, updated_at = ?, updated_by = ? "
-                  "WHERE id = ?", (target, top + i * 1024, t, me.id, qid)) for i, qid in enumerate(ids, 1)] +
+        # out of the Deleted packet: brought back (no longer deleted); into it: deleted now
+        into_bin = db.one("SELECT 1 FROM packets WHERE id = ? AND kind = 'deleted'", target) is not None
+        tx.many([("UPDATE questions SET packet_id = ?, position = ?, version = version + 1, updated_at = ?, updated_by = ?, "
+                  "deleted_at = ? WHERE id = ?", (target, top + i * 1024, t, me.id, t if into_bin else None, qid)) for i, qid in enumerate(ids, 1)] +
+                ([] if into_bin else [(f"DELETE FROM deleted_questions WHERE id IN ({','.join('?' * len(ids))})", tuple(ids))]) +
                 [("UPDATE packets SET updated_at = ? WHERE id = ?", (t, sp)) for sp in set(srcs) | {target}])
     return {"ok": True}
 
@@ -846,8 +877,9 @@ def to_dump(request: Request, data: dict = Body(default={})):
     stmts = []
     for n, qid in enumerate(ids, 1):
         target = dumps[rows[qid]["packet_id"]]
-        stmts.append(("UPDATE questions SET packet_id = ?, position = ?, version = version + 1, updated_at = ?, updated_by = ? "
-                      "WHERE id = ?", (target, tops.get(target, 0) + n * 1024, t, me.id, qid)))
+        stmts.append(("UPDATE questions SET packet_id = ?, position = ?, version = version + 1, updated_at = ?, updated_by = ?, "
+                      "deleted_at = NULL WHERE id = ?", (target, tops.get(target, 0) + n * 1024, t, me.id, qid)))
+    stmts.append((f"DELETE FROM deleted_questions WHERE id IN ({','.join('?' * len(ids))})", tuple(ids)))
     stmts += [("UPDATE packets SET updated_at = ? WHERE id = ?", (t, x)) for x in set(pkts) | set(dumps.values())]
     with db.tx() as tx:
         tx.many(stmts)
@@ -900,14 +932,24 @@ def delete_questions(request: Request, data: dict = Body(default={})):
     from .questions import fts_enabled
     fts = fts_enabled(db)
     t = iso()
+    kinds = {p["id"]: p for p in perms.packets(sorted({r["packet_id"] for r in rows}))}
+    bins = {}
     stmts = []
     for r in rows:
-        stmts += [("INSERT OR REPLACE INTO deleted_questions (id, packet_id, deleted_by, deleted_at) VALUES (?, ?, ?, ?)",
-                   (r["id"], r["packet_id"], me.id, t)),
-                  ("DELETE FROM contributors WHERE question_id = ?", (r["id"],)),
-                  ("DELETE FROM questions WHERE id = ?", (r["id"],))]
-        if fts:
-            stmts.append(("DELETE FROM question_fts WHERE id = ?", (r["id"],)))
+        p = kinds[r["packet_id"]]
+        stmts.append(("INSERT OR REPLACE INTO deleted_questions (id, packet_id, deleted_by, deleted_at) VALUES (?, ?, ?, ?)",
+                      (r["id"], r["packet_id"], me.id, t)))
+        if p.get("kind") != "deleted" and p["school_id"] not in bins:
+            bins[p["school_id"]] = ensure_deleted(db, p["school_id"])
+        to = bins.get(p["school_id"]) if p.get("kind") != "deleted" else None
+        if to:   # kept, unnumbered, in the school's Deleted packet (captains can bring it back or delete it for good)
+            stmts.append(("UPDATE questions SET packet_id = ?, deleted_at = ?, position = ?, updated_at = ?, updated_by = ? WHERE id = ?",
+                          (to, t, 0.0, t, me.id, r["id"])))
+        else:
+            stmts += [("DELETE FROM contributors WHERE question_id = ?", (r["id"],)),
+                      ("DELETE FROM questions WHERE id = ?", (r["id"],))]
+            if fts:
+                stmts.append(("DELETE FROM question_fts WHERE id = ?", (r["id"],)))
     with db.tx() as tx:
         tx.many(stmts)
     return {"ok": True, "deleted": [r["id"] for r in rows]}
@@ -1066,7 +1108,8 @@ def rate_negbait(pid: int, request: Request):
 
 @app.post("/api/questions/{qid}/clear-ai")
 def clear_ai(qid: str, request: Request):
-    """Clear a question's AI feedback, suggestions, reasoning and disputes; the verdict, neg-bait and round stay."""
+    """Close a question's AI check for everyone: everything it said goes (verdict, model, neg-bait, round, feedback);
+    anyone can check it again."""
     me = me_of(request)
     require_person(me)
     db = get_db()
@@ -1074,8 +1117,10 @@ def clear_ai(qid: str, request: Request):
     if not row:
         raise ApiError(404, "gone")
     Perms(db, me).packet(row["packet_id"], "edit")
-    db.run("UPDATE questions SET check_feedback = '', check_also_accept = '[]', check_answer = NULL, check_thoughts = NULL, "
-           "check_dispute = NULL, check_type = NULL, check_subject = NULL, check_subcategory = NULL WHERE id = ?", qid)
+    db.run("UPDATE questions SET check_hash = NULL, check_verdict = NULL, check_feedback = NULL, check_type = NULL, "
+           "check_subject = NULL, check_subcategory = NULL, check_also_accept = NULL, check_neg_bait = NULL, "
+           "check_difficulty = NULL, checked_at = NULL, checked_by = NULL, check_model = NULL, check_thoughts = NULL, "
+           "check_answer = NULL, check_override = NULL, check_prompt = NULL, check_dispute = NULL WHERE id = ?", qid)
     return {"check": check_info(db.one("SELECT * FROM questions WHERE id = ?", qid))}
 
 
@@ -1173,6 +1218,16 @@ def decide(rid: int, sid: int, request: Request, data: dict = Body(default={})):
     guards.require_writes(db)
     res, out = ai.decide_suggestion(db, rv, sid, bool(data.get("accept")), me.id)
     return {"result": res, **out}
+
+
+@app.delete("/api/reviews/{rid}")
+def close_review(rid: int, request: Request):
+    """Close a packet review for everyone (it can always be run again)."""
+    me = me_of(request)
+    db = get_db()
+    review_row(db, me, rid)   # edit access
+    db.run("DELETE FROM packet_reviews WHERE id = ?", rid)
+    return {"ok": True}
 
 
 @app.get("/api/reviews/{rid}/prompt")
@@ -1585,7 +1640,7 @@ def leaderboard(request: Request, window: str = "week", scope: str = "all"):
     if scope == "school" and me.school_id:
         where, args = " AND a.school_id = ?", [me.school_id]
     rows = db.all("SELECT a.username, q.subject, COUNT(*) AS n FROM questions q JOIN people a ON a.id = q.author_id "
-                  "WHERE a.deleted_at IS NULL AND q.first_edited_at >= ? AND q.first_edited_at < ?" + where +
+                  "WHERE a.deleted_at IS NULL AND q.deleted_at IS NULL AND q.first_edited_at >= ? AND q.first_edited_at < ?" + where +
                   " GROUP BY a.id, q.subject", iso(a), iso(b), *args)
     table = {}
     for r in rows:

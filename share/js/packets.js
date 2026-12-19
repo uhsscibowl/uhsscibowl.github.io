@@ -26,7 +26,7 @@ export async function packetsScreen(panel) {
   // a picked packet hidden by a filter is left out of what the buttons do, and comes back when the filter goes
   let visible = new Set();
   const sel = () => [...picked].filter((id) => visible.has(id)).map((id) => packets.find((p) => p.id === id));
-  const selectAll = () => { for (const id of visible) if (packets.find((p) => p.id === id)?.kind !== "dump") picked.add(id); draw(); drawBulk(); };
+  const selectAll = () => { for (const id of visible) if (!["dump", "deleted"].includes(packets.find((p) => p.id === id)?.kind)) picked.add(id); draw(); drawBulk(); };
   const bulk = async (action, extra = {}) => {
     try { await api.post("/api/packets/bulk", { ids: [...picked], action, ...extra }); picked.clear(); return packetsScreen(panel); }
     catch (e) { fail(e); }
@@ -74,7 +74,8 @@ export async function packetsScreen(panel) {
         .sort((a, b) => (b.published_at || "").localeCompare(a.published_at || ""))))]);
     } else {
       // the school's Dump packet comes first
-      const sorted = list.sort((a, b) => (b.kind === "dump") - (a.kind === "dump") || (b.updated_at || "").localeCompare(a.updated_at || ""));
+      const rank = (p) => (p.kind === "dump" ? 2 : p.kind === "deleted" ? 1 : 0);   // the Dump, then the Deleted packet, come first
+      const sorted = list.sort((a, b) => rank(b) - rank(a) || (b.updated_at || "").localeCompare(a.updated_at || ""));
       body = h("div.shelf", tab === "own" && captain ? [addCard(), importCard()] : null, cards(sorted));
     }
     clear(shelf, body);
@@ -83,9 +84,10 @@ export async function packetsScreen(panel) {
   const card = (p, pdf = false) => {
     const box = h("input.pick", { type: "checkbox", title: "Select", checked: picked.has(p.id), onclick: (e) => e.stopPropagation(),
       onchange: (e) => { e.target.checked ? picked.add(p.id) : picked.delete(p.id); e.target.closest(".card")?.classList.toggle("picked", e.target.checked); drawBulk(); } });
-    return h("a.card" + (picked.has(p.id) ? ".picked" : "") + (p.kind === "dump" ? ".dump" : ""), { href: `#/p/${p.id}` },
-      p.kind === "dump" ? null : box,
-      h("div.name", p.kind === "dump" ? h("span", { title: "Unused questions" }, icon("box-archive")) : null, p.kind === "dump" ? " " : null, p.name),
+    const heap = p.kind === "dump" || p.kind === "deleted";
+    return h("a.card" + (picked.has(p.id) ? ".picked" : "") + (heap ? ".dump" : ""), { href: `#/p/${p.id}` },
+      heap ? null : box,
+      h("div.name", p.kind === "dump" ? h("span", { title: "Unused questions" }, icon("box-archive")) : p.kind === "deleted" ? icon("trash-can") : null, heap ? " " : null, p.name),
       h("div.soft", { style: { fontSize: ".85rem" } }, p.school_name),
       h("div.meta",
         p.difficulty ? h("span.pill.sm", p.difficulty) : null,

@@ -70,6 +70,9 @@ class Perms:
                 view = manage or p["audience"] == "everyone" or self._hit(aud, me.id, me.school_id)
             else:
                 view = editor or manage
+            if p.get("kind") == "deleted":   # a school's deleted questions: its captains only (the admin can look)
+                mine = me.captain and me.school_id == p["school_id"]
+                view, editor, manage = me.admin or mine, mine, False
             p.update(community=community, can_view=bool(view), can_edit=bool(editor and not p["published_at"] and not me.admin),
                      can_manage=bool(manage), is_editor=bool(editor))
         return pkts

@@ -1,5 +1,5 @@
 // The packet editor (spec §5): top bar, question rail, question card, saving and the AI check.
-import { api, fetchFile, imageBlob, imageURL, stream } from "./api.js";
+import { api, cache, fetchFile, imageBlob, imageURL, stream } from "./api.js";
 import { directory, setLeaveGuard, state } from "./app.js";
 import { ask, btn, clear, closePop, confirm, copyText, debounce, demoRefused, dialog, download, errText, fail, h, hint, hints, icon, picker, placePop, popover, seg, shake, sortable, toast, toggle } from "./dom.js";
 import { uploadImage } from "./images.js";
@@ -129,7 +129,7 @@ export class Editor {
   dirty() { return this.qs.some((q) => this.isDirty(q)) || this.qs.map((q) => q.id).join(",") !== this.loadedOrder; }
   q() { return this.qs.find((q) => q.id === this.cur); }
   stale(q) { return !q.check || q._checked === null || canon(q, CHECK_FIELDS) !== q._checked; }
-  get editable() { return this.p.can_edit; }
+  get editable() { return this.p.can_edit && !cache.stale; }   // read-only while the site is still loading
   locked(q) { return !this.editable || q._locked || !!this.streams[q.id]; }
 
   // ------------------------------------------------------------------ layout
@@ -159,14 +159,15 @@ export class Editor {
     const diff = m
       ? seg([{ value: null, label: "–", title: "No difficulty" }, ...DIFFS.map((d) => ({ value: d, label: d }))], p.difficulty, (v) => this.patch({ difficulty: v }), "sm")
       : (p.difficulty ? h("span.pill.sm", p.difficulty) : null);
-    const dump = p.kind === "dump";
+    // the Dump and the Deleted packet (a school's deleted questions) are heaps, not packets to share or publish
+    const bin = p.kind === "deleted", dump = p.kind === "dump" || bin;
     if (dump) name.readOnly = true;
     const tags = h("span.row", p.tags.map((t) => h("span.pill.sm.tint", "#" + t)));
     const review = this.reviewButton();
     const pending = this.pendingIds().length;
     const items = [
       btn("btn icon flat", "arrow-left", null, "Packets", (e) => { if (this.demo) demoRefused(e.currentTarget); else location.hash = state.me.admin ? "#/all" : "#/packets"; }),
-      dump ? h("span.pill", icon("box-archive")) : null,
+      dump ? h("span.pill", icon(bin ? "trash-can" : "box-archive")) : null,
       name, dump ? null : diff, tags,
       m ? btn("btn icon", "hashtag", null, "Tags", (e) => this.tagsPop(e.currentTarget)) : null,
       h("span.sep"),
@@ -179,7 +180,7 @@ export class Editor {
       this.editable && m && !dump ? hint(btn("btn icon", "arrow-down-wide-short", null, "Sort", () => this.sortDialog()), "sort") : null,
       this.editable && !dump ? btn("btn icon", "hand", null, "Rate neg-bait", () => this.rateNegbait()) : null,
       m && !p.community && !dump ? btn("btn icon", "clone", null, "Duplicate template", () => this.template()) : null,
-      this.editable ? btn("btn icon", "file-import", null, "Import", async () => (await import("./importer.js")).importDialog({ packetId: p.id, onDone: () => this.reloadAll() })) : null,
+      this.editable && !bin ? btn("btn icon", "file-import", null, "Import", async () => (await import("./importer.js")).importDialog({ packetId: p.id, onDone: () => this.reloadAll() })) : null,
       btn("btn icon", "download", null, "Export", async () => (await import("./exportdlg.js")).exportDialog([p], this.dirty())),
       m && !p.published_at && !dump ? btn("btn icon", "trash", null, "Delete packet", () => this.deletePacket()) : null,
       h("span.grow"),
@@ -216,14 +217,14 @@ export class Editor {
 
   // ------------------------------------------------------------------ rail
   railBox() {
-    const dump = this.p.kind === "dump";
+    const bin = this.p.kind === "deleted", dump = this.p.kind === "dump" || bin;
     const foot = this.editable ? h("div.foot",
-      btn("btn sm", null, "+TU", "Add toss-up", () => this.add(["TOSS-UP"])),
-      btn("btn sm", null, "+B", "Add bonus", () => this.add(["BONUS"])),
+      bin ? null : btn("btn sm", null, "+TU", "Add toss-up", () => this.add(["TOSS-UP"])),
+      bin ? null : btn("btn sm", null, "+B", "Add bonus", () => this.add(["BONUS"])),
       dump ? null : btn("btn sm", null, "+TU/B", "Add pair", () => this.add(["TOSS-UP", "BONUS"])),
       h("span.grow"),
       btn("btn sm icon", "right-left", null, "Move", (e) => this.movePop(e.currentTarget)),
-      dump || this.p.community || !this.p.id ? null : btn("btn sm icon", "box-archive", null, "Move to Dump", () => this.toDump()),
+      this.p.kind === "dump" || this.p.community || !this.p.id ? null : btn("btn sm icon", "box-archive", null, "Move to Dump", () => this.toDump()),
       btn("btn sm icon", "trash", null, "Delete", () => this.deleteSelected())) : null;
     return h("div.rail", this.rail, foot);
   }
@@ -317,9 +318,10 @@ export class Editor {
   }
 
   drawRail() {
-    const dump = this.p.kind === "dump";
-    // a Dump packet has no order: toss-ups, then bonuses, each by subject
-    if (dump) this.qs.sort((a, b) => (a.type === b.type ? 0 : a.type === "TOSS-UP" ? -1 : 1) || a.subject.localeCompare(b.subject));
+    const bin = this.p.kind === "deleted", dump = this.p.kind === "dump" || bin;
+    // a Dump packet has no order: toss-ups, then bonuses, each by subject; the Deleted packet: the latest deleted first
+    if (bin) this.qs.sort((a, b) => (b.deleted_at || "").localeCompare(a.deleted_at || ""));
+    else if (dump) this.qs.sort((a, b) => (a.type === b.type ? 0 : a.type === "TOSS-UP" ? -1 : 1) || a.subject.localeCompare(b.subject));
     const probs = dump ? {} : orderProblems(this.qs, this.p.ignored || []);
     const nums = numbers(this.qs);
     const pend = new Set(this.pendingIds());
@@ -332,7 +334,8 @@ export class Editor {
       return h("li" + (q.type === "BONUS" ? ".bonus" : "") + (q.id === this.cur ? ".on" : "") + (this.sel.has(q.id) ? ".sel" : "") ,
         { "data-id": q.id, onclick: (e) => this.pick(q.id, e) },
         h("span.pill.sm." + (q.type === "TOSS-UP" ? "tu" : "b"), q.type === "TOSS-UP" ? "TU" : q.kind === "VISUAL" ? "VB" : "B"),
-        h("span.num", dump ? SHORT[q.subject] || "" : nums[i],
+        bin ? h("span.num.when", { title: q.deleted_at ? ptTime(q.deleted_at) : null }, q.deleted_at ? shortDate(q.deleted_at) : "")
+          : h("span.num", dump ? SHORT[q.subject] || "" : nums[i],
           // a packet-order problem: a red star with the problem as its tooltip; a click offers fixes
           probs[i] ? h("button.star", { type: "button", title: probs[i].map((p) => p.text).join("\n"),
             onclick: (e) => { e.stopPropagation(); this.orderPop(e.currentTarget, probs[i]); } }, icon("star")) : null),
@@ -359,7 +362,7 @@ export class Editor {
           this.dragWatch(false);
           if (this.dragCancel) { this.dragCancel = false; this.drawRail(); return; }
           if (ev.to !== this.rail) return;
-          if (this.p.kind === "dump") { this.drawRail(); return; }
+          if (this.p.kind === "dump" || this.p.kind === "deleted") { this.drawRail(); return; }
           let ids = [...this.rail.children].map((li) => li.dataset.id).filter(Boolean);
           const moving = this.dragIds(ev.item.dataset.id);
           if (moving.length > 1) {   // the rest of the selection follows the dragged question, in order
@@ -392,7 +395,7 @@ export class Editor {
 
   /** Clear a question's AI feedback and suggestions; its verdict (and neg-bait, round) stay. */
   async clearAI(q) {
-    try { const r = await api.post(`/api/questions/${q.id}/clear-ai`); q.check = r.check; q._live = null; this.drawAI(q); }
+    try { const r = await api.post(`/api/questions/${q.id}/clear-ai`); q.check = r.check; q._live = null; q._checked = null; this.drawAI(q); this.drawRail(); }
     catch (e) { fail(e); }
   }
 
@@ -503,7 +506,8 @@ export class Editor {
       btn("btn", "file-zipper", "ZIP", "ZIP", () => this.exportQuestions(saved.map((q) => q.id), "zip")))) : null;
     const nums = numbers(this.qs);
     const labels = h("div.row", qs.map((q) => h("span.pill.sm", label(q, nums[this.qs.indexOf(q)]))));
-    if (!(await confirm(null, h("div.col", labels, extra), "purple"))) return;
+    // from the Deleted packet a question goes for good; from anywhere else it waits in the school's Deleted packet
+    if (!(await confirm(this.p.kind === "deleted" ? "Delete permanently?" : null, h("div.col", labels, extra), "purple"))) return;
     try {
       if (saved.length) await api.post("/api/questions/delete", { ids: saved.map((q) => q.id) });
       this.qs = this.qs.filter((q) => !ids.includes(q.id));
@@ -961,12 +965,14 @@ export class Editor {
 
   authorBits(q) {
     return h("span.row",
-      q.author ? h("span.pill.sm", { title: "Author" }, icon("pen-nib"), q.author.name) : null,
+      // captains click the author to change it
+      q.author ? (state.me.person?.role === "captain" && this.p.authors && this.editable && q.version != null
+        ? h("button.pill.sm", { type: "button", title: "Author", onclick: (e) => this.authorPop(e.currentTarget, q) }, icon("pen-nib"), q.author.name)
+        : h("span.pill.sm", { title: "Author" }, icon("pen-nib"), q.author.name)) : null,
       (q.contributors || []).map((c) => h("span.pill.sm.ghost", { title: "Contributor" }, c.name)));
   }
 
   moreMenu(anchor, q) {
-    const cap = state.me.person?.role === "captain" && this.p.authors;
     popover(anchor, h("div.menu",
       h("button", { type: "button", onclick: () => { closePop(); this.copyTex(q, "plain"); } }, icon("file-lines"), "Copy plain TeX"),
       h("button", { type: "button", onclick: () => { closePop(); this.copyTex(q); } }, icon("copy"), "Copy fancy TeX"),
@@ -978,8 +984,16 @@ export class Editor {
       h("button", { type: "button", onclick: async () => { closePop(); try { const r = await api.post("/api/questions/snippet", { question: q }); await navigator.clipboard.writeText(r.csv); toast("Copied", "ok"); } catch (e) { fail(e); } } },
         icon("table"), "Copy CSV row"),
       h("button", { type: "button", onclick: async () => { closePop(); try { await copyText((await api.post("/api/prompt", { kind: "check", question: q, level: this.p.level })).text); } catch (e) { fail(e); } } },
-        icon("robot"), "AI prompt"),
-      cap && q.version != null ? h("button", { type: "button", onclick: () => { closePop(); this.authorPop(anchor, q); } }, icon("pen-nib"), "Author") : null));
+        icon("robot"), "Copy AI prompt"),
+      this.editable && !q._locked ? h("button", { type: "button", onclick: () => { closePop(); this.resetQuestion(q); } }, icon("rotate-left"), "Reset question") : null));
+  }
+
+  /** Empty the question (its type and subject stay); like any edit, it takes effect on Save. */
+  async resetQuestion(q) {
+    if (!(await confirm("Reset question?"))) return;
+    Object.assign(q, { kind: "SA", subcategory: "", stem: "", options: [], answer: "", answer_text: "", accept: [], reject: [], notes: "",
+      image: null, parts: [], dismissed: [] });
+    this.changed(true); this.drawCard();
   }
 
   authorPop(anchor, q) {
@@ -1300,7 +1314,7 @@ export class Editor {
     const verdict = v ? (c.override ? h("span.pill.ok", { title: c.verdict }, icon("circle")) : h("span.pill." + v[2] + (canOverride ? ".click" : ""),
       { title: canOverride ? "Override" : null, onclick: canOverride ? () => this.override(q) : null }, c.verdict)) : null;
     // the model pill opens the exact prompt that was sent
-    const model = c?.model ? (c.prompt && !live ? hint(h("button.pill.sm.ghost.mono", { type: "button", title: "Prompt", onclick: () => this.showPrompt(`/api/questions/${q.id}/prompt`) },
+    const model = c?.model ? (c.prompt && !live ? hint(h("button.pill.sm.ghost.mono", { type: "button", title: c.at ? `Prompt (${ptTime(c.at)})` : "Prompt", onclick: () => this.showPrompt(`/api/questions/${q.id}/prompt`) },
       c.model.replace(/^.*\//, ""), " ", icon("robot")), "model") : h("span.pill.sm.ghost.mono", { title: "Model" }, c.model.replace(/^.*\//, ""))) : null;
     // other models solved it on their own because the check called the key wrong; some found the key right
     const dispute = !live && c?.dispute?.length ? h("button.pill.sm.warn", { type: "button", onclick: () => this.showDispute(c.dispute) },
@@ -1308,10 +1322,11 @@ export class Editor {
     clear(this.aiBox, h("div.ai" + (!live && this.stale(q) ? ".stale" : ""),
       h("div.row", verdict || (live ? h("span.pill.sm.purple", { title: "Checking" }, h("span.pulse")) : null), dispute, pills,
         h("span.grow"),
-        h("span.aitools", !live && this.editable && !q._locked && q.check && (q.check.feedback || q.check.also_accept?.length || q.check.suggested || q.check.subcategory || q.check.subject || thoughts)
-          ? btn("btn icon flat sm", "eraser", null, "Clear AI output", () => this.clearAI(q)) : null,
+        h("span.aitools",
           thoughts ? hint(btn("btn icon flat sm" + (this.showThoughts ? " on" : ""), "brain", null, "Reasoning", () => { this.showThoughts = !this.showThoughts; this.drawAI(q); }), "brain") : null,
-          copy, model)),
+          copy, model,
+          // closes the check for everyone (it can always be run again)
+          !live && this.editable && !q._locked && q.check ? btn("btn icon flat sm", "xmark", null, "Close", () => this.clearAI(q)) : null)),
       thoughtBox,
       fb.length ? h("div.fb", fb) : null,
       answerPills.length || also.length ? h("div.row", answerPills, also) : null));
@@ -1380,8 +1395,14 @@ export class Editor {
         originals ? btn("btn sm", "download", "Download original packet", null, async () => {
           try { const { blob, name } = await fetchFile(`/api/reviews/${r.id}/originals`, undefined, "GET"); download(blob, name); } catch (e) { fail(e); }
         }) : null,
-        res.model ? h("button.pill.sm.ghost.mono", { type: "button", title: "Prompt", onclick: () => this.showPrompt(`/api/reviews/${r.id}/prompt`) }, res.model, " ", icon("robot")) : null,
-        btn("btn icon flat sm", "xmark", null, "Close", () => { r.hidden = true; this.drawReview(); })),
+        res.model ? h("button.pill.sm.ghost.mono", { type: "button", title: r.at ? `Prompt (${ptTime(r.at)})` : "Prompt", onclick: () => this.showPrompt(`/api/reviews/${r.id}/prompt`) }, res.model, " ", icon("robot")) : null,
+        // closes the review for everyone who can edit (it can always be run again); others just hide it
+        btn("btn icon flat sm", "xmark", null, "Close", async () => {
+          if (this.editable && typeof r.id === "number") {
+            try { await api.del(`/api/reviews/${r.id}`); this.p.review = null; } catch (e) { fail(e); return; }
+          } else r.hidden = true;
+          this.walk = false; this.topbarRefresh(); this.drawReview(); this.drawRail(); this.drawCard();
+        })),
       res.summary ? h("div", { html: renderText(res.summary) }) : null,
       res.packet.map(packetRow),
       (res.cannot || []).map((c) => h("div.line", icon("hand"), c.ref && res.refs?.[c.ref] ? refPill(res.refs[c.ref]) : null, h("span", { html: renderText(c.note || "") })))));
@@ -1712,6 +1733,18 @@ function ring(left) {
   return h("span", { html: svg, title: "Budget" });
 }
 
+
+/** "12/18" (Pacific time), for the Deleted packet's list. */
+function shortDate(iso) {
+  return new Date(iso).toLocaleDateString("en-US", { month: "numeric", day: "numeric", timeZone: "America/Los_Angeles" });
+}
+
+/** A request's time as the site writes times: "12/18/26 10:04 PM PT". */
+export function ptTime(iso) {
+  const d = new Date(iso);
+  if (isNaN(d)) return "";
+  return d.toLocaleString("en-US", { month: "numeric", day: "numeric", year: "2-digit", hour: "numeric", minute: "2-digit", timeZone: "America/Los_Angeles" }).replace(",", "") + " PT";
+}
 
 function publishedOn(p) {
   const d = new Date(p.first_published_at || p.published_at);

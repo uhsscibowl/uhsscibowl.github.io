@@ -4,6 +4,7 @@
 // blocks become live examples (see demo.js): they read real data and refuse to write.
 import { btn, dialog, h } from "./dom.js";
 import { enter, mountAll } from "./demo.js";
+import { state } from "./app.js";
 
 let markedLoading = null;
 function loadMarked() {
@@ -29,6 +30,9 @@ export async function showTutorial(me) {
   const scroller = h("div.tutorial-scroll", body);
   const d = dialog({ class: "tutorial-dialog" }, h("div.tutorial-close", btn("btn icon solid", "xmark", null, "Close", () => d.close())), scroller);
   d.addEventListener("close", leave);
+  // the admin's Discord comes from the admin settings, not the text
+  const contact = me?.admin_discord || state.me?.admin_discord || "";
+  body.querySelectorAll("[data-admin-discord]").forEach((el) => { el.textContent = contact; });
   await mountAll(body);
   document.activeElement?.blur?.();
   scroller.scrollTop = 0;

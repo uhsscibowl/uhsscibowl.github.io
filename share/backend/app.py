@@ -70,7 +70,8 @@ def boot():
 
 # Containers stay warm for 20 minutes after the last request (billed at the small idle
 # reservation below), so a session never waits for a cold start after the first request.
-@app.function(**COMMON, cpu=0.25, memory=512, timeout=600, scaledown_window=1200)
+# the web API also starts from a memory snapshot (its first request after a quiet spell waits less)
+@app.function(**COMMON, cpu=0.25, memory=512, timeout=600, scaledown_window=1200, enable_memory_snapshot=True)
 @modal.concurrent(max_inputs=40)
 @modal.asgi_app()
 def web():

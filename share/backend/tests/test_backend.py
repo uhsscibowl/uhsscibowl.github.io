@@ -295,7 +295,28 @@ def test_import_and_move(client, monkeypatch):
     qa = c.get(f"/api/packets/{a}", headers=H(cap)).json()["questions"]
     some = next(q for q in qa if q["id"] in rated)
     assert some["check"]["neg_bait"] == 0.45 and some["check"]["verdict"] is None
-    assert c.post(f"/api/questions/{some['id']}/clear-ai", headers=H(cap)).json()["check"]["neg_bait"] == 0.45
+    assert c.post(f"/api/questions/{some['id']}/clear-ai", headers=H(cap)).json()["check"] is None   # closed for everyone
+    # deleted questions wait in the school's Deleted packet (captains only), and can come back or go for good
+    zp = c.post("/api/import/commit", json={"new_packet": {"name": "Z"}, "rows": [{"q": {"type": "TOSS-UP", "subject": "Physics",
+                "kind": "SA", "stem": "Gone?", "answer": "A"}}]}, headers=H(cap)).json()["packets"][0]
+    a_keep, a = a, zp
+    gone_q = c.get(f"/api/packets/{zp}", headers=H(cap)).json()["questions"][0]["id"]
+    c.post("/api/questions/delete", json={"ids": [gone_q]}, headers=H(cap))
+    binp = next(p for p in c.get("/api/packets", headers=H(cap)).json()["packets"] if p.get("kind") == "deleted")
+    inbin = c.get(f"/api/packets/{binp['id']}", headers=H(cap)).json()["questions"]
+    assert [q["id"] for q in inbin] == [gone_q] and inbin[0]["deleted_at"]
+    c.post("/api/questions/move", json={"ids": [gone_q], "packet_id": a}, headers=H(cap))
+    assert any(q["id"] == gone_q and not q["deleted_at"] for q in c.get(f"/api/packets/{a}", headers=H(cap)).json()["questions"])
+    c.post("/api/questions/delete", json={"ids": [gone_q]}, headers=H(cap))
+    c.post("/api/questions/delete", json={"ids": [gone_q]}, headers=H(cap))   # from the Deleted packet: for good
+    assert not c.get(f"/api/packets/{binp['id']}", headers=H(cap)).json()["questions"]
+    # closing a packet review erases it for everyone who can edit
+    db = __import__("roundshare.db", fromlist=["get_db"]).get_db()
+    me_id = c.get("/api/me", headers=H(cap)).json()["person"]["id"]
+    rid = db.run("INSERT INTO packet_reviews (packet_id, requested_by, status, day, content_hash, created_at) VALUES (?, ?, 'done', '2026-12-18', '', ?)",
+                 a, me_id, "2026-12-18T00:00:00Z").rowid
+    assert c.delete(f"/api/reviews/{rid}", headers=H(cap)).json()["ok"] and not db.one("SELECT 1 FROM packet_reviews WHERE id = ?", rid)
+    a = a_keep
     # ignored packet-order warnings
     assert c.put(f"/api/packets/{a}/ignored", json={"ignored": ["subject", "no_bonus:x"]}, headers=H(cap)).json()["ignored"] == ["no_bonus:x", "subject"]
     assert c.get(f"/api/packets/{a}", headers=H(cap)).json()["ignored"] == ["no_bonus:x", "subject"]
