@@ -14,7 +14,7 @@ export class OfflineEditor extends Editor {
   async load() {
     const p = offline.get(String(this.pid));
     if (!p) { location.hash = "#/packets"; return; }
-    this.p = { id: p.id, name: p.name, kind: "offline", can_edit: true, can_manage: false, tags: [], contacts: [], editors: [], review: null,
+    this.p = { id: p.id, name: p.name, difficulty: p.difficulty || null, kind: "offline", can_edit: true, can_manage: false, tags: [], contacts: [], editors: [], review: null,
       authors: null, level: state.me?.person?.school_level || "HS", ignored: [], questions: p.questions };
     this.qs = p.questions.map((q) => { const x = this.local({ ...q, version: 1, contributors: [], check: null }); return x; });
     this.loadedOrder = this.qs.map((q) => q.id).join(",");
@@ -50,7 +50,7 @@ export class OfflineEditor extends Editor {
     return h("div.topbar",
       btn("btn icon flat", "arrow-left", null, "Packets", () => { location.hash = "#/packets"; }),
       h("span.pill", { title: "Offline packet" }, icon("plug-circle-xmark")),
-      name,
+      name, p.difficulty ? h("span.pill.sm", p.difficulty) : null,
       h("span.sep"),
       // into a real packet, when there is internet: the questions are added at its end
       btn("btn icon", "code-merge", null, "Merge", (e) => this.mergePop(e.currentTarget)),

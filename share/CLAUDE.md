@@ -47,9 +47,10 @@ share/
   on the kept answers (`body.offline`, read-only, retried every 20 s and on the browser's "online"), and after a fresh
   start it keeps the 30 most likely packets (`app.prefetch`, own school's first). Offline packets (`js/offlinestore.js`,
   `js/offline.js`: `share.offline.<person id>`, ids "off-…") are written with the normal editor without AI and merged by
-  hand into a real packet (`/api/import/commit`, appended at the end). When adding a JS file, add it to `sw.js` CORE.
-* One web container stays up during the admin setting `warm_hours` (Pacific, default "7-23"; `keep_warm`, an hourly
-  cron that sets the web function's `min_containers`), about $8 a month of the Modal credit; empty turns it off.
+  hand into a real packet (`/api/import/commit`, appended at the end). They are made in the same new-packet window
+  (`createDialog({offline: true})`: rows of name and difficulty, pairs, sequence or random; no tags). When adding a JS file, add it to `sw.js` CORE.
+* One web container stays up during the admin setting `warm_hours` (Pacific, default "15-1", 3 PM to 1 AM; `keep_warm`, an
+  hourly cron that sets the web function's `min_containers`), about $5 a month of the Modal credit; empty turns it off.
 * Usage meters (Turso, Modal billing, Volume) are refreshed in the background (`shared.cached`: an expired value is
   returned at once while a thread fetches the new one), so no request waits for outside APIs.
 

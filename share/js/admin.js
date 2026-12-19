@@ -219,7 +219,7 @@ export async function adminScreen(panel) {
     h("input.box.mono", { value: set.admin_discord || "", placeholder: "Discord", onchange: async (e) => { await saveSetting({ admin_discord: e.target.value.trim() }, e.target); } }));
   // Pacific hours when one web container stays up (no wait for the first visit); empty turns it off
   const warm = h("section.section", h("h3", icon("fire"), "Warm hours"),
-    h("input.box.mono", { value: set.warm_hours || "", placeholder: "7-23", title: "Pacific time", onchange: async (e) => {
+    h("input.box.mono", { value: set.warm_hours || "", placeholder: "15-1", title: "Pacific time", onchange: async (e) => {
       const v = e.target.value.trim();
       if (v && !/^\d{1,2}-\d{1,2}$/.test(v)) { shake(e.target, e.target); return; }
       await saveSetting({ warm_hours: v }, e.target);

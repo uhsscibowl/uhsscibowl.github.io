@@ -104,11 +104,7 @@ export async function packetsScreen(panel) {
   };
   const addCard = () => h("button.card.add", { type: "button", title: "New packet", onclick: () => createDialog() }, icon("plus"));
   const offlineCards = () => [
-    h("button.card.add.offline", { type: "button", title: "Offline packet", onclick: async () => {
-      const name = await ask(null, "Name");
-      if (name === null) return;
-      location.hash = `#/p/${offlineStore().create(name).id}`;
-    } }, icon("plus"), " ", icon("plug-circle-xmark")),
+    h("button.card.add.offline", { type: "button", title: "Offline packet", onclick: () => createDialog({ offline: true }) }, icon("plus"), " ", icon("plug-circle-xmark")),
     ...offlineStore().list().map((p) => h("a.card.offline", { href: `#/p/${p.id}` },
       h("div.name", icon("plug-circle-xmark"), " ", p.name),
       h("div.meta", h("span.grow"), h("span.count", { title: `${p.questions.filter((q) => q.stem.trim()).length} questions` },
@@ -145,7 +141,8 @@ async function exportNow(ps, format) {
 /** New packets: one row per packet (name and difficulty), shared tags, and how to fill them: a subject sequence,
  *  random subjects (each packet drawn on its own), or, when duplicating a packet, its own layout.
  *  `from`: the packet being duplicated (its name, difficulty, tags and layout are the defaults). */
-export function createDialog({ from = null } = {}) {
+export function createDialog({ from = null, offline = false } = {}) {
+  // offline: the same window makes offline packets (this browser only; no tags, nothing sent to the server)
   const s = { n: "24", mode: from ? "copy" : "sequence", seq: [...SUBJECTS], pick: new Set(SUBJECTS), tags: [...(from?.tags || [])] };
   const rows = [{ name: from ? `${from.name} (2)` : "", difficulty: from?.difficulty ?? null }];
   const rowBox = h("div.col");
@@ -191,6 +188,12 @@ export function createDialog({ from = null } = {}) {
     const empty = [...rowBox.querySelectorAll("input")].filter((x, i) => !rows[i].name.trim());
     if (empty.length) { shake(e.currentTarget, empty); return; }
     const subjects = s.mode === "sequence" ? s.seq : [...s.pick];
+    if (offline) {
+      const made = rows.map((r) => offlineStore().create(r.name, { difficulty: r.difficulty, n: Number(s.n) || 0, mode: s.mode, subjects }));
+      d.close();
+      location.hash = made.length === 1 ? `#/p/${made[0].id}` : "#/packets?" + Date.now();
+      return;
+    }
     const made = [];
     try {
       for (const r of rows) {
@@ -205,8 +208,8 @@ export function createDialog({ from = null } = {}) {
       d.close();
     } catch (er) { fail(er); if (made.length) { d.close(); go("#/packets?" + Date.now()); } }
   });
-  const d = dialog({ class: "roomy" }, h("h2", icon(from ? "clone" : "plus")),
-    h("div.col", rowBox, h("div.row", addRow), tagBox,
+  const d = dialog({ class: "roomy" }, h("h2", icon(from ? "clone" : "plus"), offline ? [" ", icon("plug-circle-xmark")] : null),
+    h("div.col", rowBox, h("div.row", addRow), offline ? null : tagBox,
       h("div.row", { style: { marginTop: ".5rem" } }, pairs, seg(modes, s.mode, (v) => { s.mode = v; drawSeq(); })),
       seqBox),
     h("div.actions", btn("btn icon", "xmark", null, "Cancel", () => d.close()), create));
