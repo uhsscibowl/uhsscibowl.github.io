@@ -27,6 +27,43 @@ export async function directory(force) {
   return state.directory;
 }
 
+// ---------------------------------------------------------------- offline mode
+// Without a connection the site keeps running on the answers it kept (read-only, like while loading), offline packets
+// work as usual, and it checks every 20 seconds (and when the browser says it is back online) to return to normal.
+let retry = null;
+function goOffline() {
+  if (!cache.get("/api/me")) return;
+  cache.offline = true; cache.stale = true;
+  document.body.classList.add("stale", "offline");
+  if (retry) return;
+  const back = async () => {
+    try { await refreshMe(); } catch { return; }
+    clearInterval(retry); retry = null;
+    cache.offline = false; cache.stale = false;
+    document.body.classList.remove("stale", "offline");
+    route();
+  };
+  retry = setInterval(back, 20000);
+  window.addEventListener("online", back, { once: true });
+}
+window.addEventListener("share:offline", () => { if (state.me) goOffline(); });
+
+/** After a fresh start, keep the packets someone is likely to open (theirs first) so they can be browsed offline. */
+async function prefetch() {
+  if (state.me?.admin || navigator.connection?.saveData) return;
+  try {
+    const { packets } = await api.get("/api/packets");
+    const rank = (p) => (p.own && !p.published_at ? 0 : !p.published_at ? 1 : 2);
+    for (const p of [...packets].sort((a, b) => rank(a) - rank(b) || (b.updated_at || "").localeCompare(a.updated_at || "")).slice(0, 30)) {
+      if (cache.stale) return;
+      await api.get(`/api/packets/${p.id}`).catch(() => {});
+      await new Promise((r) => setTimeout(r, 400));
+    }
+  } catch { /* best effort */ }
+}
+
+if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+
 export async function refreshMe() {
   state.me = await api.get("/api/me", { fresh: true });   // always from the server, even while the cache is showing
   return state.me;
@@ -169,15 +206,17 @@ export async function route() {
       state.me = structuredClone(kept);
       cache.stale = true;
       document.body.classList.add("stale");
-      refreshMe().then(() => { cache.stale = false; document.body.classList.remove("stale"); route(); })
+      refreshMe().then(() => { cache.stale = false; document.body.classList.remove("stale"); route(); prefetch(); })
         .catch((e) => {
+          if (e.code === "offline") { goOffline(); return; }   // no internet: stay on the kept answers
           cache.stale = false; document.body.classList.remove("stale");
           if (e.code === "bad_code") { code.clear(); state.me = null; signinScreen("Code not recognized"); }
           else { state.me = null; failScreen(e); }
         });
     } else {
       clear(root, h("div.signin", h("div.pill", icon("spinner"))));
-      try { await refreshMe(); } catch (e) { if (e.code === "bad_code") { code.clear(); return signinScreen("Code not recognized"); } return failScreen(e); }
+      try { await refreshMe(); setTimeout(prefetch, 3000); }
+      catch (e) { if (e.code === "bad_code") { code.clear(); return signinScreen("Code not recognized"); } return failScreen(e); }
     }
   }
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);

@@ -155,6 +155,12 @@ def admin_reset_join_code(sid: int, request: Request):
     return {"join_code": join_code(get_db(), sid, reset=True)}
 
 
+@app.get("/")
+def root():
+    """Visits to the bare address (health checks, link previews) get a plain answer instead of a 404."""
+    return {"ok": True}
+
+
 @app.get("/api/me")
 def me_route(request: Request):
     return me_payload(me_of(request))
@@ -1850,7 +1856,7 @@ def undelete_person(pid: int, request: Request):
 
 
 # ================================================================ admin
-ADMIN_SETTINGS = {"admin_discord", "ai_user_daily_tokens", "ai_global_daily_tokens", "review_daily_site", "review_daily_person", "ai_models", "ai_order_check",
+ADMIN_SETTINGS = {"admin_discord", "warm_hours", "ai_user_daily_tokens", "ai_global_daily_tokens", "review_daily_site", "review_daily_person", "ai_models", "ai_order_check",
                   "ai_order_visual", "ai_model_classify", "ai_model_review", "allowances", "guards"}
 
 

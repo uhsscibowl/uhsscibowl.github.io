@@ -14,6 +14,7 @@ export const code = {
 const CACHED = [/^\/api\/(me|packets|school|leaderboard|tags|directory)$/, /^\/api\/packets\/\d+$/];
 export const cache = {
   stale: false,
+  offline: false,
   data: (() => { try { return JSON.parse(localStorage.getItem("share.cache") || "{}"); } catch { return {}; } })(),
   ok: (path) => CACHED.some((re) => re.test(path)),
   get(path) { return this.data[path]; },
@@ -51,7 +52,7 @@ async function req(method, path, body, opts = {}) {
   }
   if (cache.stale && !opts.fresh) {   // still loading: cached reads, no changes
     if (method === "GET" && cache.get(path) !== undefined && !opts.raw) return structuredClone(cache.get(path));
-    if (method !== "GET") { cache.refuse?.(); throw new ApiErr(0, "loading"); }
+    if (method !== "GET") { cache.refuse?.(); throw new ApiErr(0, cache.offline ? "offline" : "loading"); }
   }
   const headers = {};
   const c = code.get();
@@ -64,6 +65,9 @@ async function req(method, path, body, opts = {}) {
     r = await fetch(BASE + path, { method, headers, body: payload, signal: opts.signal });
   } catch (e) {
     if (e.name === "AbortError") throw e;
+    // no connection: the site carries on from its kept answers (offline mode) until it can reach the server again
+    if (!opts.fresh) window.dispatchEvent(new Event("share:offline"));
+    if (method === "GET" && cache.get(path) !== undefined && !opts.raw && !opts.fresh) return structuredClone(cache.get(path));
     throw new ApiErr(0, "offline");
   }
   if (opts.raw) {

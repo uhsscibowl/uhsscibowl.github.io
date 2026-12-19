@@ -126,3 +126,23 @@ def nightly():
     from roundshare import maintenance
     from roundshare.db import get_db
     print(maintenance.nightly(get_db()))
+
+
+# During the hours schools use the site (admin setting "warm_hours", Pacific time, e.g. "7-23"; empty turns it off),
+# one web container stays up, so the first visit of the day doesn't wait for a container to start (about 2 seconds).
+# A container kept up all day costs about $0.50 a day of the Modal credit; 7-23 is about $8 a month.
+@app.function(**COMMON, cpu=0.125, memory=256, timeout=120, schedule=modal.Cron("2 * * * *", timezone="America/Los_Angeles"))
+def keep_warm():
+    boot()
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from roundshare.db import get_db
+    from roundshare.util import all_settings
+    hours = str(all_settings(get_db()).get("warm_hours") or "").strip()
+    warm = False
+    if "-" in hours:
+        a, b = (int(x) for x in hours.split("-", 1))
+        h = datetime.now(ZoneInfo("America/Los_Angeles")).hour
+        warm = a <= h < b if a <= b else (h >= a or h < b)
+    modal.Function.from_name(APP_NAME, "web").update_autoscaler(min_containers=1 if warm else 0)
+    print("keep_warm:", hours or "off", "->", warm)

@@ -79,6 +79,11 @@ const KIND_OPTS = [
 ];
 
 export async function editorScreen(panel, args) {
+  if (String(args[0]).startsWith("off-")) {   // an offline packet (this browser only)
+    const { OfflineEditor } = await import("./offline.js");
+    await new OfflineEditor(panel, args[0], null).load();
+    return;
+  }
   const pid = Number(args[0]);
   const ed = new Editor(panel, pid, args[1] === "q" ? args[2] : null);
   await ed.load();

@@ -43,6 +43,13 @@ share/
 * Every localStorage key starts with `share.`. Nothing is public: every endpoint needs a code.
 * The browser keeps the last answers to the main reads (`api.cache`, `share.cache`, about 3 MB): the site opens from them
   at once, read-only (a thin pulsing bar; changes are refused with "Still loading"), and redraws when /api/me returns.
+* **Offline mode:** `sw.js` (a service worker, network first) keeps the site's files; without a connection the site runs
+  on the kept answers (`body.offline`, read-only, retried every 20 s and on the browser's "online"), and after a fresh
+  start it keeps the 30 most likely packets (`app.prefetch`, own school's first). Offline packets (`js/offlinestore.js`,
+  `js/offline.js`: `share.offline.<person id>`, ids "off-…") are written with the normal editor without AI and merged by
+  hand into a real packet (`/api/import/commit`, appended at the end). When adding a JS file, add it to `sw.js` CORE.
+* One web container stays up during the admin setting `warm_hours` (Pacific, default "7-23"; `keep_warm`, an hourly
+  cron that sets the web function's `min_containers`), about $8 a month of the Modal credit; empty turns it off.
 * Usage meters (Turso, Modal billing, Volume) are refreshed in the background (`shared.cached`: an expired value is
   returned at once while a thread fetches the new one), so no request waits for outside APIs.
 

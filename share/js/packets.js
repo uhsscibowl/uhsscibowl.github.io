@@ -3,6 +3,8 @@ import { api } from "./api.js";
 import { go, state } from "./app.js";
 import { ask, btn, busy, clear, confirm, dialog, download, fail, h, icon, seg, shake, toggle } from "./dom.js";
 import { fetchFile } from "./api.js";
+import { offline } from "./offlinestore.js";
+const offlineStore = () => offline;
 import { SHORT, SUBJECTS } from "./text.js";
 
 const DIFFS = ["RR", "Early DE", "Mid DE", "Late DE"];
@@ -76,7 +78,9 @@ export async function packetsScreen(panel) {
       // the school's Dump packet comes first
       const rank = (p) => (p.kind === "dump" ? 2 : p.kind === "deleted" ? 1 : 0);   // the Dump, then the Deleted packet, come first
       const sorted = list.sort((a, b) => rank(b) - rank(a) || (b.updated_at || "").localeCompare(a.updated_at || ""));
-      body = h("div.shelf", tab === "own" && captain ? [addCard(), importCard()] : null, cards(sorted));
+      // offline packets (this browser only) sit on the first tab, for everyone
+      const first = tab === (me.person.school_id ? "own" : "shared");
+      body = h("div.shelf", tab === "own" && captain ? [addCard(), importCard()] : null, first ? offlineCards() : null, cards(sorted));
     }
     clear(shelf, body);
   };
@@ -99,6 +103,17 @@ export async function packetsScreen(panel) {
         h("span.count", { title: `${p.filled}/${p.count} questions` }, `${p.filled}/${p.count}`)));
   };
   const addCard = () => h("button.card.add", { type: "button", title: "New packet", onclick: () => createDialog() }, icon("plus"));
+  const offlineCards = () => [
+    h("button.card.add.offline", { type: "button", title: "Offline packet", onclick: async () => {
+      const name = await ask(null, "Name");
+      if (name === null) return;
+      location.hash = `#/p/${offlineStore().create(name).id}`;
+    } }, icon("plus"), " ", icon("plug-circle-xmark")),
+    ...offlineStore().list().map((p) => h("a.card.offline", { href: `#/p/${p.id}` },
+      h("div.name", icon("plug-circle-xmark"), " ", p.name),
+      h("div.meta", h("span.grow"), h("span.count", { title: `${p.questions.filter((q) => q.stem.trim()).length} questions` },
+        String(p.questions.filter((q) => q.stem.trim()).length))))),
+  ];
   const importCard = () => h("button.card.add", { type: "button", title: "Import", onclick: async () => {
     const { importDialog } = await import("./importer.js");
     importDialog({ perRound: true });

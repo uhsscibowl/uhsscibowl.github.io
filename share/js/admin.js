@@ -217,10 +217,17 @@ export async function adminScreen(panel) {
   // shown with errors and in the tutorial: who to contact about bugs
   const contact = h("section.section", h("h3", icon("comment"), "Admin Discord"),
     h("input.box.mono", { value: set.admin_discord || "", placeholder: "Discord", onchange: async (e) => { await saveSetting({ admin_discord: e.target.value.trim() }, e.target); } }));
+  // Pacific hours when one web container stays up (no wait for the first visit); empty turns it off
+  const warm = h("section.section", h("h3", icon("fire"), "Warm hours"),
+    h("input.box.mono", { value: set.warm_hours || "", placeholder: "7-23", title: "Pacific time", onchange: async (e) => {
+      const v = e.target.value.trim();
+      if (v && !/^\d{1,2}-\d{1,2}$/.test(v)) { shake(e.target, e.target); return; }
+      await saveSetting({ warm_hours: v }, e.target);
+    } }));
   const code = h("section.section", h("h3", icon("key"), "Admin code"),
     btn("btn", "rotate", null, "Rotate", async () => { if (await confirm("The old code stops working")) { try { showCode((await api.post("/api/admin/code")).code); } catch (e) { fail(e); } } }));
 
-  clear(panel, h("div.masonry", schools, captains, students, deleted, community, usage, ai, aiSettings, limits, contact, code));
+  clear(panel, h("div.masonry", schools, captains, students, deleted, community, usage, ai, aiSettings, limits, contact, warm, code));
   void seg;
 }
 
