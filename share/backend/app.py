@@ -144,5 +144,5 @@ def keep_warm():
         a, b = (int(x) for x in hours.split("-", 1))
         h = datetime.now(ZoneInfo("America/Los_Angeles")).hour
         warm = a <= h < b if a <= b else (h >= a or h < b)
-    modal.Function.from_name(APP_NAME, "web").update_autoscaler(min_containers=1 if warm else 0)
+    modal.Function.from_name(APP_NAME, "web").autoscaler.update(min_containers=1 if warm else 0)
     print("keep_warm:", hours or "off", "->", warm)
