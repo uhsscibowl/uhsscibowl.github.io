@@ -1,7 +1,7 @@
 // People (spec §2): the school roster; captains add students and manage them.
 import { api } from "./api.js";
 import { directory, state } from "./app.js";
-import { ask, btn, clear, confirm, copyText, dialog, download, errText, fail, h, icon, showCode, toast } from "./dom.js";
+import { ask, btn, clear, confirm, copyText, dialog, download, errText, fail, h, icon, shake, showCode, toast } from "./dom.js";
 import { GRADES, myGrade } from "./settings.js";
 
 export async function peopleScreen(panel) {
@@ -13,6 +13,13 @@ export async function peopleScreen(panel) {
   const gradeSel = (p) => p.id === me.person.id ? myGrade(me) : h("select.box", { disabled: !cap || p.role !== "student", title: "Grade", onchange: async (e) => {
     try { await api.patch(`/api/people/${p.id}`, { grade: e.target.value || null }); toast("Saved", "ok", 900); } catch (er) { fail(er); }
   } }, GRADES.map((g) => h("option", { value: g, selected: (p.grade || "") === g }, g || "–")));
+  // initials (printed in PDFs when chosen): captains set them for everyone in the school; "NA" until set
+  const initialsBox = (p) => cap ? h("input.box.mono.initials", { value: p.initials || "", placeholder: "NA", maxlength: 3, title: "Initials", size: 3,
+    onchange: async (e) => {
+      const v = e.target.value.replace(/\./g, "").trim();
+      try { await api.patch(`/api/people/${p.id}`, { initials: v }); p.initials = v || null; e.target.value = v; toast("Saved", "ok", 900); }
+      catch (er) { shake(null, e.target); fail(er); e.target.value = p.initials || ""; }
+    } }) : h("span.mono.soft", { title: "Initials" }, p.initials || "NA");
   const ib = (ic, title, fn) => btn("btn flat sm icon fw", ic, null, title, fn);
   const students = r.people.filter((p) => cap && p.role === "student");
 
@@ -66,10 +73,11 @@ export async function peopleScreen(panel) {
   } });
 
   const table = h("table.grid.people",
-    cap && students.length ? h("thead", h("tr", h("th", allBox), h("th", { colspan: 4 }, bulk))) : null,
+    cap && students.length ? h("thead", h("tr", h("th", allBox), h("th", { colspan: 5 }, bulk))) : null,
     h("tbody", r.people.map((p) => h("tr" + (p.id === me.person.id ? ".me" : ""),
       cap && students.length ? h("td", p.role === "student" ? h("input.pick", { type: "checkbox", onchange: (e) => { e.target.checked ? picked.add(p.id) : picked.delete(p.id); drawBulk(); } }) : null) : null,
       h("td", p.role === "captain" ? h("span", { title: "Captain" }, icon("star"), " ") : null, h("b", p.username)),
+      h("td", initialsBox(p)),
       h("td", p.discord ? h("span.mono.soft", icon("comment"), " ", p.discord) : null),
       h("td", gradeSel(p)), h("td.n", actions(p))))));
 

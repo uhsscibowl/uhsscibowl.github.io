@@ -33,12 +33,12 @@ export async function allPacketsScreen(panel) {
     const th = (k, label, title) => h("th.sortable" + (by === k ? ".on" : ""), { title, onclick: () => { if (by === k) desc = !desc; else { by = k; desc = k === "updated"; } draw(); } },
       label, h("span.arrow" + (by === k ? "" : ".off"), icon(by === k && desc ? "caret-down" : "caret-up")));
     clear(list, shown.length ? h("div.scrollx", h("table.grid.board", h("thead", h("tr", th("status", icon("lock"), "Status"), th("name", "Packet"), th("school", "School"),
-      th("level", "Level"), th("count", icon("layer-group"), "Questions written"), th("updated", icon("clock"), "Last edited"), h("th"))),
+      th("level", "Level"), th("count", icon("layer-group"), "Questions (written/total)"), th("updated", icon("clock"), "Last edited"), h("th"))),
     h("tbody", shown.map((p) => h("tr",
       h("td", p.published_at ? h("span", { title: "Published" }, icon("lock")) : p.community ? h("span", { title: "Community" }, icon("people-group")) : null),
       h("td", h("a", { href: `#/p/${p.id}` }, p.kind === "dump" ? h("span", { title: "Unused questions" }, icon("box-archive")) : null, p.kind === "dump" ? " " : null, h("b", p.name))),
       h("td.soft", p.school_name), h("td", h("span.pill.sm." + (p.level === "HS" ? "b" : "tu"), p.level)),
-      h("td.n.nw", `${p.filled}/${p.count}`),
+      h("td.n.nw", { title: `${p.filled} written/${p.count} total` }, `${p.filled}/${p.count}`),
       h("td.soft.nw", (p.updated_at || "").slice(0, 10)),
       h("td.n", btn("btn flat sm icon", "download", null, "Export", async () => (await import("./exportdlg.js")).exportDialog([p])))))))) : h("p.soft", "No questions match"));
   };
@@ -155,18 +155,6 @@ export async function adminScreen(panel) {
     meter("Volume", m.volume_bytes[0], m.volume_bytes[1], gb),
     h("div.row", Object.entries(m.volume_detail).map(([k, v]) => h("span.pill.sm", k, " ", gb(v)))),
     h("div.row", h("span.pill.sm", icon("file-pdf"), ` ${s.compile.n} · ${Math.round(s.compile.s)} s`)));
-  const today = Object.fromEntries(s.ai.today.map((r) => [r.model, r]));
-  const ai = h("section.section", h("h3", icon("wand-magic-sparkles"), "AI"),
-    meter("Tokens today", s.ai.tokens_today, set.ai_global_daily_tokens),
-    h("div", { style: { overflowX: "auto" } }, h("table.grid", { style: { fontSize: ".8rem" } }, h("thead", h("tr", h("th", ""), h("th.n", "RPM"), h("th.n", "TPM"), h("th.n", "RPD"), h("th.n", "TPD"))),
-      h("tbody", Object.entries(set.ai_models).map(([id, lim]) => {
-        const t = today[id] || { requests: 0, tokens: 0 }, mn = s.ai.minute[id] || { requests: 0, tokens: 0 };
-        const cell = (u, l) => h("td.n", `${u}/${l || "∞"}`);
-        return h("tr", h("td.mono", id), cell(mn.requests, lim.rpm), cell(mn.tokens, lim.tpm), cell(t.requests, lim.rpd), cell(t.tokens, lim.tpd));
-      })))),
-    h("div.row", h("span.pill.sm", { title: "Captain reviews used" }, icon("list-check"), ` ${s.ai.reviews}/${set.review_daily_site}`),
-      h("span.pill.sm", { title: "Google keys" }, icon("key"), ` ${s.ai.google_keys ?? 1}`)));
-
   // settings: every field saves when changed; until then (while typing) it is outlined red
   const saveSetting = async (body, el) => {
     try { await api.put("/api/admin/settings", body); Object.assign(set, body); el?.classList.remove("unsaved"); toast("Saved", "ok", 1000); return true; }
@@ -181,34 +169,6 @@ export async function adminScreen(panel) {
         saveSetting(path ? { [key]: { ...set[key], [path]: v } } : { [key]: v }, e.target);
       } }));
   };
-  const models = Object.keys(set.ai_models);
-  const orderSetting = (label, key) => {
-    let list = Array.isArray(set[key]) ? [...set[key]] : [set[key]].filter(Boolean);
-    const box = h("div.order");
-    const draw = () => {
-      const chips = h("div.chips.orderchips", list.map((m, i) => h("span.pill.sm", { "data-m": m }, h("span.mono", m),
-        h("button", { type: "button", title: "Remove", onclick: () => { if (list.length > 1) { list.splice(i, 1); commit(); } else shake(chips.children[i]); } }, "×"))));
-      const add = h("select.box.sm", { title: "Add", onchange: (e) => { if (e.target.value) { list.push(e.target.value); commit(); } } },
-        h("option", { value: "" }, "+"), models.filter((m) => !list.includes(m)).map((m) => h("option", { value: m }, m)));
-      sortable(chips, { draggable: ".pill", onEnd: () => { list = [...chips.querySelectorAll(".pill")].map((x) => x.dataset.m); commit(); } });
-      clear(box, chips, add);
-    };
-    const commit = async () => { if (await saveSetting({ [key]: [...list] })) draw(); else { list = [...set[key]]; draw(); } };
-    draw();
-    return h("div.col", { style: { gap: ".25rem" } }, h("span", label), box);
-  };
-  const modelsTA = h("textarea.box.mono", { rows: 10, style: { width: "100%", fontSize: ".8rem" }, value: JSON.stringify(set.ai_models, null, 1),
-    oninput: (e) => e.target.classList.add("unsaved") });
-  const aiSettings = h("section.section", h("h3", icon("sliders"), "AI"),
-    num("Daily tokens per student", "ai_user_daily_tokens"), num("Daily tokens site-wide", "ai_global_daily_tokens"),
-    num("Site reviews", "review_daily_site"), num("Captain reviews", "review_daily_person"),
-    orderSetting("Check order", "ai_order_check"), orderSetting("Visual order", "ai_order_visual"),
-    orderSetting("Classification", "ai_model_classify"), orderSetting("Review", "ai_model_review"),
-    modelsTA, h("div.row", h("span.grow"), btn("btn solid icon", "floppy-disk", null, "Save models", async (e) => {
-      let v;
-      try { v = JSON.parse(modelsTA.value); } catch { shake(e.currentTarget, modelsTA); toast("Invalid JSON", "bad"); return; }
-      if (await saveSetting({ ai_models: v }, modelsTA)) reload();
-    })));
   const limits = h("section.section", h("h3", icon("shield-halved"), "Limits"),
     num("Turso bytes", "allowances", "turso_storage_bytes"), num("Rows read", "allowances", "turso_rows_read"),
     num("Rows written", "allowances", "turso_rows_written"), num("Modal dollars", "allowances", "modal_credit_usd"),
@@ -227,8 +187,52 @@ export async function adminScreen(panel) {
   const code = h("section.section", h("h3", icon("key"), "Admin code"),
     btn("btn", "rotate", null, "Rotate", async () => { if (await confirm("The old code stops working")) { try { showCode((await api.post("/api/admin/code")).code); } catch (e) { fail(e); } } }));
 
-  clear(panel, h("div.masonry", schools, captains, students, deleted, community, usage, ai, aiSettings, limits, contact, warm, code));
+  clear(panel, h("div.masonry", schools, captains, students, deleted, community, usage, limits, contact, warm, code));
   void seg;
+}
+
+/** Admin: the AI, read-only (changes are made in code): usage today, the settings in force, each model's free-tier limits. */
+export async function aiScreen(panel) {
+  const s = await api.get("/api/admin");
+  const set = s.settings;
+  const today = Object.fromEntries(s.ai.today.map((r) => [r.model, r]));
+  const n = (x) => (x == null ? "–" : Number(x).toLocaleString());
+  const of = (u, l) => h("td.n.nw", h("b", n(u)), h("span.soft", ` / ${l ? n(l) : "∞"}`));
+  const f = s.ai.tokens_today / (set.ai_global_daily_tokens || 1);
+  const models = Object.entries(set.ai_models);
+  const prov = (lim) => h("span.pill.sm" + (lim.provider === "google" ? ".b" : ".tu"), lim.provider === "google" ? "Google" : "Groq");
+
+  const usage = h("section.section.wide", h("h3", icon("gauge-high"), "Usage"),
+    h("div.meter" + (f >= 1 ? ".full" : f >= 0.8 ? ".hot" : ""), h("b", "Tokens today"), h("div.bar", h("i", { style: { width: `${Math.min(100, f * 100).toFixed(1)}%` } })),
+      h("span.v", `${n(s.ai.tokens_today)} / ${n(set.ai_global_daily_tokens)}`)),
+    h("div.row", h("span.pill.sm", { title: "Captain reviews used" }, icon("list-check"), ` ${s.ai.reviews} / ${set.review_daily_site}`),
+      h("span.pill.sm", { title: `${s.ai.google_keys ?? 1} Google keys` }, icon("key"), ` ${s.ai.google_keys ?? 1}`)),
+    h("div.scrollx", h("table.grid.aitable", h("thead", h("tr", h("th", "Model"), h("th"),
+      h("th.n", "RPM"), h("th.n", "TPM"), h("th.n", "RPD"), h("th.n", "TPD"))),
+    h("tbody", models.map(([id, lim]) => {
+      const t = today[id] || { requests: 0, tokens: 0 }, mn = s.ai.minute[id] || { requests: 0, tokens: 0 };
+      return h("tr", h("td.mono", id), h("td", prov(lim)), of(mn.requests, lim.rpm), of(mn.tokens, lim.tpm), of(t.requests, lim.rpd), of(t.tokens, lim.tpd));
+    })))));
+
+  const kv = (label, value) => h("div.kv", h("span.soft", label), h("b.mono", value));
+  const order = (label, list) => h("div.kv", h("span.soft", label),
+    h("div.row.aiorder", (Array.isArray(list) ? list : [list]).filter(Boolean).map((m, i) => h("span.pill.sm", h("b", `${i + 1}`), " ", h("span.mono", m)))));
+  const settings = h("section.section", h("h3", icon("sliders"), "Settings"),
+    kv("Daily tokens per student", n(set.ai_user_daily_tokens)), kv("Daily tokens site-wide", n(set.ai_global_daily_tokens)),
+    kv("Captain reviews", n(set.review_daily_person)), kv("Site reviews", n(set.review_daily_site)),
+    kv("Check gap", `${set.check_gap_seconds ?? 15} s`),
+    order("Check order", set.ai_order_check), order("Visual order", set.ai_order_visual),
+    order("Classification", set.ai_model_classify), order("Review", set.ai_model_review),
+    kv("Guard", `${Math.round((set.guards?.ai ?? 0.95) * 100)}%`));
+
+  const limits = h("section.section", h("h3", icon("shield-halved"), "Limits"),
+    h("div.scrollx", h("table.grid.aitable", h("thead", h("tr", h("th", "Model"), h("th"), h("th.n", "RPM"), h("th.n", "TPM"), h("th.n", "RPD"), h("th.n", "TPD"),
+      h("th", { title: "Images" }, icon("image")), h("th", "Reasoning"))),
+    h("tbody", models.map(([id, lim]) => h("tr", h("td.mono", id), h("td", prov(lim)),
+      ...["rpm", "tpm", "rpd", "tpd"].map((k) => h("td.n.mono", lim[k] ? n(lim[k]) : "∞")),
+      h("td", lim.vision ? icon("check") : null), h("td.soft", lim.reasoning || "–")))))));
+
+  clear(panel, h("div.masonry", usage, settings, limits));
 }
 
 /** A school's join code (anyone who types it at sign-in makes their own student account), with copy and reset. */

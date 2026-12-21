@@ -154,6 +154,27 @@ def has_content(q):
     return any(p["stem"].strip() or p["answer"].strip() or any(o.strip() for o in p["options"]) for p in q["parts"])
 
 
+def unfinished(q):
+    """A question the AI may not check yet (it never writes content): no question text, a missing answer, an empty
+    choice or item, or a visual bonus without its image or parts.  Kept in step with editor.js `unfinished`."""
+    def done(x):
+        if not x["stem"].strip():
+            return False
+        opts = x.get("options") or []
+        if x["kind"] == "SA":
+            return bool(x["answer"].strip())
+        if x["kind"] == "MC":
+            return x["answer"] in ("W", "X", "Y", "Z") and len(opts) >= 4 and all(o.strip() for o in opts)
+        if x["kind"] == "IDENTIFY":
+            return len(opts) >= 2 and all(o.strip() for o in opts) and bool(x["answer"])
+        if x["kind"] == "ORDER":
+            return len(opts) >= 2 and all(o.strip() for o in opts) and len(set(x["answer"])) == len(opts)
+        return True
+    if q["kind"] == "VISUAL":
+        return not q.get("image") or not q["stem"].strip() or not q["parts"] or not all(done(p) for p in q["parts"])
+    return not done(q)
+
+
 CHECK_FIELDS = ("type", "kind", "stem", "options", "answer", "answer_text", "accept", "reject", "parts", "image")
 ALL_FIELDS = ("type", "subject", "subcategory", "kind", "stem", "options", "answer", "answer_text", "accept",
               "reject", "notes", "image", "parts", "dismissed")

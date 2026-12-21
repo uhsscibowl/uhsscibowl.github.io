@@ -53,6 +53,10 @@ export function settingsControls(s, onChange) {
           toggle("Date", "calendar", !!s.date, (v) => set("date", v), "Show date published"),
           toggle("Difficulty", "gauge", !!s.difficulty, (v) => set("difficulty", v), "Show packet difficulty"),
           toggle("Tags", "tags", !!s.tags, (v) => set("tags", v), "Show packet tags"),
+          toggle("Subcategories", "tag", s.subcategories !== false, (v) => set("subcategories", v), "Show subcategories"),
+          h("span.row.authorseg", { title: "Authors" }, seg([{ value: "none", icon: "user-slash", title: "Hide authors" },
+            { value: "usernames", icon: "user", title: "Author usernames" }, { value: "initials", icon: "signature", title: "Author initials" }],
+          s.authors || "none", (v) => set("authors", v), "sm")),
           toggle("Answers", "key", s.answers !== false, (v) => set("answers", v), "Show answers")),
         colors)));
 
@@ -68,7 +72,7 @@ export function settingsControls(s, onChange) {
 
 /** The factory settings (what "Reset to default" restores). */
 export const DEFAULTS = { logo: null, discord: true, toptext: "", font: "serif1", size: 11, paper: "white", greyscale: false, ids: false, date: false, difficulty: false,
-  tags: false, answers: true,
+  tags: false, answers: true, authors: "none", subcategories: true,
   color1: "674EA7", color2: "0B5394" };
 
 export const GRADES = ["", "6", "7", "8", "9", "10", "11", "12", "unc"];

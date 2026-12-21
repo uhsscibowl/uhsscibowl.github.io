@@ -118,7 +118,7 @@ export async function packetsScreen(panel) {
         // a published packet's PDF was made when it was published, so it downloads right away
         pdf ? h("button.btn.sm", { type: "button", onclick: (e) => { e.preventDefault(); e.stopPropagation(); downloadPdf(e.currentTarget, p); } }, "Download ", icon("file-pdf")) : null,
         p.published_at && !pdf ? h("span.lock", icon("lock")) : null,
-        h("span.count", { title: `${p.filled}/${p.count} questions` }, `${p.filled}/${p.count}`)));
+        h("span.count", { title: `${p.filled} written/${p.count} total` }, `${p.filled}/${p.count}`)));
   };
   const addCard = () => h("button.card.add", { type: "button", title: "New packet", onclick: () => createDialog() }, icon("plus"));
   const offlineCards = () => [
@@ -126,8 +126,8 @@ export async function packetsScreen(panel) {
     !cache.offline ? null : h("button.card.add.offline", { type: "button", title: "Offline packet", onclick: () => createDialog({ offline: true }) }, icon("plus"), " ", offIcon()),
     ...offlineStore().list().map((p) => h("a.card.offline", { href: `#/p/${p.id}` },
       h("div.name", offIcon(), " ", p.name),
-      h("div.meta", h("span.grow"), h("span.count", { title: `${p.questions.filter((q) => q.stem.trim()).length} questions` },
-        String(p.questions.filter((q) => q.stem.trim()).length))))),
+      h("div.meta", h("span.grow"), h("span.count", { title: `${p.questions.filter((q) => q.stem.trim()).length} written/${p.questions.length} total` },
+        `${p.questions.filter((q) => q.stem.trim()).length}/${p.questions.length}`)))),
   ];
   const importCard = () => h("button.card.add", { type: "button", title: "Import", onclick: async () => {
     const { importDialog } = await import("./importer.js");

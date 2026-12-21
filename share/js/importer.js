@@ -106,10 +106,12 @@ function sourceStep(body, { packetId, perRound }, next, discard) {
           (v) => {
             // the site can't read it: say so, but the choice is the person's (unreadable parts show as Couldn't parse)
             if (v && src.foreign) toast("Doesn't seem to follow website format (AI parsing needed)", "warn");
-            src.skip = v; src.chose = true; refreshDiscard();
+            src.skip = v; src.chose = true; refreshDiscard(); drawSources();
           }, "sm"),
         src.skip && src.count != null ? h("span.pill.sm", { title: `${src.count} questions` }, icon("layer-group"), " ", src.count) : null) : null;
       const skipSeg = switchRow?.querySelector(".seg");
+      // the site can read it (and AI parsing is chosen): Yes pulses, since the site's parser keeps it verbatim
+      if (skipSeg && !src.skip && !src.foreign && src.count) skipSeg.querySelector("button")?.classList.add("hint");
       return h("div.source", { "data-i": i },
         h("div.row.head", many ? h("span.handle", { title: "Drag" }, icon("grip-vertical")) : null,
           src.kind === "file" ? h("span.pill.sm", icon("file"), " ", src.file.name) : h("span.pill.sm", icon("paste"), " ", "Paste"),

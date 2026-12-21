@@ -463,6 +463,10 @@ def test_pdf_compile_one_packet(tmp_path):
     bare = exporter.compile_pdfs(db, [tagged], exporter.clean_settings({"answers": False, "tags": True}))[1]
     assert bare[:4] == b"%PDF" and len(bare) < len(out[1])
     assert "pdfcreationdate={D:20261201100000Z}" in exporter.main_tex(exporter.clean_settings({}), ["x"], [tagged])
+    # authors (initials, accents included) and subcategories in the title line, next to the IDs
+    named = {**pkt, "questions": [{**q, "subcategory": "Mechanics", "author_name": "ctimothy", "author_initials": "TÉC"}
+                                  for q in pkt["questions"]]}
+    assert exporter.compile_pdfs(db, [named], exporter.clean_settings({"authors": "initials", "ids": True}))[1][:4] == b"%PDF"
 
 
 @pytest.mark.skipif(not TEX, reason="needs TeX Live (runs in the Modal image)")
@@ -508,3 +512,63 @@ def test_student_packets_and_untag(client):
     c.post("/api/import/commit", json={"packet_id": pid, "rows": rows}, headers=H(cap))
     q = next(x for x in c.get(f"/api/packets/{pid}", headers=H(cap)).json()["questions"] if x["stem"] == "By onee?")
     assert q["author"]["name"] == "onee"
+
+
+def test_round16(client, tmp_path):
+    c = client
+    sid = c.post("/api/admin/schools", json={"name": "Six"}, headers=H(c.admin)).json()["id"]
+    cap = c.post("/api/admin/captains", json={"school_id": sid, "username": "sixcap", "discord": "sx"}, headers=H(c.admin)).json()["code"]
+    st = c.post("/api/school/people", json={"usernames": ["sixa"]}, headers=H(cap)).json()["people"][0]
+    me = c.get("/api/me", headers=H(cap)).json()
+    # initials: captains set them for anyone in the school (themselves too); 1-3 letters, accents allowed, periods dropped
+    assert c.patch(f"/api/people/{st['id']}", json={"initials": "A.É."}, headers=H(cap)).status_code == 200
+    assert c.patch(f"/api/people/{me['person']['id']}", json={"initials": "TC"}, headers=H(cap)).status_code == 200
+    assert c.patch(f"/api/people/{st['id']}", json={"initials": "ABCD"}, headers=H(cap)).json()["error"] == "bad_initials"
+    assert c.patch(f"/api/people/{st['id']}", json={"initials": "A1"}, headers=H(cap)).status_code == 400
+    assert c.patch(f"/api/people/{me['person']['id']}", json={"initials": "X"}, headers=H(st["code"])).status_code == 403
+    people = {p["username"]: p for p in c.get("/api/school", headers=H(cap)).json()["people"]}
+    assert people["sixa"]["initials"] == "AÉ" and people["sixcap"]["initials"] == "TC"
+    assert me["reviews_daily"] == 20
+    # Move to: before or after a question of another packet
+    a = c.post("/api/packets", json={"name": "A", "preload": {"n": 2, "subjects": ["Physics"]}}, headers=H(cap)).json()["id"]
+    b = c.post("/api/packets", json={"name": "B", "preload": {"n": 2, "subjects": ["Physics"]}}, headers=H(cap)).json()["id"]
+    qa = [q["id"] for q in c.get(f"/api/packets/{a}", headers=H(cap)).json()["questions"]]
+    qb = [q["id"] for q in c.get(f"/api/packets/{b}", headers=H(cap)).json()["questions"]]
+    assert c.post("/api/questions/move", json={"ids": qa[:2], "packet_id": b, "after": qb[0]}, headers=H(cap)).status_code == 200
+    assert [q["id"] for q in c.get(f"/api/packets/{b}", headers=H(cap)).json()["questions"]] == [qb[0], *qa[:2], *qb[1:]]
+    c.post("/api/questions/move", json={"ids": [qa[2]], "packet_id": b, "before": qb[0]}, headers=H(cap))
+    assert [q["id"] for q in c.get(f"/api/packets/{b}", headers=H(cap)).json()["questions"]][0] == qa[2]
+    # several questions copied at once
+    qs = [{"type": "TOSS-UP", "subject": "Physics", "kind": "SA", "stem": f"What is {i}?", "answer": str(i)} for i in (1, 2)]
+    r = c.post("/api/questions/snippet", json={"questions": [{"question": q, "num": i} for i, q in enumerate(qs, 1)]}, headers=H(cap)).json()
+    assert r["csv"].count("\n") == 1 and "What is 2?" in r["tex"]
+    txt = c.post("/api/prompt", json={"kind": "check", "questions": qs, "level": "HS"}, headers=H(cap)).json()["text"]
+    assert "What is 1?" in txt and "What is 2?" in txt and "JSON array" in txt
+    # an unfinished question is never checked (the AI writes no content)
+    blank = c.get(f"/api/packets/{b}", headers=H(cap)).json()["questions"]
+    if True:
+        q = {**blank[0], "kind": "MC", "stem": "Which?", "options": ["One", "", "Three", "Four"], "answer": "W"}
+        saved = c.post(f"/api/packets/{b}/save", json={"questions": [q], "order": [x["id"] for x in blank]}, headers=H(cap))
+        assert saved.status_code == 200, saved.json()
+        assert c.post(f"/api/questions/{q['id']}/check", headers=H(cap)).json().get("error") == "unfinished"
+
+
+def test_pdf_settings_authors_subcategories(tmp_path):
+    db = Local(str(tmp_path / "w.sqlite"))
+    set_db(db)
+    migrate(db)
+    rows = appendix_rows()
+    qs = [{**importer.row_to_question(r)[0], "subcategory": "Mechanics", "author_name": "ctimothy", "author_initials": ""} for r in rows]
+    pkt = {"id": 1, "name": "T", "level": "HS", "school_name": "X", "school_slug": "x", "first_published_at": None,
+           "published_at": None, "contacts": [], "questions": qs}
+    def tex(settings):
+        d = tmp_path / str(len(list(tmp_path.iterdir())))
+        exporter.write_project(db, str(d), [pkt], exporter.clean_settings(settings))
+        return "".join(f.read_text(encoding="utf-8") for f in (d / "Packets").glob("*.tex"))
+    plain = tex({})
+    assert "subcategory={Mechanics}" in plain and "author=" not in plain
+    assert "subcategory=" not in tex({"subcategories": False})
+    assert "author={ctimothy}" in tex({"authors": "usernames"}) and "author={NA}" in tex({"authors": "initials"})
+    assert exporter.clean_settings({"authors": "junk"})["authors"] == "none"
+    back = SB.tex_to_rows(plain)
+    assert back[0]["subcategory"] == "Mechanics"

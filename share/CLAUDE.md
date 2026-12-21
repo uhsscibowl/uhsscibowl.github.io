@@ -71,6 +71,8 @@ share/
 * Anyone in a school makes packets: a captain's starts shared with the school, a student's with just the student (so
   the school's captains manage it).
 * Captains add and manage students; only the admin manages captains (codes, demotion, deletion), and can make a student a captain.
+  Captains set everyone's initials in their school (`people.initials`: one to three letters, accented Latin letters allowed,
+  periods dropped; unset prints as "NA").
 * Each active school has a join code (`schools.join_code`, "JOIN" + 6 letters or digits, kept in plain text so captains and
   the admin can always see it, and either can replace it). Typed at sign-in it lets someone make their own student account
   (`/api/join`), throttled like sign-in. Personal codes never start with JOIN.
@@ -110,11 +112,14 @@ share/
   a minute before answering). Gemini Decision 1 classifies subject, subcategory, difficulty and neg-bait (not toss-up/bonus:
   too often wrong). Out of budget, a check may still try Gemma only (`ai.GEMMA_TRY`, three tries; Gemma 4 31B answered
   3 of 30 test calls on 2026-12-13, mostly 503/429 for demand, 26B 6 of 12), and the button says "Try Gemma".
-  Budgets: one check per person per minute, daily tokens per person and site-wide. A check can be overridden
+  Budgets: one check per person every `check_gap_seconds` (15 while testing), daily tokens per person and site-wide. Only a
+  finished question is checked (`questions.unfinished`, JS `editor.unfinished`: text, answer, every choice or item, and a
+  visual bonus's image and parts), since the AI never writes content. A check can be overridden
   (green, no check mark) by anyone who can edit it. When a check calls the key wrong, two other models of the check order
   solve the question independently (`prompts.VERIFY`); if either finds the key right the check shows "Key disputed" with
   their working (`check_dispute`), and if both do the answer suggestion is dropped and the verdict becomes Minor Issues.
-  IDENTIFY/ORDER answers reach the AI with their items spelled out in the answer itself (`ai.answer_items`); feedback
+  IDENTIFY/ORDER answers reach the AI with the selected items copied after them in square brackets (`ai.answer_items`,
+  "213 [2) Planck Epoch; ...]"; the prompt says the copy is not printed and never to comment on it); feedback
   states scientific problems first and gives only the fix for mechanical slips (`prompts.CHECK`). An override keeps the
   verdict readable ("Major Issues (Overridden)"), with a green mark that takes it back. Managers can always edit their
   packets (a student's packet lists only the student).
@@ -125,11 +130,11 @@ share/
   verbatim and fields not found in the source get the "Text changed" flag; it runs as a job (`import_job`, which
   answers with a token at once). The page polls `/api/import/ai/{token}` for its steps (`ai.report`: finding an AI,
   the models that were busy, retries left via `ai.with_retries`, generating, parsing) in a window that only its Cancel
-  closes (`/cancel`). Ten Hydrogen uses per captain per day
+  closes (`/cancel`). Twenty Hydrogen uses per captain per day while testing (`review_daily_person`)
   (reviews + imports), site-wide 20 per Google key. The review keeps the model's reasoning (download) and a `not_ready`
   list; when every suggestion for a question is accepted and it isn't on that list, the question is marked Verified.
 * Import inputs: files and any number of paste boxes, each with "Skip AI parsing?" (Yes: the site's parser reads it;
-  set automatically from whether the parser can read it, and No is forced when it can't). The parser also reads AI
+  set automatically from whether the parser can read it; Yes pulses when the parser can read it but No is chosen). The parser also reads AI
   chats' JSON leniently (`roundshare/lenient.py`: LaTeX written with single backslashes, code fences, one object per
   line). Copy prompt builds the parse prompt from the import window's AI Options (`prompts.parse_prompt`): with any
   kind of change on, the reply is an object with "changes" (suggestions, accepted or rejected in the import window like
@@ -142,7 +147,12 @@ share/
   delete blanks, a number of pairs to reach with blank pairs; the result is computed in the browser and previewed (with
   a per-subject count and blanks) before it is applied. Big reorders renumber positions (`Editor.positions`).
 * Lint fixes can be taken back with Ctrl+Z before typing again (`Editor.undo`); Delete deletes the selected questions;
-  right-click on the rail opens the question menu with Delete. Leaving with unsaved changes lists them and offers Save.
+  Escape clears the selection; right-click on the rail opens the question menu with Delete, for the whole selection when
+  the question is in it (Copy CSV rows, a multi-question AI prompt; `/api/questions/snippet` and `/api/prompt` take
+  `questions`), else the selection moves to that question. **Move to** (`Editor.moveDialog`) places questions before or
+  after a question of this packet (unsaved reorder) or of another packet (`/api/questions/move` with `before`/`after`).
+  Dragging several shows one row: the count, first ↔ last, and the least-ready status (`Editor.stackRow`). The rail's
+  Sortable is recreated whenever `draw()` makes a new rail, and the rail fits the window below its top (`fitRail`). Leaving with unsaved changes lists them and offers Save.
 * Packet-order problems (a toss-up with no bonus, a bonus with no toss-up, a pair with two subjects) show as a red star
   by the question number (`text.orderProblems`), with fixes and Ignore (once, "subject:<id>", or for the packet,
   "subject"; `packets.ignored`). Rate neg-bait (`/api/packets/{id}/negbait`) rates every toss-up with the Decisions API
@@ -155,13 +165,17 @@ share/
   `exporter.plain_tex_document`), Markdown (made in the browser by `js/markdown.js`), TeX ZIP (`Main.tex` + class +
   `Packets/*.tex` + images), PDF (compiled in the TeX image, cached on the Volume for published packets).
   PDF options: logo, info text, font (10), size, paper, toss-up and bonus colors, color on/off, Discord names,
-  IDs, date (`\PacketDate`), difficulty, tags (`\PacketTags`), answers (class option `noanswers` leaves them out). The PDF's
+  IDs, date (`\PacketDate`), difficulty, tags (`\PacketTags`), answers (class option `noanswers` leaves them out),
+  subcategories (on by default; the question key `subcategory`, printed after the subject) and authors (`authors`: none,
+  usernames or initials; the question key `author`, printed at the right of the title line before the ID). The PDF's
   document properties (title, schools and authors, keywords, real creation and change dates) come from `exporter.pdf_meta`.
   Published packets' cards download their snapshot directly. The ZIP download is the TeX project (uploads to Overleaf as is). Publishing
   makes a PDF snapshot with the publisher's settings (`packets.snapshot`); viewers download it unless they change a
   setting for that download. Model pills' tooltips give the request's time ("Prompt (12/18/26 10:04 PM PT)", `editor.ptTime`). Copy plain TeX (standard LaTeX), Copy fancy TeX (the class's commands) and Copy Markdown (`js/markdown.js`: math as
   Unicode where it can be, read guides' words, or kept with "(Missing read guide)") per question.
-* The admin sees every packet read-only (Packets tab), for troubleshooting.
+* The admin sees every packet read-only (Packets tab), for troubleshooting, and the AI read-only (AI tab: usage, settings in
+  force, each model's limits; AI settings are changed in code or by request, not there). Question counts read "55/151"
+  with the tooltip "55 written/151 total".
 
 ## UI rules (from the owner)
 
@@ -208,8 +222,8 @@ share/
 
 `Report errors to … on Discord` (PDF) · `Probability of interrupting incorrectly due to atypical question wording` ·
 `Estimated round` · `{username} edited this question after you opened it` · `{username} deleted this question` ·
-`Will not be shown again` · `The old code stops working` · `AI budget resets at midnight` · `One check per minute` ·
-`Not available for visual bonuses` · `Packet review` · `One review per day` · `Reviews resume at midnight` ·
+`Will not be shown again` · `The old code stops working` · `AI budget resets at midnight` · `Wait {n}s` ·
+`Not available for visual bonuses` · `Packet review` · `{n} reviews per day` · `Reviews resume at midnight` ·
 `Storage almost full` · `Save first` · `Export first?` · `Unpublish to allow editing?` · `Paste questions (any format)` ·
 `Search` · `Invalid packet order` · `No questions yet` · `Code not recognized` · `Wrap chemical formula in \ce` ·
 `Add pronunciation guide` · `Number of items doesn't match question text` · `Answers use capitals` ·
@@ -238,7 +252,9 @@ share/
 `Shuffle choices so answer isn't predictable` · `Change values of numerical choices` · `Fix wrong or missing answers` · `Add or fix moderator notes` ·
 `Set aside unsalvageable questions` · `Estimate packet/question difficulty` · `Copy AI prompt` · `Reset question?` · `Delete permanently?` ·
 `Still loading` · `Prompt ({time})` · `Put fractions in math mode` · `Empty read guide` · `Lowercase start` · `Saved to this device` ·
-`Replace blanks` · `Shuffle again` · `{verdict} (Overridden)` · `Existing person` · `New person` · `Unsaved changes` (leave window) · `{n} blank`. Style: no articles, "e.g.,", Oxford commas.
+`Replace blanks` · `Shuffle again` · `{verdict} (Overridden)` · `Existing person` · `New person` · `Unsaved changes` (leave window) · `{n} blank` · `Copy CSV rows` · `Move to` ·
+`{n} written/{m} total` · `Questions (written/total)` · `Show subcategories` · `Hide authors` · `Author usernames` ·
+`Author initials` · `Invalid initials` · `Check gap` · `Captain reviews`. Style: no articles, "e.g.,", Oxford commas.
 
 ## Working on it
 

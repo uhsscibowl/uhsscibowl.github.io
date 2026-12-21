@@ -374,6 +374,8 @@
 \tl_new:N \l__sb_answer_tl
 \tl_new:N \l__sb_image_tl
 \tl_new:N \l__sb_id_tl
+\tl_new:N \l__sb_subcat_tl
+\tl_new:N \l__sb_author_tl
 \tl_new:N \l__sb_accept_tl
 \tl_new:N \l__sb_reject_tl
 \tl_new:N \l__sb_notes_tl
@@ -385,6 +387,8 @@
 \keys_define:nn { sb }
   {
     id     .tl_set:N = \l__sb_id_tl,
+    subcategory .tl_set:N = \l__sb_subcat_tl,
+    author .tl_set:N = \l__sb_author_tl,
     accept .tl_set:N = \l__sb_accept_tl,
     reject .tl_set:N = \l__sb_reject_tl,
     notes  .tl_set:N = \l__sb_notes_tl,
@@ -435,10 +439,12 @@
     \tl_set:Nx \l_tmpa_tl { \tl_to_str:N \l__sb_subject_tl }
     \tl_remove_all:Nn \l_tmpa_tl { ~ }
     \cs_if_exist_use:cF { @subject \l_tmpa_tl } { \tl_use:N \l__sb_subject_tl }
+    \tl_if_empty:NF \l__sb_subcat_tl { ~(\tl_use:N \l__sb_subcat_tl) }
     \@titlesep
     \itshape \str_if_eq:VnTF \l__sb_format_tl {mc} {\@multiplechoicename} {\@shortanswername}
     \hfill
-    \ifshowid \tl_if_empty:NF \l__sb_id_tl { \upshape\small \@idname :~\tl_use:N \l__sb_id_tl } \fi
+    \tl_if_empty:NF \l__sb_author_tl { {\upshape\small\color{sbinksoft}\tl_use:N \l__sb_author_tl} }
+    \ifshowid \tl_if_empty:NF \l__sb_id_tl { \tl_if_empty:NF \l__sb_author_tl { \quad } \upshape\small \@idname :~\tl_use:N \l__sb_id_tl } \fi
   }
 
 \cs_new_protected:Npn \__sb_choice:n #1

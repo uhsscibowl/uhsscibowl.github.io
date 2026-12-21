@@ -461,8 +461,6 @@ table.people .bulk select.box, table.people .bulk .btn { padding-top: 0; padding
 .badge.dirty.marked > .dot { position: absolute; right: -3px; bottom: -3px; border: 1.5px solid var(--white); }
 /* dragging several questions: one stack with a count */
 .rail li.drag-hidden { display: none; }
-.rail li.drag-stack .snip { visibility: hidden; }
-.rail li .pill.stack { grid-column: 3; grid-row: 1; justify-self: start; background: var(--purple); border-color: var(--purple); color: var(--white); }
 /* the AI box's first row keeps one height whether or not the model pill has arrived; its tools sit evenly */
 .ai > .row:first-child { min-height: 2.1rem; align-items: center; }
 .ai .aitools { display: inline-flex; align-items: center; gap: 6px; }
@@ -543,3 +541,25 @@ table.steps td { padding: .3em .5em; vertical-align: middle; }
 table.steps td.ic { width: 1.6em; text-align: center; }
 table.steps tr.done { color: var(--ink-soft); }
 table.steps tr.now td:nth-child(2) { font-weight: 700; }
+/* round 16: initials, author setting, drag stack, rail foot */
+input.box.initials { width: 4.2em; text-align: center; padding-inline: .3em; text-transform: none; }
+.authorseg { gap: 0; }
+/* many questions: the list scrolls and the buttons under it stay */
+.rail ol { min-height: 0; }
+.rail .foot { flex-shrink: 0; }
+/* the floating copy of a dragged row lives outside the rail: it gets the rail row's layout */
+li.sortable-fallback { display: grid; grid-template-columns: 2.7em 1.9em 1fr auto auto; column-gap: .3rem; align-items: center; padding: .3em .45em; font-size: .9rem; box-sizing: border-box; }
+li.sortable-fallback > .pill:first-child { justify-self: end; }
+li.sortable-fallback .num { font: 700 .82rem var(--mono); display: inline-flex; align-items: center; gap: 2px; }
+li.sortable-fallback .snip { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+li.sortable-fallback .snip.empty { height: 1em; border: 1.5px dashed var(--grey); border-radius: 6px; }
+li.sortable-fallback .star { border: 0; background: none; padding: 0 1px; color: var(--red); font-size: .72rem; line-height: 1; }
+li.sortable-fallback .snip .fa-bolt { color: var(--purple); margin-right: .35em; }
+.stackn { display: inline-grid; place-items: center; min-width: 1.6em; height: 1.6em; padding: 0 .3em; box-sizing: border-box; border-radius: 999px; background: var(--purple); color: var(--white); font: 700 .7rem/1 var(--mono); }
+.menu .menuhead { display: flex; padding: 2px 6px 4px; }
+.movedlg { gap: 8px; min-width: min(80vw, 420px); }
+/* admin AI tab (read-only) */
+.kv { display: grid; grid-template-columns: 13em 1fr; gap: .5rem; align-items: center; padding: 3px 0; }
+.aiorder { gap: 4px; }
+.aitable { font-size: .82rem; }
+.aitable td.mono { white-space: nowrap; }

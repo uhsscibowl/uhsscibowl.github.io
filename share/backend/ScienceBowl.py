@@ -132,8 +132,9 @@ def tex_question(text):
 
 def tex_keys(r):
     keys = []
-    for k in ("id", "accept", "reject", "notes"):
-        if r[k].strip():
+    # subcategory and author print in the title line (the site leaves them out when its PDF settings say so)
+    for k in ("id", "subcategory", "author", "accept", "reject", "notes"):
+        if (r.get(k) or "").strip():
             keys.append(f"{k}={{{tex_text(r[k])}}}")
     return "[" + ", ".join(keys) + "]" if keys else ""
 
@@ -314,7 +315,7 @@ def tex_to_rows(s, source="<text>"):
                    round=rnd, num=a[0].strip(), type=typ, subject=a[1].strip(),
                    format=fmt, question=untex_question(a[2]), answer=untex_text(a[-1]),
                    accept=keys.get("accept", ""), reject=keys.get("reject", ""),
-                   notes=keys.get("notes", ""))
+                   notes=keys.get("notes", ""), subcategory=keys.get("subcategory", ""))
         if extra == 4:
             row.update(w=untex_text(a[3]), x=untex_text(a[4]), y=untex_text(a[5]), z=untex_text(a[6]))
         elif extra == "image":

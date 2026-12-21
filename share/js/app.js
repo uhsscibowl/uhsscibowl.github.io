@@ -13,6 +13,7 @@ const routes = {
   settings: () => import("./settings.js").then((m) => m.settingsScreen),
   admin: () => import("./admin.js").then((m) => m.adminScreen),
   all: () => import("./admin.js").then((m) => m.allPacketsScreen),
+  ai: () => import("./admin.js").then((m) => m.aiScreen),
 };
 
 const root = document.getElementById("app");
@@ -180,7 +181,7 @@ function shell(active) {
   const tab = (key, ic, label) => h("a.tab", { href: "#/" + key, "aria-current": active === key ? "page" : null, title: label },
     icon(ic), h("span.t", label));
   const tabs = me.admin
-    ? [tab("admin", "gauge-high", "Admin"), tab("all", "layer-group", "Packets")]
+    ? [tab("admin", "gauge-high", "Admin"), tab("all", "layer-group", "Packets"), tab("ai", "wand-magic-sparkles", "AI")]
     : [tab("packets", "layer-group", "Packets"), tab("search", "magnifying-glass", "Search"), tab("board", "trophy", "Leaderboard"),
       me.person.school_id ? tab("people", "users", "People") : null, tab("settings", "sliders", "Settings")];
   const who = me.admin ? h("span.pill", icon("user-shield"), "admin")
@@ -228,8 +229,8 @@ export async function route() {
   }
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   let key = parts[0] || (state.me.admin ? "admin" : "packets");
-  if (state.me.admin) { if (!["admin", "all", "p"].includes(key)) key = "admin"; }
-  else if (key === "admin" || key === "all" || !routes[key]) key = "packets";
+  if (state.me.admin) { if (!["admin", "all", "ai", "p"].includes(key)) key = "admin"; }
+  else if (key === "admin" || key === "all" || key === "ai" || !routes[key]) key = "packets";
   hints.off = !!state.me.admin;
   setContact(state.me.admin_discord);
   const screen = await routes[key]();

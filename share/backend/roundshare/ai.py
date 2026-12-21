@@ -58,9 +58,9 @@ def status(db, person_id, captain=False):
     last = parse_iso(u["last_check_at"])
     if u["tokens"] >= limit or total[0]["t"] >= st["ai_global_daily_tokens"]:
         b["reason"] = "budget"
-    elif last and (now() - last).total_seconds() < 60:
+    elif last and (now() - last).total_seconds() < (gap := st.get("check_gap_seconds", 15)):
         b["reason"] = "minute"
-        b["wait"] = int(60 - (now() - last).total_seconds()) + 1
+        b["wait"] = int(gap - (now() - last).total_seconds()) + 1
     elif not free(st["ai_order_check"]):
         b["reason"] = "budget"
     b["visual"] = free(st["ai_order_visual"])
@@ -73,7 +73,8 @@ def status(db, person_id, captain=False):
             review = "site"
         elif used >= st["review_daily_person"]:
             review = "mine"
-    return {"budget": b, "review": review, "reviews_left": max(0, st["review_daily_person"] - used) if captain else 0}
+    return {"budget": b, "review": review, "reviews_left": max(0, st["review_daily_person"] - used) if captain else 0,
+            "reviews_daily": st["review_daily_person"]}
 
 
 def as_order(v):
@@ -498,8 +499,8 @@ def suggested_answer(q, ans):
         cur = {p["label"]: p["answer"] for p in q["parts"]}
         out = {k: norm(v) for k, v in ans.items() if k in cur and norm(v) and norm(v) != norm(cur[k])}
         return out or None
-    if q["kind"] in ("IDENTIFY", "ORDER") and isinstance(ans, str):   # "132 (1 (Cold), ...)" or "1, 3, 2" -> "132"
-        head = ans.split("(")[0].strip().upper()
+    if q["kind"] in ("IDENTIFY", "ORDER") and isinstance(ans, str):   # "132 [1) Cold; ...]" or "1, 3, 2" -> "132"
+        head = re.split(r"[(\[]", ans)[0].strip().upper()
         ans = head if head in ("ALL", "NONE") else re.sub(r"\D", "", head)
     if not isinstance(ans, str) or not norm(ans) or norm(ans) == norm(q["answer"]):
         return None
@@ -507,18 +508,15 @@ def suggested_answer(q, ans):
 
 
 def answer_items(x):
-    """An IDENTIFY or ORDER answer spelled out, as the PDF prints it: "2 (Prophase), 3 (Anaphase), 1 (Telophase)"."""
+    """The selected items of an IDENTIFY or ORDER answer, for the AI's reference: "2) Prophase; 3) Anaphase; 1) Telophase"."""
     a = str(x.get("answer") or "").strip().upper()
     if x.get("kind") not in ("IDENTIFY", "ORDER") or not a:
         return None
     opts = x.get("options") or []
-    if a in ("ALL", "NONE"):
-        return a + (" (" + "; ".join(f"{i + 1}) {o}" for i, o in enumerate(opts)) + ")" if a == "ALL" and opts else "")
-    out = []
-    for ch in a:
-        if ch.isdigit() and 1 <= int(ch) <= len(opts):
-            out.append(f"{ch} ({opts[int(ch) - 1]})")
-    return ", ".join(out) or None
+    if a == "ALL":
+        return "; ".join(f"{i + 1}) {o}" for i, o in enumerate(opts)) or None
+    out = [f"{ch}) {opts[int(ch) - 1]}" for ch in a if ch.isdigit() and 1 <= int(ch) <= len(opts)]
+    return "; ".join(out) or None
 
 
 def check_payload(q, level):
@@ -526,9 +524,9 @@ def check_payload(q, level):
          "kind": q["kind"], "stem": q["stem"], "options": q["options"], "answer": q["answer"],
          "accept": q["accept"], "reject": q["reject"], "notes": q["notes"],
          "parts": [{**{k: p[k] for k in ("label", "kind", "stem", "options", "answer", "accept", "reject")},
-                    **({"answer": f'{p["answer"]} ({answer_items(p)})'} if answer_items(p) else {})} for p in q["parts"]]}
-    if answer_items(q):   # the items spelled out with the answer itself: "132 (1 (Cold), 3 (Warm), 2 (Stationary))"
-        d["answer"] = f'{q["answer"]} ({answer_items(q)})'
+                    **({"answer": f'{p["answer"]} [{answer_items(p)}]'} if answer_items(p) else {})} for p in q["parts"]]}
+    if answer_items(q):   # the items copied after the answer itself: "132 [1) Cold; 3) Warm; 2) Stationary]"
+        d["answer"] = f'{q["answer"]} [{answer_items(q)}]'
     if q["kind"] == "MC" and q.get("answer_text"):
         d["answer_text"] = q["answer_text"]
     return json.dumps(d, ensure_ascii=False)

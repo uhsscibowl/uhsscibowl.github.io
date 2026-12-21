@@ -17,8 +17,8 @@ from . import ai, auth, exporter, guards, importer, lenient, prompts, search, sh
 from .access import Perms, require_admin, require_captain, require_person
 from .auth import Me
 from .db import DBError, get_db, jdump, jload
-from .questions import (check_hash, check_info, clean, content_key, from_row, has_content, reindex, to_cols)
-from .util import (SUBJECTS, ApiError, all_settings, check_discord, check_username, iso, new_qid, now, parse_iso,
+from .questions import (check_hash, check_info, clean, content_key, from_row, has_content, reindex, to_cols, unfinished)
+from .util import (SUBJECTS, ApiError, all_settings, check_discord, check_initials, check_username, iso, new_qid, now, parse_iso,
                    pt_day, season_of, set_setting, slugify, window_bounds)
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -177,6 +177,7 @@ def me_payload(me):
                        "discord": p["discord"], "school_id": p["school_id"], "school_name": p.get("school_name"),
                        "school_active": p.get("school_active"), "school_level": p.get("school_level")},
                prefs=jload(p["prefs"], {}), budget=st["budget"], review=st["review"], reviews_left=st["reviews_left"],
+               reviews_daily=st["reviews_daily"],
                subcategories=prompts.get().subcategories, subjects=SUBJECTS,
                banner=me.captain and guards.banner(db), season=season_of(now()))
     return out
@@ -857,10 +858,36 @@ def move(request: Request, data: dict = Body(default={})):
     t = iso()
     with db.tx() as tx:
         top = tx.one("SELECT MAX(position) AS m FROM questions WHERE packet_id = ?", target)["m"] or 0
+        slots = [top + i * 1024 for i in range(1, len(ids) + 1)]
+        # "before"/"after" a question of the target packet (Move to): between it and its neighbor
+        anchor = str(data.get("before") or data.get("after") or "")
+        if anchor:
+            order = [r for r in tx.all("SELECT id, position FROM questions WHERE packet_id = ? ORDER BY position", target)
+                     if r["id"] not in rows]
+            at = next((k for k, r in enumerate(order) if r["id"] == anchor), None)
+            if at is not None:
+                k = at if data.get("before") else at + 1
+                lo = order[k - 1]["position"] if k > 0 else None
+                hi = order[k]["position"] if k < len(order) else None
+                n = len(ids)
+                if lo is None and hi is None:
+                    pass
+                elif hi is None:
+                    slots = [lo + i * 1024 for i in range(1, n + 1)]
+                elif lo is None:
+                    slots = [hi - (n + 1 - i) * 1024 for i in range(1, n + 1)]
+                else:
+                    slots = [lo + (hi - lo) * i / (n + 1) for i in range(1, n + 1)]
+                if lo is not None and hi is not None and (hi - lo) / (n + 1) < 1e-6:   # crowded: renumber the packet
+                    rest = [r["id"] for r in order]
+                    final = rest[:k] + ids + rest[k:]
+                    tx.many([("UPDATE questions SET position = ? WHERE id = ?", ((j + 1) * 1024, x))
+                             for j, x in enumerate(final) if x not in rows])
+                    slots = [(final.index(x) + 1) * 1024 for x in ids]
         # out of the Deleted packet: brought back (no longer deleted); into it: deleted now
         into_bin = db.one("SELECT 1 FROM packets WHERE id = ? AND kind = 'deleted'", target) is not None
         tx.many([("UPDATE questions SET packet_id = ?, position = ?, version = version + 1, updated_at = ?, updated_by = ?, "
-                  "deleted_at = ? WHERE id = ?", (target, top + i * 1024, t, me.id, t if into_bin else None, qid)) for i, qid in enumerate(ids, 1)] +
+                  "deleted_at = ? WHERE id = ?", (target, slots[i - 1], t, me.id, t if into_bin else None, qid)) for i, qid in enumerate(ids, 1)] +
                 ([] if into_bin else [(f"DELETE FROM deleted_questions WHERE id IN ({','.join('?' * len(ids))})", tuple(ids))]) +
                 [("UPDATE packets SET updated_at = ? WHERE id = ?", (t, sp)) for sp in set(srcs) | {target}])
     return {"ok": True}
@@ -1020,11 +1047,13 @@ def ai_prompt(request: Request, data: dict = Body(default={})):
     if data.get("question"):
         q, _ = clean(data["question"])
         return {"text": P.check + "\n\n=== QUESTION ===\n" + ai.check_payload(q, level) + "\n"}
-    db = get_db()
-    pkts = export_packets(db, me, [int(x) for x in data.get("packet_ids") or []])
     items = []
-    for p in pkts:
-        items += [ai.check_payload(q, p["level"]) for q in p["questions"] if has_content(q)]
+    if isinstance(data.get("questions"), list):   # several questions from the editor (saved or not)
+        items = [ai.check_payload(clean(x)[0], level) for x in data["questions"][:200] if isinstance(x, dict)]
+    else:
+        db = get_db()
+        for p in export_packets(db, me, [int(x) for x in data.get("packet_ids") or []]):
+            items += [ai.check_payload(q, p["level"]) for q in p["questions"] if has_content(q)]
     head = ("\n\n=== QUESTIONS ===\nCheck each of the following questions separately, as above, and output a JSON array "
             "with one object per question, in order.\n")
     return {"text": P.check + head + "\n".join(items) + "\n"}
@@ -1033,6 +1062,14 @@ def ai_prompt(request: Request, data: dict = Body(default={})):
 @app.post("/api/questions/snippet")
 def snippet(request: Request, data: dict = Body(default={})):
     me_of(request)
+    if isinstance(data.get("questions"), list):   # several: {question, num} each, joined in order
+        out = {"tex": [], "csv": [], "plain": []}
+        for x in data["questions"][:200]:
+            q, _ = clean((x or {}).get("question") or {})
+            num = str(int((x or {}).get("num") or 1))
+            tex, row = exporter.question_snippets(q, num=num)
+            out["tex"].append(tex); out["csv"].append(row); out["plain"].append(exporter.plain_tex(q, num))
+        return {"tex": "\n\n".join(out["tex"]), "csv": "\n".join(out["csv"]), "plain": "\n\n".join(out["plain"])}
     q, _ = clean(data.get("question") or {})
     num = str(int(data.get("num") or 1))
     tex, row = exporter.question_snippets(q, num=num)
@@ -1076,6 +1113,8 @@ def start_check(qid: str, request: Request):
     st = shared.get(ai.check_state_key(qid))
     if st and not st.get("done"):
         return check_stream(qid)
+    if unfinished(from_row(row)):   # the AI never writes content: every choice, item and answer first
+        raise ApiError(400, "unfinished")
     b = ai.budget_state(db, me.id)
     # out of budget: the check may still try Gemma on Google (separate free limits), with no promise it answers
     gemma = b["reason"] == "budget" and b.get("gemma")
@@ -1211,7 +1250,7 @@ def start_review(pid: int, request: Request, data: dict = Body(default={})):
         raise ApiError(409, "published")
     state = ai.review_state(db, me.id)
     if state:
-        raise ApiError(429, "review_" + state)
+        raise ApiError(429, "review_" + state, {"daily": all_settings(db)["review_daily_person"]})
     if db.one("SELECT 1 FROM packet_reviews WHERE packet_id = ? AND status = 'running'", pid):
         raise ApiError(409, "running")
     settings = prompts.clean_review_settings(data.get("settings"))
@@ -1429,7 +1468,7 @@ def import_ai(request: Request, data: dict = Body(default={})):
     if heavy:
         st = ai.review_state(db, me.id)
         if st:
-            raise ApiError(429, "review_" + st)
+            raise ApiError(429, "review_" + st, {"daily": all_settings(db)["review_daily_person"]})
     token = secrets.token_urlsafe(12)
     shared.put("imp:" + token, {"person": me.id, "done": False}, 3600)
     jobs["import"](token, me.id, text, heavy)
@@ -1700,7 +1739,7 @@ def leaderboard(request: Request, window: str = "week", scope: str = "all"):
 # ================================================================ school roster and people
 def person_out(r, full=False):
     d = {"id": r["id"], "username": r["username"], "role": r["role"], "grade": r["grade"],
-         "school_id": r["school_id"]}
+         "school_id": r["school_id"], "initials": r.get("initials")}
     if r["role"] == "captain":
         d["discord"] = r["discord"]
     if full:
@@ -1770,7 +1809,10 @@ def target(db, me, pid, students_only=True, allow_deleted=False):
 def patch_person(pid: int, request: Request, data: dict = Body(default={})):
     me = me_of(request)
     db = get_db()
-    target(db, me, pid)
+    # initials: captains set them for anyone in their school (themselves and other captains too)
+    target(db, me, pid, students_only=set(data) != {"initials"})
+    if "initials" in data:
+        db.run("UPDATE people SET initials = ? WHERE id = ?", check_initials(data["initials"]), pid)
     if "username" in data:
         u = check_username(str(data["username"]).strip().lower())
         r = db.one("SELECT id FROM people WHERE username = ?", u)
@@ -1895,7 +1937,7 @@ def undelete_person(pid: int, request: Request):
 
 
 # ================================================================ admin
-ADMIN_SETTINGS = {"admin_discord", "warm_hours", "ai_user_daily_tokens", "ai_global_daily_tokens", "review_daily_site", "review_daily_person", "ai_models", "ai_order_check",
+ADMIN_SETTINGS = {"admin_discord", "warm_hours", "ai_user_daily_tokens", "ai_global_daily_tokens", "review_daily_site", "review_daily_person", "check_gap_seconds", "ai_models", "ai_order_check",
                   "ai_order_visual", "ai_model_classify", "ai_model_review", "allowances", "guards"}
 
 

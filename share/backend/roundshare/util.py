@@ -108,6 +108,17 @@ def check_username(u):
     return u
 
 
+def check_initials(v):
+    """One to three letters (accented Latin letters allowed: pdfLaTeX prints them), no periods; empty clears ("NA")."""
+    import unicodedata
+    v = unicodedata.normalize("NFC", str(v or "").strip().replace(".", ""))
+    if not v:
+        return None
+    if not 1 <= len(v) <= 3 or not all(ch.isalpha() and (ch.isascii() or 0xC0 <= ord(ch) <= 0x17F) for ch in v):
+        raise ApiError(400, "bad_initials")
+    return v
+
+
 def check_discord(d):
     d = (d or "").strip().lower()
     if not DISCORD.match(d) or ".." in d:
@@ -121,7 +132,9 @@ DEFAULT_SETTINGS = {
     "ai_user_daily_tokens": 150000,   # raised for the beta (Groq is primary now)
     "ai_global_daily_tokens": 2000000,
     # Gemini 4 Hydrogen (packet reviews and AI imports): per captain, and site-wide (20 a day per Google key)
-    "review_daily_person": 10,
+    "review_daily_person": 20,   # raised for testing (December 2026)
+    # seconds between one person's question checks
+    "check_gap_seconds": 15,
     "review_daily_site": 200,
     # who people contact about bugs and other technical problems (shown with errors and in the tutorial)
     "admin_discord": "timothyc.",

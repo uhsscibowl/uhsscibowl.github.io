@@ -66,7 +66,7 @@ Required form of short answers:
 - Answers are exact unless the question asks for rounding or an approximation: a decimal approximation of an exact value (2.02 for 10 sqrt(2)/7) is never an accept."""
 
 QUESTION_FIELDS = ('"level" (HS or MS), "type", "subject" (may be custom), "subcategory", "kind" (MC, SA, IDENTIFY, '
-                   'ORDER or VISUAL), "stem", "options" (MC choices W to Z, or list items from item 1), "answer" (for IDENTIFY and ORDER, the selected item numbers followed by the items in parentheses), '
+                   'ORDER or VISUAL), "stem", "options" (MC choices W to Z, or list items from item 1), "answer" (for IDENTIFY and ORDER, the selected item numbers, then in square brackets each selected number with its item: a copy the site adds for you, not part of the written answer), '
                    '"accept", "reject", "notes", and for VISUAL "parts" (each with "label", "kind", "stem", "options", '
                    '"answer", "accept", "reject")')
 
@@ -112,7 +112,7 @@ Plain text addressed to the writer, LaTeX allowed, as long as the problems requi
 - A mechanical slip (a typo, punctuation, capitalization, LaTeX, formatting): give only the fix, as one short instruction: "Remove the asterisk at the beginning of the question." Never name the convention or standard it breaks, and never explain why it matters.
 - Give each fix once: no alternatives ("either ... or ..."), no reminders, no praise, summary, lists or headings, no conclusions such as whether the question can be used. Never say what is correct, what was checked, or why the key is right.
 - Refer to MC choices as W, X, Y and Z (never A to D) and to list items by number. Never mention field or key names ("stem", "options"): say "the question", "choice X", "item 2", "the answer".
-- The site writes MC, IDENTIFY and ORDER answers itself, so their format is always right: never comment on it.
+- The site writes MC, IDENTIFY and ORDER answers itself, so their format is always right: never comment on it. The square brackets after an IDENTIFY or ORDER answer only copy the items for you (read guides included) and are not printed: never comment on them or anything inside them; judge the items where they stand in the list.
 - Empty if there is nothing to fix (not "None").
 If "answer" is empty, say only that the answer is missing; your answer goes in "answer", and the feedback must not describe an answer as given, correct or conforming.
 

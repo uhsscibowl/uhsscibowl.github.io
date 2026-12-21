@@ -157,14 +157,17 @@ const MESSAGES = {
   published: "Published", need_captain: "Captain needed", taken: "Username taken", bad_username: "Invalid username",
   bad_discord: "Invalid Discord", bad_grade: "Invalid grade", usernames: "Check usernames", limit: "Limit reached",
   too_large: "Too large", bad_image: "Invalid image", bad_zip: "Invalid ZIP", latex_failed: "Compile failed",
-  budget: "AI budget resets at midnight", minute: "One check per minute", visual: "Not available for visual bonuses",
-  exhausted: "AI unavailable", review_mine: "One review per day", review_site: "Reviews resume at midnight",
+  budget: "AI budget resets at midnight", minute: (e) => (e?.detail?.wait ? `Wait ${e.detail.wait}s` : "Wait"), visual: "Not available for visual bonuses",
+  exhausted: "AI unavailable", review_mine: (e) => (e?.detail?.daily ? `${e.detail.daily} reviews per day` : "Limit reached"), review_site: "Reviews resume at midnight",
   running: "Already running", gone: "Question gone", self: "Not yourself", not_empty: "Not empty", not_deleted: "Delete first",
-  has_people: "Has members", no_school: "No school", conflict: "Already exists", offline: "Offline", empty: "Empty question",
+  has_people: "Has members", no_school: "No school", conflict: "Already exists", offline: "Offline", empty: "Empty question", unfinished: "Unfinished", bad_initials: "Invalid initials",
   community: "Community packet", demo: "", bad_question: "Invalid question", db_error: "Server error", nothing: "Nothing selected",
   dump: "Dump packet", stale: "Changed since", loading: "Still loading",
 };
-export function errText(e) { return MESSAGES[e?.code] || (e?.status >= 500 ? "Server error" : "Failed"); }
+export function errText(e) {
+  const m = MESSAGES[e?.code];
+  return (typeof m === "function" ? m(e) : m) || (e?.status >= 500 ? "Server error" : "Failed");
+}
 const SERVER = new Set(["db_error", "server_error", "latex_failed", "ai_failed", "failed", "code_collision"]);
 /** An error popup: what did not happen, what to do about it, and the error code to quote (also in the Modal logs).
  *  `fix` adds a way out (the import window passes its external-AI route for AI errors). */

@@ -31,7 +31,7 @@ At the right end of each row:
 
 All AI use is optional, and it's for when your captain gets really lazy one week. You can still publish packets and do everything without clicking the AI button.
 
-Drag rows to reorder them. A thin amber line between two rows warns about the order, for example two toss-ups in a row, or a toss-up and bonus on different subjects. `shift`-click selects a range of questions, and `ctrl`-click picks out several individually. Drag any one of the selected questions and the rest come along.
+Drag rows to reorder them. A thin amber line between two rows warns about the order, for example two toss-ups in a row, or a toss-up and bonus on different subjects. `shift`-click selects a range of questions, and `ctrl`-click picks out several individually. Drag any one of the selected questions and the rest come along: the row you drag shows how many there are and the first and last of them. Escape clears the selection.
 
 ### The question
 
@@ -71,7 +71,7 @@ Little amber pills appear under a question when something doesn't follow the usu
 
 ### Saving
 
-Nothing is saved until you press **Save** or Ctrl+S. Delete removes the selected questions (after asking), and right-clicking a question in the list opens its menu. Ctrl+Z right after clicking a <i class="fa-solid fa-bolt"></i> pill takes that fix back. An amber dot in a question's circle means it has unsaved changes; <i class="fa-solid fa-rotate-left"></i> next to **Unsaved changes** lets you throw away the changes to one question, or all of them. If someone else saved the same question after you opened it, the question tells you. **Overwrite** keeps your version and **Reload** takes theirs. Either way, check that nothing important got lost.
+Nothing is saved until you press **Save** or Ctrl+S. Delete removes the selected questions (after asking), and right-clicking a question in the list opens its menu. Right-click one of several selected questions and the menu works on all of them (copying, the AI prompt, moving and deleting); right-click a question outside the selection and the selection moves to it. Ctrl+Z right after clicking a <i class="fa-solid fa-bolt"></i> pill takes that fix back. An amber dot in a question's circle means it has unsaved changes; <i class="fa-solid fa-rotate-left"></i> next to **Unsaved changes** lets you throw away the changes to one question, or all of them. If someone else saved the same question after you opened it, the question tells you. **Overwrite** keeps your version and **Reload** takes theirs. Either way, check that nothing important got lost.
 
 
 ### Without internet
@@ -94,9 +94,11 @@ The chitin question below has already been checked. Here's what each piece means
 
 <div data-demo="editor" data-q="1"></div>
 
-You can check one question a minute, with a daily allowance. The ring on the button shows how much of today's allowance is left; when it runs out, the button can still try Gemma, a free AI that is often too busy to answer (try again a little later if it fails), and the allowance resets at midnight Pacific time. If you edit a question after checking it, the old result greys out until you check again.
+The AI only checks finished questions, since it never writes anything for you: the question, the answer, and every choice or item need text first (otherwise the button shakes and outlines what's empty). You can check one question every 15 seconds, with a daily allowance. The ring on the button shows how much of today's allowance is left; when it runs out, the button can still try Gemma, a free AI that is often too busy to answer (try again a little later if it fails), and the allowance resets at midnight Pacific time. If you edit a question after checking it, the old result greys out until you check again.
 
 ## Moving questions
+
+**Move to**, in a question's menu (<i class="fa-solid fa-ellipsis"></i> or right-click), puts the question, or all the selected ones, before or after any question of this packet or of another packet you can edit. A move within the packet counts as an unsaved change, like dragging; a move to another packet happens at once, so save first.
 
 **Move** under the list opens every other packet you can edit. Drag a saved question out of the list and drop it onto one to move it there; the list opens by itself once you drag out.
 
@@ -150,7 +152,7 @@ Here's what the first page of a PDF looks like:
 
 Before downloading, the window lists anything that looks off. In the sample packet you'd see <i class="fa-solid fa-file"></i> `2`, meaning two empty slots (they're left out of the PDF), and <span class="badge"></span> `8`, meaning eight questions that haven't been AI-checked, or changed since. Neither stops the download; they're there so you can decide. A heading reading "Invalid packet order" lists questions in the wrong order, like two toss-ups in a row.
 
-<i class="fa-solid fa-gear"></i> changes the PDF's look for one download: the logo, fonts, colors, and what to print (captains' Discord names, question IDs, the date, the packet's difficulty and tags). Turning off **Answers** makes a copy for players, with only the questions. <i class="fa-solid fa-thumbtack"></i> makes those choices your usual ones, and **Reset to default** goes back to the site's. A published packet's PDF is made once, when it's published, so it downloads right away (unless you change a setting for that download).
+<i class="fa-solid fa-gear"></i> changes the PDF's look for one download: the logo, fonts, colors, and what to print (captains' Discord names, question IDs, the date, the packet's difficulty and tags, each question's subcategory, and its author's username or initials). Turning off **Answers** makes a copy for players, with only the questions. <i class="fa-solid fa-thumbtack"></i> makes those choices your usual ones, and **Reset to default** goes back to the site's. A published packet's PDF is made once, when it's published, so it downloads right away (unless you change a setting for that download).
 
 On the shelf, tick packets (or press Ctrl+A, or <i class="fa-solid fa-check-double"></i>, to pick every packet shown) to download several at once. Picking a tag first narrows it down: everything tagged **#practice** in one go.
 
@@ -183,7 +185,7 @@ How many questions each person wrote, by subject, for this week, month or season
 
 ## Settings
 
-Your usual PDF choices: a logo, a line of text under the title, the font (each button shows it), the size, the paper, the toss-up and bonus colors, and whether to show the captains' Discord names, color, question IDs and the date. <i class="fa-solid fa-arrow-rotate-left"></i> puts everything back the way it started. **Lint** turns the amber pills in the editor on and off.
+Your usual PDF choices: a logo, a line of text under the title, the font (each button shows it), the size, the paper, the toss-up and bonus colors, and whether to show the captains' Discord names, color, question IDs, the date, subcategories (questions without one just show their subject), and authors: <i class="fa-solid fa-user-slash"></i> none, <i class="fa-solid fa-user"></i> usernames or <i class="fa-solid fa-signature"></i> initials. <i class="fa-solid fa-arrow-rotate-left"></i> puts everything back the way it started. **Lint** turns the amber pills in the editor on and off.
 
 <div data-demo="settings"></div>
 
@@ -237,7 +239,7 @@ Suggestions appear on each question with the old and new text side by side. Anyo
 
 ### Your team
 
-**People** lists your school. To add students, type their usernames (3–10 lowercase letters, one per line), pick a grade, and press <i class="fa-solid fa-plus"></i>. Each new code is shown only once, so copy it or download the CSV before closing. The icons on each student's row rename them, give them a new code, make them a captain, remove them from your school, or delete them; tick several students to do it to all of them at once. Deleted students can be brought back from the bottom of the page with a new code, or erased for good with <i class="fa-solid fa-eraser"></i>. The **join code** at the top lets students make their own accounts: share it with your team, and <i class="fa-solid fa-arrows-rotate"></i> replaces it if it gets passed around too far. Grades go up by one every July 1, and **unc** removes everyone who has graduated.
+**People** lists your school. To add students, type their usernames (3–10 lowercase letters, one per line), pick a grade, and press <i class="fa-solid fa-plus"></i>. Each new code is shown only once, so copy it or download the CSV before closing. The icons on each student's row rename them, give them a new code, make them a captain, remove them from your school, or delete them; tick several students to do it to all of them at once. Deleted students can be brought back from the bottom of the page with a new code, or erased for good with <i class="fa-solid fa-eraser"></i>. The **join code** at the top lets students make their own accounts: share it with your team, and <i class="fa-solid fa-arrows-rotate"></i> replaces it if it gets passed around too far. Grades go up by one every July 1, and **unc** removes everyone who has graduated. Captains also set everyone's **initials** (one to three letters, accents allowed, no periods), which PDFs can print instead of usernames; anyone without initials shows as NA.
 
 <div data-demo="people"></div>
 

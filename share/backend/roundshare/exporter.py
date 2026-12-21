@@ -23,6 +23,7 @@ EXTRA = ["author", "difficulty", "neg_bait", "check"]
 FONTS = [f"{fam}{n}" for fam in ("serif", "sans") for n in range(1, 6)]
 DEFAULT_SETTINGS = dict(logo=None, discord=True, toptext="", font="serif1", size=11, paper="white",
                         greyscale=False, ids=False, date=False, difficulty=False, tags=False, answers=True,
+                        authors="none", subcategories=True,
                         color1="674EA7", color2="0B5394")
 hooks = {"compile": None}   # app.py: run LaTeX in the TeX image (tex_compile.remote)
 
@@ -33,8 +34,9 @@ def clean_settings(s):
     s["size"] = 12 if str(s["size"]) == "12" else 11
     s["paper"] = "cream" if s["paper"] == "cream" else "white"
     s["toptext"] = str(s["toptext"] or "").replace("\n", " ")[:300]
-    for k in ("discord", "greyscale", "ids", "date", "difficulty", "tags", "answers"):
+    for k in ("discord", "greyscale", "ids", "date", "difficulty", "tags", "answers", "subcategories"):
         s[k] = bool(s[k])
+    s["authors"] = s["authors"] if s["authors"] in ("none", "usernames", "initials") else "none"
     s["logo"] = s["logo"] if isinstance(s["logo"], int) else None
     for k in ("color1", "color2"):
         c = str(s[k] or "").lstrip("#").upper()
@@ -55,7 +57,7 @@ def load_packets(db, pkts):
         return pkts
     ids = [p["id"] for p in pkts]
     marks = ",".join("?" * len(ids))
-    rows = db.all(f"SELECT q.*, a.username AS author_name FROM questions q LEFT JOIN people a ON a.id = q.author_id "
+    rows = db.all(f"SELECT q.*, a.username AS author_name, a.initials AS author_initials FROM questions q LEFT JOIN people a ON a.id = q.author_id "
                   f"WHERE q.packet_id IN ({marks}) ORDER BY q.packet_id, q.position", *ids)
     by = {p["id"]: p for p in pkts}
     for p in pkts:
@@ -64,6 +66,7 @@ def load_packets(db, pkts):
         q = from_row(r)
         q["check"] = check_info(r)
         q["author_name"] = r["author_name"] or ""
+        q["author_initials"] = r["author_initials"] or ""
         by[r["packet_id"]]["questions"].append(q)
     schools = {p["school_id"] for p in pkts}
     caps = db.all(f"SELECT school_id, discord FROM people WHERE role = 'captain' AND deleted_at IS NULL AND discord IS NOT NULL "
@@ -78,7 +81,8 @@ def load_packets(db, pkts):
 
 def packet_content_hash(p):
     return sha256(canon([{k: q.get(k) for k in ("id", "type", "subject", "subcategory", "kind", "stem", "options",
-                                                 "answer", "answer_text", "accept", "reject", "notes", "image", "parts")}
+                                                 "answer", "answer_text", "accept", "reject", "notes", "image", "parts",
+                                                 "author_name", "author_initials")}
                          for q in p["questions"]] + [p["name"], p["level"], p.get("difficulty"), p.get("print_difficulty"),
                                                      p.get("school_name"), p.get("tags")]))[:20]
 
@@ -113,7 +117,7 @@ def build_rows(pkts):
                          "format": "Multiple Choice" if q["kind"] == "MC" else "Short Answer",
                          "question": question, "w": w, "x": x, "y": y, "z": z, "answer": answer, "accept": accept,
                          "reject": reject, "notes": q["notes"], "subcategory": q["subcategory"], "image": img,
-                         "author": q.get("author_name", ""),
+                         "author": q.get("author_name", ""), "author_initials": q.get("author_initials", ""),
                          "difficulty": (chk or {}).get("difficulty") or "" if chk else "",
                          "neg_bait": ("" if not chk or chk.get("neg_bait") is None or q["type"] != "TOSS-UP"
                                       else f"{chk['neg_bait']:.2f}"),
@@ -139,7 +143,7 @@ def warnings_for(pkts):
 
 def csv_bytes(rows):
     buf = io.StringIO()
-    wr = csv.DictWriter(buf, fieldnames=SB.COLUMNS + EXTRA, restval="", lineterminator="\n")
+    wr = csv.DictWriter(buf, fieldnames=SB.COLUMNS + EXTRA, restval="", extrasaction="ignore", lineterminator="\n")
     wr.writeheader()
     wr.writerows(rows)
     return buf.getvalue().encode("utf-8")
@@ -266,6 +270,13 @@ def write_project(db, folder, pkts, s):
     Returns {round: packet}."""
     rows, images, rounds = build_rows(pkts)
     std = [{k: r[k] for k in SB.COLUMNS} for r in rows]
+    for st, r in zip(std, rows):   # the PDF settings "Subcategories" and "Authors" (usernames, or initials: "NA" if unset)
+        if not s.get("subcategories", True):
+            st["subcategory"] = ""
+        if s.get("authors") == "usernames":
+            st["author"] = r["author"]
+        elif s.get("authors") == "initials":
+            st["author"] = r["author_initials"] or "NA"
     titles = {rnd: p["school_name"] for rnd, p in rounds.items()}
     contacts = {rnd: p["contacts"] for rnd, p in rounds.items() if p["contacts"]}
     # the packet's difficulty prints when the PDF setting "Show difficulty" is on

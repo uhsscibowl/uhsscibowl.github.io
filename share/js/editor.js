@@ -109,10 +109,24 @@ export class Editor {
       this.mounted = true;
       document.addEventListener("keydown", this.onKey);
       window.addEventListener("beforeunload", this.beforeUnload);
+      // the rail fits the window below wherever it starts, so its buttons are never below the fold
+      this.fitRail = () => {
+        const box = this.rail?.closest(".rail");
+        if (!box || !box.isConnected) return;
+        if (getComputedStyle(box).position !== "sticky") { box.style.maxHeight = ""; return; }
+        box.style.maxHeight = `${Math.max(240, window.innerHeight - Math.max(10, box.getBoundingClientRect().top) - 10)}px`;
+      };
+      window.addEventListener("scroll", this.fitRail, { passive: true });
+      window.addEventListener("resize", this.fitRail);
+      this.railRO = new ResizeObserver(() => this.fitRail());   // the review box above it opening or closing
+      this.railRO.observe(document.body);
       setLeaveGuard(async () => {
         if (this.dirty() && !(await this.leaveDialog())) return false;
         document.removeEventListener("keydown", this.onKey);
         window.removeEventListener("beforeunload", this.beforeUnload);
+        window.removeEventListener("scroll", this.fitRail);
+        window.removeEventListener("resize", this.fitRail);
+        this.railRO?.disconnect();
         Object.values(this.streams).forEach((a) => a.abort());
         return true;
       });
@@ -154,6 +168,7 @@ export class Editor {
     this.drawRail();
     this.drawCard();
     this.status();
+    requestAnimationFrame(() => this.fitRail?.());
   }
 
   topbar() {
@@ -341,7 +356,14 @@ export class Editor {
       return h("li" + (q.type === "BONUS" ? ".bonus" : "") + (q.id === this.cur ? ".on" : "") + (this.sel.has(q.id) ? ".sel" : "") ,
         { "data-id": q.id, onclick: (e) => this.pick(q.id, e),
           // right-click: the question's menu, with Delete
-          oncontextmenu: (e) => { e.preventDefault(); if (!this.sel.has(q.id)) this.pick(q.id); this.moreMenu(e.currentTarget, this.qs.find((x) => x.id === q.id), true); } },
+          oncontextmenu: (e) => {
+            e.preventDefault();
+            const inSel = this.sel.size ? this.sel.has(q.id) : q.id === this.cur;
+            if (!inSel) this.pick(q.id);
+            // pick() redraws the rail: anchor the menu to the new row, under the question
+            const li = this.rail.querySelector(`li[data-id="${q.id}"]`) || e.currentTarget;
+            this.moreMenu(li, this.qs.find((x) => x.id === q.id), true, inSel ? this.selection() : [q.id]);
+          } },
         h("span.pill.sm." + (q.type === "TOSS-UP" ? "tu" : "b"), { title: q.subject }, q.type === "TOSS-UP" ? "TU" : q.kind === "VISUAL" ? "VB" : "B"),
         bin ? h("span.num.when", { title: q.deleted_at ? ptTime(q.deleted_at) : null }, q.deleted_at ? ago(q.deleted_at) : "")
           : h("span.num", dump ? SHORT[q.subject] || "" : nums[i],
@@ -353,7 +375,8 @@ export class Editor {
         q._conflict || q._locked ? h("span", { title: "Problem", style: { color: "var(--red)" } }, icon("circle-exclamation"))
           : h("span"));
     }));
-    if (this.editable && window.Sortable && !this.sortable) {
+    if (this.editable && window.Sortable && this.sortable?.el !== this.rail) {
+      this.sortable?.destroy();
       this.sortable = sortable(this.rail, {
         group: { name: "q", pull: true, put: false }, filter: ".empty-rail",
         onStart: (ev) => {
@@ -362,8 +385,7 @@ export class Editor {
           const moving = this.dragIds(ev.item.dataset.id);
           if (moving.length > 1) {
             for (const li of this.rail.children) if (li !== ev.item && moving.includes(li.dataset.id)) li.classList.add("drag-hidden");
-            ev.item.classList.add("drag-stack");
-            ev.item.append(h("span.pill.sm.stack", { title: `${moving.length} questions` }, String(moving.length)));
+            this.stackRow(ev.item, moving);
           }
           this.dragWatch(true);
         },
@@ -386,6 +408,29 @@ export class Editor {
         },
       });
     }
+  }
+
+  /** The dragged row of a multi-question drag: the count in the number's place, first ↔ last, and the least-ready status.
+   *  The floating copy (made by Sortable, sometimes before this runs) gets the same content. */
+  stackRow(li, ids) {
+    const nums = numbers(this.qs);
+    const qs = ids.map((id) => this.qs.find((q) => q.id === id)).filter(Boolean);
+    const short = (q) => `${q.type === "TOSS-UP" ? "TU" : "B"}${nums[this.qs.indexOf(q)]}`;
+    const rank = (q) => unfinished(q) ? 0 : !q.check?.verdict || this.stale(q) ? 2 : q.check.override ? 4
+      : { "Major Issues": 1, "Minor Issues": 3, Verified: 4 }[q.check.verdict] ?? 2;
+    const worst = qs.reduce((a, b) => (rank(b) < rank(a) ? b : a));
+    const badge = this.badge(worst);
+    badge.classList.remove("click"); badge.onclick = null;
+    const types = new Set(qs.map((q) => q.type));
+    const kids = () => [
+      h("span.pill.sm." + (types.size > 1 || types.has("TOSS-UP") ? "tu" : "b"), types.size > 1 ? "TU/B" : types.has("TOSS-UP") ? "TU" : "B"),
+      h("span.num", h("span.stackn", { title: `${qs.length} questions` }, String(qs.length))),
+      h("span.snip", `${short(qs[0])} ↔ ${short(qs[qs.length - 1])}`),
+      badge.cloneNode(true), h("span")];
+    li.classList.add("drag-stack");
+    li.replaceChildren(...kids());
+    const fix = () => { const fb = document.querySelector("li.sortable-fallback"); if (fb && !fb.dataset.stack) { fb.dataset.stack = "1"; fb.classList.add("drag-stack"); fb.replaceChildren(...kids()); } };
+    fix(); requestAnimationFrame(fix); setTimeout(fix, 60);
   }
 
   /** Rate every toss-up for neg-bait at once (the Decisions API); the numbers show on each toss-up. */
@@ -993,21 +1038,101 @@ export class Editor {
       (q.contributors || []).map((c) => h("span.pill.sm.ghost", { title: "Contributor" }, c.name)));
   }
 
-  moreMenu(anchor, q, withDelete = false) {
+  moreMenu(anchor, q, withDelete = false, ids = null) {
+    // several selected questions: every copy covers all of them, in packet order
+    const many = ids && ids.length > 1 ? this.qs.filter((x) => ids.includes(x.id)) : null;
+    const list = many || [q];
+    const nums = numbers(this.qs);
+    const num = (x) => nums[this.qs.indexOf(x)] || 1;
+    const item = (ic, text, fn) => h("button", { type: "button", onclick: async () => { closePop(); try { await fn(); } catch (e) { fail(e); } } }, icon(ic), text);
     popover(anchor, h("div.menu",
-      h("button", { type: "button", onclick: () => { closePop(); this.copyTex(q, "plain"); } }, icon("file-lines"), "Copy plain TeX"),
-      h("button", { type: "button", onclick: () => { closePop(); this.copyTex(q); } }, icon("copy"), "Copy fancy TeX"),
-      h("button", { type: "button", onclick: async () => {
-        closePop();
+      many ? h("div.menuhead", h("span.pill.sm", { title: `${many.length} questions` }, icon("layer-group"), " ", String(many.length))) : null,
+      item("file-lines", "Copy plain TeX", async () => {
+        if (!many) return this.copyTex(q, "plain");
+        const { plainTex } = await import("./markdown.js");
+        await copyText(list.map((x) => plainTex(x, num(x))).join("\n\n"));
+      }),
+      item("copy", "Copy fancy TeX", async () => {
+        if (!many) return this.copyTex(q);
+        const r = await api.post("/api/questions/snippet", { questions: list.map((x) => ({ question: x, num: num(x) })) });
+        await copyText(r.tex);
+      }),
+      item("paragraph", "Copy Markdown", async () => {
         const { questionMarkdown } = await import("./markdown.js");
-        await copyText(questionMarkdown(q, numbers(this.qs)[this.qs.indexOf(q)] || 1));
-      } }, icon("paragraph"), "Copy Markdown"),
-      h("button", { type: "button", onclick: async () => { closePop(); try { const r = await api.post("/api/questions/snippet", { question: q }); await navigator.clipboard.writeText(r.csv); toast("Copied", "ok"); } catch (e) { fail(e); } } },
-        icon("table"), "Copy CSV row"),
-      h("button", { type: "button", onclick: async () => { closePop(); try { await copyText((await api.post("/api/prompt", { kind: "check", question: q, level: this.p.level })).text); } catch (e) { fail(e); } } },
-        icon("robot"), "Copy AI prompt"),
-      this.editable && !q._locked ? h("button", { type: "button", onclick: () => { closePop(); this.resetQuestion(q); } }, icon("rotate-left"), "Reset question") : null,
-      withDelete && this.editable ? h("button", { type: "button", onclick: () => { closePop(); this.deleteSelected(); } }, icon("trash"), "Delete") : null));
+        await copyText(list.map((x) => questionMarkdown(x, num(x))).join("\n---\n\n"));
+      }),
+      item("table", many ? "Copy CSV rows" : "Copy CSV row", async () => {
+        const r = many ? await api.post("/api/questions/snippet", { questions: list.map((x) => ({ question: x, num: num(x) })) })
+          : await api.post("/api/questions/snippet", { question: q });
+        await copyText(r.csv);
+      }),
+      item("robot", "Copy AI prompt", async () => {
+        await copyText((await api.post("/api/prompt", many ? { kind: "check", questions: list, level: this.p.level } : { kind: "check", question: q, level: this.p.level })).text);
+      }),
+      this.editable && !q._locked && !many ? item("rotate-left", "Reset question", () => this.resetQuestion(q)) : null,
+      this.editable ? item("arrow-right-to-bracket", "Move to", () => this.moveDialog(list.map((x) => x.id))) : null,
+      withDelete && this.editable ? item("trash", "Delete", () => this.deleteSelected()) : null));
+  }
+
+  /** Move to: before or after a question of this packet (an unsaved reorder, like dragging) or of another packet
+   *  (moved at once; saved questions only), or into a packet without order (Dump, Deleted). */
+  async moveDialog(ids) {
+    const moving = this.qs.filter((q) => ids.includes(q.id));
+    if (!moving.length) return;
+    let targets = [];
+    try { targets = await this.targets(); } catch (e) { fail(e); }
+    const packets = [{ id: this.p.id, name: this.p.name, kind: this.p.kind, school_name: this.p.school_name, here: true }, ...targets];
+    let target = packets[0], where = "after", anchor = null, theirs = null;
+    const posBox = h("div.col");
+    const sel = h("select.box", { title: "Packet", style: { width: "100%" }, onchange: async () => { target = packets[Number(sel.value)]; await drawPos(); } },
+      packets.map((t, i) => h("option", { value: i }, t.here ? t.name : `${t.name} (${t.school_name})`)));
+    const drawPos = async () => {
+      anchor = null;
+      if (target.kind === "dump" || target.kind === "deleted") { clear(posBox); return; }
+      let qs;
+      if (target.here) qs = this.qs.filter((q) => !ids.includes(q.id));
+      else {
+        clear(posBox, h("span.bigspin.sm", h("i.fa-solid.fa-spinner")));
+        try { theirs = (await api.get(`/api/packets/${target.id}`)).questions; } catch (e) { fail(e); theirs = []; }
+        qs = theirs;
+      }
+      if (!qs.length) { clear(posBox); return; }
+      const nums = numbers(qs);
+      anchor = qs[qs.length - 1].id;
+      const qsel = h("select.box", { title: "Question", style: { width: "100%" }, onchange: (e) => (anchor = e.target.value) },
+        qs.map((q, i) => h("option", { value: q.id, selected: q.id === anchor },
+          `${q.type === "TOSS-UP" ? "TU" : "B"}${nums[i]} ${SHORT[q.subject] || q.subject}  ${(q.stem || "").replace(/\$[^$]*\$/g, "…").slice(0, 50)}`)));
+      clear(posBox, seg([{ value: "before", label: "Before" }, { value: "after", label: "After" }], where, (v) => (where = v), "sm"), qsel);
+    };
+    const go = btn("btn solid", "arrow-right-to-bracket", "Move", null, async () => {
+      if (target.here) {
+        if (!anchor) { d.close(); return; }
+        const rest = this.qs.filter((q) => !ids.includes(q.id));
+        const at = rest.findIndex((q) => q.id === anchor) + (where === "after" ? 1 : 0);
+        rest.splice(at, 0, ...moving);
+        this.qs = rest;
+        d.close();
+        this.drawRail(); this.status();
+        return;
+      }
+      if (moving.some((q) => this.isDirty(q))) { shake(go); toast("Save first", "warn"); return; }
+      try {
+        await api.post("/api/questions/move", { ids, packet_id: target.id, ...(anchor ? { [where]: anchor } : {}) });
+        d.close();
+        this.qs = this.qs.filter((q) => !ids.includes(q.id));
+        this.loadedOrder = this.qs.filter((q) => q.version != null).map((q) => q.id).join(",");
+        this.sel.clear();
+        if (ids.includes(this.cur)) this.cur = this.qs[0]?.id || null;
+        toast(`Moved to ${target.name}`, "ok");
+        this.drawRail(); this.drawCard(); this.status();
+      } catch (e) { fail(e); }
+    });
+    const nums = numbers(this.qs);
+    const d = dialog(h("h2", icon("arrow-right-to-bracket"), " Move to"),
+      h("div.row", moving.slice(0, 12).map((q) => h("span.pill.sm", `${q.type === "TOSS-UP" ? "TU" : "B"}${nums[this.qs.indexOf(q)]}`)), moving.length > 12 ? h("span.pill.sm", `+${moving.length - 12}`) : null),
+      h("div.col.movedlg", sel, posBox),
+      h("div.actions", h("span.grow"), btn("btn icon", "xmark", null, "Cancel", () => d.close()), go));
+    await drawPos();
   }
 
   /** Empty the question (its type and subject stay); like any edit, it takes effect on Save. */
@@ -1299,11 +1424,12 @@ export class Editor {
     let title = "Check (Ctrl+Enter)", disabled = false, ic = icon("wand-magic-sparkles");
     if (this.streams[q.id] || q.checking) { disabled = true; ic = h("span.pulse.ai"); title = "Checking"; }
     else if (this.isDirty(q)) { disabled = true; title = "Save before checking"; }
+    else if (unfinished(q)) { title = "Unfinished"; }
     // over budget: Gemma may still answer (it is often busy), so the button stays usable and says so
     else if (b.reason === "budget" && b.gemma) { title = "Try Gemma"; }
     else if (b.reason === "budget") { disabled = true; ic = icon("clock"); title = "AI budget resets at midnight"; }
     else if (b.reason === "minute") {
-      disabled = true; title = "One check per minute";
+      disabled = true; title = "Wait";
       // re-enable the moment the minute is up (if the server still says wait, the next try just waits a little longer)
       if (!this.minuteTimer && b.wait) {
         this.minuteTimer = setTimeout(() => {
@@ -1322,7 +1448,25 @@ export class Editor {
 
   async startCheck(q) {
     if (this.checkBtn?.disabled) return;
+    if (unfinished(q)) { shake(this.checkBtn, this.missingFields(q)); return; }
     this.watchCheck(q, "POST");
+  }
+
+  /** The card's fields that keep a question unfinished (empty question, choices, items or answer). */
+  missingFields(q) {
+    const paths = [];
+    const one = (x, base) => {
+      if (!x.stem.trim()) paths.push([...base, "stem"]);
+      if (x.kind === "SA" && !x.answer.trim()) paths.push([...base, "answer"]);
+      if (["MC", "IDENTIFY", "ORDER"].includes(x.kind)) x.options.forEach((o, i) => { if (!o.trim()) paths.push([...base, "options", i]); });
+    };
+    if (q.kind === "VISUAL") q.parts.forEach((p, i) => one(p, ["parts", i])); else one(q, []);
+    if (q.kind === "VISUAL" && !q.stem.trim()) paths.push(["stem"]);
+    const els = paths.map((p) => this.main.querySelector(`[data-path='${JSON.stringify(p)}']`)).filter(Boolean);
+    if (q.kind === "VISUAL" && !q.image) els.push(this.main.querySelector(".imgbox, .drop"));
+    // an MC with no letter chosen, or an empty list: its choices
+    if (!els.length) els.push(...this.main.querySelectorAll(".items"));
+    return els;
   }
 
   async watchCheck(q, method) {
@@ -1841,6 +1985,9 @@ export class Editor {
       const q = this.qs.find((x) => x.id === u.id);
       if (q) { Object.assign(q, structuredClone(u.before)); this.changed(true); this.drawCard(); }
       this.undoFresh = this.undo.length > 0;
+    }
+    else if (e.key === "Escape" && this.sel.size && !typing && !document.querySelector("dialog[open]")) {
+      e.preventDefault(); this.sel.clear(); this.drawRail();
     }
     // Delete removes the selected questions (after asking), when not typing
     else if (e.key === "Delete" && !typing && !document.querySelector("dialog[open]") && this.editable) {
