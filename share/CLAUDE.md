@@ -116,7 +116,8 @@ share/
   their working (`check_dispute`), and if both do the answer suggestion is dropped and the verdict becomes Minor Issues.
   IDENTIFY/ORDER answers reach the AI with their items spelled out in the answer itself (`ai.answer_items`); feedback
   states scientific problems first and gives only the fix for mechanical slips (`prompts.CHECK`). An override keeps the
-  verdict readable, with a green mark that takes it back.
+  verdict readable ("Major Issues (Overridden)"), with a green mark that takes it back. Managers can always edit their
+  packets (a student's packet lists only the student).
 * Packet review (Gemini 4 Hydrogen): the captain sets each kind of change (prompts.CAPS) to off, suggest or apply,
   plus their own instructions; the prompt is built from those choices. "Apply" edits are written at once (originals
   kept in the review, downloadable as CSV); suggestions wait for anyone with edit access to accept or reject them.
@@ -133,7 +134,10 @@ share/
   line). Copy prompt builds the parse prompt from the import window's AI Options (`prompts.parse_prompt`): with any
   kind of change on, the reply is an object with "changes" (suggestions, accepted or rejected in the import window like
   a review) and "applied" (made, with the old values). Create packet per round takes rounds from a CSV's round column,
-  a ZIP, or the round headings an AI finds; AI feedback reviews every new packet.
+  a ZIP, or the round headings an AI finds; AI feedback reviews every new packet. Authors come in too (captains): a CSV's
+  author column or an AI-found "author" (clearly marked in the source); unknown usernames are settled in one window
+  (existing person, new student deduplicated by username with a codes download, or none; `/api/people/lookup`), and the
+  commit takes `author_id` per row. If Hydrogen can't be had, the import job falls back to the fast models.
 * Sort (`Editor.sortDialog`, also used after a merge): sequence or random, Shuffle (within each subject), fill gaps,
   delete blanks, a number of pairs to reach with blank pairs; the result is computed in the browser and previewed (with
   a per-subject count and blanks) before it is applied. Big reorders renumber positions (`Editor.positions`).
@@ -145,7 +149,7 @@ share/
   (a toss-up rated only that way has a check with just neg-bait). The × on a check (`/clear-ai`) or a packet review
   (`DELETE /api/reviews/{id}`) closes it for everyone who can edit: everything it said is erased.
 * Deleted questions move to their school's **Deleted** packet (`packets.kind = 'deleted'`, made on first use, captains
-  only; `questions.deleted_at`), newest first with the date; moving one out restores it (and drops its tombstone), deleting
+  only; `questions.deleted_at`), newest first with how long ago ("3d"); blank questions are not kept (deleting them is for good); moving one out restores it (and drops its tombstone), deleting
   it there is for good. Deleting a packet sends its non-empty questions there too. Leaderboard and search skip them.
 * Export: CSV (standard columns + author, difficulty, neg_bait, check), plain TeX (one standard LaTeX document,
   `exporter.plain_tex_document`), Markdown (made in the browser by `js/markdown.js`), TeX ZIP (`Main.tex` + class +
@@ -234,7 +238,7 @@ share/
 `Shuffle choices so answer isn't predictable` · `Change values of numerical choices` · `Fix wrong or missing answers` · `Add or fix moderator notes` ·
 `Set aside unsalvageable questions` · `Estimate packet/question difficulty` · `Copy AI prompt` · `Reset question?` · `Delete permanently?` ·
 `Still loading` · `Prompt ({time})` · `Put fractions in math mode` · `Empty read guide` · `Lowercase start` · `Saved to this device` ·
-`Replace blanks` · `Shuffle again` · `Unsaved changes` (leave window) · `{n} blank`. Style: no articles, "e.g.,", Oxford commas.
+`Replace blanks` · `Shuffle again` · `{verdict} (Overridden)` · `Existing person` · `New person` · `Unsaved changes` (leave window) · `{n} blank`. Style: no articles, "e.g.,", Oxford commas.
 
 ## Working on it
 

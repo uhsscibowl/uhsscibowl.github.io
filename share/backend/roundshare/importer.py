@@ -162,7 +162,8 @@ def rows_to_staged(rows):
     for r in rows:
         q, flags = row_to_question(r)
         out.append({"q": q, "flags": flags, "round": r.get("round", ""), "set": r.get("set", ""),
-                    "level": r.get("level", ""), "image_path": r.get("image", "").strip(), "id": r.get("id", "").strip()})
+                    "level": r.get("level", ""), "image_path": r.get("image", "").strip(), "id": r.get("id", "").strip(),
+                    "author": (r.get("author") or "").strip().lower()})
     return out
 
 
@@ -425,6 +426,8 @@ def ai_rows(items):
             continue
         flags = [f for f in (a.get("flags") or []) if isinstance(f, str)]
         rnd = a.get("round")
+        who = a.get("author")
         out.append({"q": q, "flags": flags, "raw": "", "needs_ai": False, "ai": True,
+                    "author": str(who).strip().lower()[:40] if isinstance(who, str) and who.strip() else "",
                     "round": str(rnd).strip()[:60] if isinstance(rnd, (str, int)) and str(rnd).strip() else ""})
     return out

@@ -343,7 +343,7 @@ export class Editor {
           // right-click: the question's menu, with Delete
           oncontextmenu: (e) => { e.preventDefault(); if (!this.sel.has(q.id)) this.pick(q.id); this.moreMenu(e.currentTarget, this.qs.find((x) => x.id === q.id), true); } },
         h("span.pill.sm." + (q.type === "TOSS-UP" ? "tu" : "b"), { title: q.subject }, q.type === "TOSS-UP" ? "TU" : q.kind === "VISUAL" ? "VB" : "B"),
-        bin ? h("span.num.when", { title: q.deleted_at ? ptTime(q.deleted_at) : null }, q.deleted_at ? shortDate(q.deleted_at) : "")
+        bin ? h("span.num.when", { title: q.deleted_at ? ptTime(q.deleted_at) : null }, q.deleted_at ? ago(q.deleted_at) : "")
           : h("span.num", dump ? SHORT[q.subject] || "" : nums[i],
           // a packet-order problem: a red star with the problem as its tooltip; a click offers fixes
           probs[i] ? h("button.star", { type: "button", title: probs[i].map((p) => p.text).join("\n"),
@@ -443,7 +443,7 @@ export class Editor {
     if (this.streams[q.id] || q.checking) return h("span.badge.spin", { title: "Checking" });
     if (unfinished(q)) return h("span.badge.major", { title: "Unfinished" }, "–");
     if (!q.check || !q.check.verdict || this.stale(q)) return h("span.badge", { title: "Unchecked" });
-    if (q.check.override) return h("span.badge.verified", { title: "Override" });
+    if (q.check.override) return h("span.badge.verified", { title: `${q.check.verdict} (Overridden)` });
     const [cls, mark] = VERDICT[q.check.verdict];
     const can = q.check.verdict !== "Verified" && this.editable && !this.isDirty(q) && q.version != null;
     return h("span.badge." + cls + (can ? ".click" : ""), { title: q.check.verdict, onclick: can ? (e) => { e.stopPropagation(); this.override(q); } : null }, mark);
@@ -1391,7 +1391,7 @@ export class Editor {
       c.also_accept?.length ? "+ " + c.also_accept.join("; ") : ""].filter(Boolean).join("\n\n"))) : null;
     const canOverride = !live && c?.verdict && c.verdict !== "Verified" && !c.override && !this.stale(q) && this.editable && !this.isDirty(q);
     const verdict = v ? [h("span.pill." + v[2] + (canOverride ? ".click" : ""),
-      { title: canOverride ? "Override" : null, onclick: canOverride ? () => this.override(q) : null }, c.verdict),
+      { title: canOverride ? "Override" : null, onclick: canOverride ? () => this.override(q) : null }, c.override ? `${c.verdict} (Overridden)` : c.verdict),
     // overridden: a green mark next to the verdict; clicking it takes the override back
     c.override ? h("button.pill.sm.ok", { type: "button", title: "Override", onclick: this.editable ? () => this.override(q, true) : null }, icon("check")) : null] : null;
     // the model pill opens the exact prompt that was sent
@@ -1878,7 +1878,14 @@ function ring(left) {
 }
 
 
-/** "12/18" (Pacific time), for the Deleted packet's list. */
+/** How long ago, as short as possible ("now", "5m", "3h", "2d", "6w", "1y"), for the Deleted packet's list. */
+function ago(iso) {
+  const s = Math.max(0, (Date.now() - new Date(iso)) / 1000);
+  return s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : s < 86400 * 14 ? `${Math.floor(s / 86400)}d`
+    : s < 86400 * 365 ? `${Math.floor(s / 604800)}w` : `${Math.floor(s / 31536000)}y`;
+}
+
+/** "12/18" (Pacific time). */
 function shortDate(iso) {
   return new Date(iso).toLocaleDateString("en-US", { month: "numeric", day: "numeric", timeZone: "America/Los_Angeles" });
 }

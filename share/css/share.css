@@ -537,3 +537,9 @@ ol.preview .snip.empty { height: 1em; border: 1.5px dashed var(--grey); border-r
 .officon { position: relative; display: inline-grid; place-items: center; }
 .officon > i { grid-area: 1 / 1; }
 .officon > i + i { transform: scale(1.05); }
+/* the AI steps: a table, one column of same-width icons */
+table.steps { border-collapse: collapse; margin: 4px 0 8px; }
+table.steps td { padding: .3em .5em; vertical-align: middle; }
+table.steps td.ic { width: 1.6em; text-align: center; }
+table.steps tr.done { color: var(--ink-soft); }
+table.steps tr.now td:nth-child(2) { font-weight: 700; }

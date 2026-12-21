@@ -62,8 +62,9 @@ class Perms:
             if me.admin:
                 editor, manage = False, community
             else:
-                editor = community or self._hit(ed, me.id, me.school_id)
                 manage = (not community and me.captain and me.school_id == p["school_id"] and me.id in self.managers(p))
+                # those who manage a packet can always edit it (a student's packet lists only the student)
+                editor = community or self._hit(ed, me.id, me.school_id) or manage
             if me.admin:
                 view = True              # the admin sees every packet (read-only), for troubleshooting
             elif p["published_at"]:

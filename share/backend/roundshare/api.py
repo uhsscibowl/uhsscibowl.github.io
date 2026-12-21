@@ -952,6 +952,10 @@ def delete_questions(request: Request, data: dict = Body(default={})):
     fts = fts_enabled(db)
     t = iso()
     kinds = {p["id"]: p for p in perms.packets(sorted({r["packet_id"] for r in rows}))}
+    # only questions with something in them are kept in the Deleted packet; blank ones go for good
+    ids_ = [r["id"] for r in rows] or ["-"]
+    filled = {x["id"] for x in db.all(f"SELECT id FROM questions WHERE id IN ({','.join('?' * len(ids_))}) AND (trim(stem) != '' OR "
+                                       "trim(answer) != '' OR image_id IS NOT NULL OR options GLOB '*[A-Za-z0-9$]*' OR parts GLOB '*\"stem\":\"[^\"]*')", *ids_)}
     bins = {}
     stmts = []
     for r in rows:
@@ -960,7 +964,7 @@ def delete_questions(request: Request, data: dict = Body(default={})):
                       (r["id"], r["packet_id"], me.id, t)))
         if p.get("kind") != "deleted" and p["school_id"] not in bins:
             bins[p["school_id"]] = ensure_deleted(db, p["school_id"])
-        to = bins.get(p["school_id"]) if p.get("kind") != "deleted" else None
+        to = bins.get(p["school_id"]) if p.get("kind") != "deleted" and r["id"] in filled else None
         if to:   # kept, unnumbered, in the school's Deleted packet (captains can bring it back or delete it for good)
             stmts.append(("UPDATE questions SET packet_id = ?, deleted_at = ?, position = ?, updated_at = ?, updated_by = ? WHERE id = ?",
                           (to, t, 0.0, t, me.id, r["id"])))
@@ -1379,7 +1383,13 @@ def run_import(token, person_id, text, heavy):
 
     ai._PROGRESS.fn = on_event
     try:
-        items = ai.import_text(db, person_id, text) if heavy else ai.parse_text(db, person_id, text)
+        try:
+            items = ai.import_text(db, person_id, text) if heavy else ai.parse_text(db, person_id, text)
+        except ApiError as e:
+            if not (heavy and e.code == "exhausted"):
+                raise
+            on_event({"step": "finding", "retries_left": None, "fallback": True})   # Hydrogen busy: the fast models instead
+            items = ai.parse_text(db, person_id, text)
         out = {"rows": importer.ai_rows(items)}
     except ai.Cancelled:
         out = {"error": "cancelled", "status": 409}
@@ -1432,6 +1442,18 @@ def import_ai(request: Request, data: dict = Body(default={})):
                 break
             time.sleep(0.2)
     return import_result(db, me, token)
+
+
+@app.post("/api/people/lookup")
+def people_lookup(request: Request, data: dict = Body(default={})):
+    """Which of these usernames are real people (for imported authors): {found: {username: id}}."""
+    me = me_of(request)
+    require_captain(me)
+    names = sorted({str(u).strip().lower() for u in data.get("usernames") or [] if str(u).strip()})[:500]
+    if not names:
+        return {"found": {}}
+    rows = get_db().all(f"SELECT id, username FROM people WHERE deleted_at IS NULL AND username IN ({','.join('?' * len(names))})", *names)
+    return {"found": {r["username"]: r["id"] for r in rows}}
 
 
 @app.post("/api/import/ai/{token}/cancel")
@@ -1518,6 +1540,9 @@ def import_commit(request: Request, data: dict = Body(default={})):
             hi = ids_pos[k]["position"] if k < len(ids_pos) else lo + 1024 * (len(groups[0][1]) + 1)
             step = (hi - lo) / (len(groups[0][1]) + 1)
             slots = {i: lo + step * i for i in range(1, len(groups[0][1]) + 1)}
+        # a captain's import can name each question's author (resolved to a real person in the import window)
+        want = sorted({int(r["author_id"]) for _, rs in groups for r in rs if me.captain and str(r.get("author_id") or "").isdigit()})
+        real = {x["id"] for x in tx.all(f"SELECT id FROM people WHERE deleted_at IS NULL AND id IN ({','.join('?' * len(want))})", *want)} if want else set()
         for pid, rs in groups:
             top = tops.get(pid, 0)
             for i, r in enumerate(rs, 1):
@@ -1529,7 +1554,8 @@ def import_commit(request: Request, data: dict = Body(default={})):
                     qid = new_qid()
                 taken.add(qid)
                 cols = to_cols(q)
-                author = me.id if has_content(q) else None
+                named = int(r["author_id"]) if str(r.get("author_id") or "").isdigit() and int(r["author_id"]) in real else None
+                author = (named or me.id) if has_content(q) else None
                 stmts.append(("INSERT INTO questions (id, packet_id, position, " + ", ".join(cols) + ", author_id, first_edited_at, "
                               "created_at, updated_at, updated_by) VALUES (?, ?, ?, " + ", ".join("?" * len(cols)) +
                               ", ?, ?, ?, ?, ?)", (qid, pid, slots.get(i, top + i * 1024), *cols.values(), author,

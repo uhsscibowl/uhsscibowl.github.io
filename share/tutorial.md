@@ -130,6 +130,7 @@ Tips for a smooth import:
 * Keep each question's parts together and in the usual order: the marker and number, the subject and format, the question, the choices W) to Z), then ANSWER:. Accepts and rejects in parentheses after the answer are kept.
 * Big documents work, but split very long ones (several full packets) into a few imports, so one problem doesn't hold up the rest.
 * Check the amber and red pills before pressing Import: they point at what the site wasn't sure of.
+* Captains can bring in authors too: a CSV's author column (as in this site's CSV downloads), or a line like "Author: ctimothy" next to a question, which the AI picks up. Before importing, any name that isn't a username here gets one window to settle them all: an existing person, a new student (several names can become the same new person; the new codes download as a file), or no author.
 
 The same <i class="fa-solid fa-robot"></i> sits in a question's <i class="fa-solid fa-ellipsis"></i> menu and in the download window: it copies the AI check's instructions together with that question or the whole packet, which helps when you've used up today's checks. The <i class="fa-solid fa-ellipsis"></i> menu also copies a question as LaTeX (**plain** works in any document, **fancy** uses this site's own LaTeX commands, as in the ZIP download) or as **Markdown**, for chats and documents: simple math becomes ordinary text (x², H₂O), and an expression with a read guide becomes the guide's words.
 
@@ -230,7 +231,7 @@ Suggestions appear on each question with the old and new text side by side. Anyo
 * A red <i class="fa-solid fa-star"></i> next to a question's number marks a problem with the packet's order: a toss-up with no bonus after it, a bonus with no toss-up before it, or a pair whose subjects differ. Click it to fix it in one step (add the missing question, or make the pair's subjects match), or to ignore it, once or for the whole packet.
 * <i class="fa-solid fa-hand"></i> rates every toss-up's neg-bait at once, without a full AI check.
 * <i class="fa-solid fa-xmark"></i> on a question's AI check, or on a packet review, closes it for everyone (anyone can run it again), handy once it's out of date.
-* Deleted questions wait in your school's **Deleted** packet (captains only), newest first with the date they were deleted. Move one back into a packet to restore it, or delete it there for good.
+* Deleted questions wait in your school's **Deleted** packet (captains only), newest first with how long ago they were deleted (hover for the exact time); empty questions aren't kept. Move one back into a packet to restore it, or delete it there for good.
 * <i class="fa-solid fa-trash"></i> deletes a packet after offering a download first. Unpublish it before deleting.
 * Select cards on the shelf to download, publish, unpublish, tag or delete several packets at once.
 

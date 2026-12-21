@@ -496,3 +496,15 @@ def test_student_packets_and_untag(client):
     assert c.get(f"/api/packets/{pid}", headers=H(cap)).json()["tags"] == ["wk1"]
     c.post("/api/packets/bulk", json={"ids": [pid], "action": "untag", "tag": "wk1"}, headers=H(cap))
     assert c.get(f"/api/packets/{pid}", headers=H(cap)).json()["tags"] == []
+    # a blank question isn't kept when deleted
+    blank = c.get(f"/api/packets/{pid}", headers=H(cap)).json()["questions"][0]["id"]
+    c.post("/api/questions/delete", json={"ids": [blank]}, headers=H(cap))
+    bins = [p for p in c.get("/api/packets", headers=H(cap)).json()["packets"] if p.get("kind") == "deleted"]
+    assert not bins or not c.get(f"/api/packets/{bins[0]['id']}", headers=H(cap)).json()["questions"]
+    # imported authors: a captain names an existing person; unknown names are looked up first
+    found = c.post("/api/people/lookup", json={"usernames": ["onee", "nobody"]}, headers=H(cap)).json()["found"]
+    assert list(found) == ["onee"]
+    rows = [{"q": {"type": "TOSS-UP", "subject": "Physics", "kind": "SA", "stem": "By onee?", "answer": "A"}, "author_id": found["onee"]}]
+    c.post("/api/import/commit", json={"packet_id": pid, "rows": rows}, headers=H(cap))
+    q = next(x for x in c.get(f"/api/packets/{pid}", headers=H(cap)).json()["questions"] if x["stem"] == "By onee?")
+    assert q["author"]["name"] == "onee"

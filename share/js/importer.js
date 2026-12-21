@@ -102,16 +102,13 @@ function sourceStep(body, { packetId, perRound }, next, discard) {
     const many = sources.length > 1;
     clear(list, sources.map((src, i) => {
       const switchRow = textual(src) ? h("div.row.skiprow", h("span.soft", "Skip AI parsing?"),
-        seg([{ value: true, label: "Yes", title: "Will parse automatically" }, { value: false, label: "No", title: "AI will parse" }], src.skip && !src.foreign,
+        seg([{ value: true, label: "Yes", title: "Will parse automatically" }, { value: false, label: "No", title: "AI will parse" }], src.skip,
           (v) => {
-            if (v && src.foreign) {   // the site can't read it: say so and stay on No
-              skipSeg.set(false); shake(skipSeg);
-              toast("Doesn't seem to follow website format (AI parsing needed)", "warn");
-              return;
-            }
-            src.skip = v; refreshDiscard();
+            // the site can't read it: say so, but the choice is the person's (unreadable parts show as Couldn't parse)
+            if (v && src.foreign) toast("Doesn't seem to follow website format (AI parsing needed)", "warn");
+            src.skip = v; src.chose = true; refreshDiscard();
           }, "sm"),
-        src.skip && !src.foreign && src.count != null ? h("span.pill.sm", { title: `${src.count} questions` }, icon("layer-group"), " ", src.count) : null) : null;
+        src.skip && src.count != null ? h("span.pill.sm", { title: `${src.count} questions` }, icon("layer-group"), " ", src.count) : null) : null;
       const skipSeg = switchRow?.querySelector(".seg");
       return h("div.source", { "data-i": i },
         h("div.row.head", many ? h("span.handle", { title: "Drag" }, icon("grip-vertical")) : null,
@@ -133,7 +130,7 @@ function sourceStep(body, { packetId, perRound }, next, discard) {
       src.foreign = !rows.length || rows.every((r) => r.needs_ai || (r.flags || []).includes("couldnt_parse"));
       src.count = rows.filter((r) => !r.needs_ai && !(r.flags || []).includes("couldnt_parse")).length;
     } catch { src.foreign = false; src.count = null; }
-    if (src.foreign) src.skip = false;
+    if (src.foreign && !src.chose) src.skip = false;   // AI parses what the site can't read, unless the person chose otherwise
     drawSources();
   };
   const addFiles = async (files) => {
@@ -255,16 +252,16 @@ function sourceStep(body, { packetId, perRound }, next, discard) {
 /** The steps of an AI parse, in a window that stays until it finishes or is cancelled (a click outside does nothing). */
 function progressWindow(onCancel) {
   const steps = [["finding", "Finding AI"], ["generating", "Generating"], ["parsing", "Parsing response"]];
-  const list = h("div.col.steps");
+  const list = h("table.steps");
   const info = h("div.col.soft.tried");
   const d = dialog({ class: "progress" }, h("h2", icon("wand-magic-sparkles")), list, info,
     h("div.actions", btn("btn", "xmark", "Cancel", null, () => { onCancel(); d.close(); })));
   d.dataset.sticky = "1";
   const show = (p = {}) => {
     const at = Math.max(0, steps.findIndex(([k]) => k === (p.step || "finding")));
-    clear(list, steps.map(([k, t], i) => h("div.row.step" + (i < at ? ".done" : i === at ? ".now" : ""),
-      i < at ? icon("check") : i === at ? h("span.pulse.ai") : icon("circle", "regular"), h("span", t),
-      i === at && p.model && k !== "finding" ? h("span.pill.sm.ghost.mono", p.model.replace(/^.*\//, "")) : null)));
+    clear(list, h("tbody", steps.map(([k, t], i) => h("tr.step" + (i < at ? ".done" : i === at ? ".now" : ""),
+      h("td.ic", i < at ? icon("check") : i === at ? h("span.pulse.ai") : icon("circle", "regular")), h("td", t),
+      h("td", i === at && p.model && k !== "finding" ? h("span.pill.sm.ghost.mono", p.model.replace(/^.*\//, "")) : null)))));
     clear(info, (p.tried || []).map((t) => h("div.row", icon("xmark"), h("span.mono", t.model.replace(/^.*\//, "")), t.key ? h("span", `#${t.key}`) : null, t.why ? h("span", t.why) : null)),
       p.retries_left != null ? h("div", `${p.retries_left} retries left`) : null);
   };
@@ -306,7 +303,7 @@ async function parseAll(used, st, captain) {
   };
   for (const s of used) {
     const text = s.kind === "paste" ? s.ta.value : await fileText(s.file);
-    if (text != null && (!s.skip || s.foreign)) { run.push(text); continue; }
+    if (text != null && !s.skip) { run.push(text); continue; }
     await flush();
     const fd = new FormData();
     fd.append("kind", "auto");
@@ -370,7 +367,7 @@ class StagingEditor extends Editor {
     q._flags = [...(r.flags || [])];
     if (r.needs_ai) q._flags.push("needs_ai");
     q._raw = r.raw || "";
-    q._row = { round: r.round || "", set: r.set || "", level: r.level || "", id: r.id || "" };
+    q._row = { round: r.round || "", set: r.set || "", level: r.level || "", id: r.id || "", author: r.author || "" };
     q._orig = canon(q);
     q._checked = null;
     return q;
@@ -451,7 +448,8 @@ class StagingEditor extends Editor {
 
   conflictBox(q) {
     const f = this.flags(q);
-    return h("div.col", f.length ? h("div.row", f.map((x) => this.flagPill(x))) : null, q._raw ? h("details", h("summary", icon("code")), h("div.raw", q._raw)) : null);
+    return h("div.col", q._row.author ? h("div.row", h("span.pill.sm", { title: "Author" }, icon("pen-nib"), q._row.author)) : null,
+      f.length ? h("div.row", f.map((x) => this.flagPill(x))) : null, q._raw ? h("details", h("summary", icon("code")), h("div.raw", q._raw)) : null);
   }
 
   async deleteSelected() {
@@ -460,6 +458,56 @@ class StagingEditor extends Editor {
     this.sel.clear();
     this.cur = this.qs[0]?.id || null;
     this.drawRail(); this.drawCard();
+  }
+
+  /** Authors named in the import: {name: person id}.  Names that aren't real usernames get one window, all at once:
+   *  each becomes an existing person, a new student (the same new username for several names makes one person and one
+   *  code; the codes download as a file), or no author.  Returns null if cancelled. */
+  async resolveAuthors(names) {
+    let found = {};
+    try { found = (await api.post("/api/people/lookup", { usernames: names })).found; } catch (e) { fail(e); return null; }
+    const unknown = names.filter((n) => !found[n]);
+    if (!unknown.length) return found;
+    let dir = { people: [] };
+    try { dir = await (await import("./app.js")).directory(); } catch { /* no suggestions */ }
+    const list = h("datalist", { id: "authorpeople" }, (dir.people || []).map((p) => h("option", { value: p.username })));
+    const choice = Object.fromEntries(unknown.map((n) => [n, { mode: "new", name: n.toLowerCase().replace(/[^a-z]/g, "").slice(0, 10) }]));
+    const rows = unknown.map((n) => {
+      const c = choice[n];
+      const inp = h("input.box.mono", { value: c.name, list: "authorpeople", style: { width: "11em" }, oninput: (e) => (c.name = e.target.value.trim().toLowerCase()) });
+      c.inp = inp;
+      return h("div.row.nw", h("span.pill.sm", icon("pen-nib"), n),
+        seg([{ value: "existing", icon: "user-check", title: "Existing person" }, { value: "new", icon: "user-plus", title: "New person" },
+          { value: "none", icon: "xmark", title: "Discard" }], c.mode, (v) => { c.mode = v; inp.hidden = v === "none"; }, "sm"), inp);
+    });
+    return new Promise((res) => {
+      let done = false;
+      const ok = btn("btn solid icon", "check", null, "Confirm", async () => {
+        const bad = [];
+        for (const n of unknown) {
+          const c = choice[n];
+          if (c.mode !== "none" && !/^[a-z]{3,10}$/.test(c.name)) bad.push(c.inp);
+        }
+        if (bad.length) { shake(ok, bad); return; }
+        try {
+          const lookup = (await api.post("/api/people/lookup", { usernames: unknown.map((n) => choice[n].name) })).found;
+          const missing = unknown.filter((n) => choice[n].mode === "existing" && !lookup[choice[n].name]).map((n) => choice[n].inp);
+          if (missing.length) { shake(ok, missing); return; }
+          // new people, once each (several names may share one new username)
+          const fresh = [...new Set(unknown.filter((n) => choice[n].mode === "new" && !lookup[choice[n].name]).map((n) => choice[n].name))];
+          let made = [];
+          if (fresh.length) made = (await api.post("/api/school/people", { usernames: fresh })).people;
+          const ids = { ...lookup, ...Object.fromEntries(made.map((p) => [p.username, p.id])) };
+          const out = { ...found };
+          for (const n of unknown) if (choice[n].mode !== "none" && ids[choice[n].name]) out[n] = ids[choice[n].name];
+          done = true; d.close(); res(out);
+          if (made.length) (await import("./people.js")).codesDialog(made);
+        } catch (e) { fail(e); }
+      });
+      const d = dialog({ class: "roomy" }, h("h2", icon("user-pen")), h("div.col", rows, list),
+        h("div.actions", btn("btn icon", "xmark", null, "Cancel", () => d.close()), ok));
+      d.addEventListener("close", () => { if (!done) res(null); });
+    });
   }
 
   async aiParse() {
@@ -480,8 +528,17 @@ class StagingEditor extends Editor {
 
   async commit() {
     const st = this.st;
+    // a captain's import keeps the authors it names (real people; unknown names are settled first)
+    let authors = {};
+    const me = state.me.person;
+    const named = [...new Set(this.qs.map((q) => q._row.author).filter(Boolean))];
+    if (named.length && me.role === "captain" && me.school_id) {
+      const got = await this.resolveAuthors(named);
+      if (got === null) return;
+      authors = got;
+    }
     const rows = this.qs.map((q) => ({ q: Object.fromEntries(["type", "subject", "subcategory", "kind", "stem", "options", "answer", "answer_text", "accept", "reject", "notes", "image", "parts", "dismissed"].map((k) => [k, q[k]])),
-      round: q._row.round, set: q._row.set, level: q._row.level, id: q._row.id }));
+      round: q._row.round, set: q._row.set, level: q._row.level, id: q._row.id, author_id: authors[q._row.author] || undefined }));
     if (!rows.length) return;
     this.importBtn.disabled = true;
     const body = st.dest === "round" ? { per_round: true, rows }

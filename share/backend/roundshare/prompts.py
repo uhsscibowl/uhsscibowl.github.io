@@ -163,7 +163,7 @@ Decide from the content, not the source's label: "MC" with four choices; "ORDER"
 
 === OUTPUT ===
 Output only a JSON array, no code fences or other text, one object per question in source order:
-{{"type": "TOSS-UP" or "BONUS", "num": the source's number or null, "round": the round or set heading the question is under ("Round 3", "RR2") or null, "subject": "...", "kind": "...", "stem": "...", "options": [...], "answer": "...", "accept": [...], "reject": [...], "notes": "...", "parts": [...], "flags": [...]}}
+{{"type": "TOSS-UP" or "BONUS", "num": the source's number or null, "round": the round or set heading the question is under ("Round 3", "RR2") or null, "author": the username of the question's writer when the source clearly marks one ("Author: ctimothy", "Written by yrc") or null, "subject": "...", "kind": "...", "stem": "...", "options": [...], "answer": "...", "accept": [...], "reject": [...], "notes": "...", "parts": [...], "flags": [...]}}
 - VISUAL: "type" is "BONUS", "stem" is the lead-in, and "parts" lists {{"label", "kind", "stem", "options", "answer", "accept", "reject"}} with labels relabelled A, B, C. Otherwise "parts" is [].
 - "flags": short notes for a human, starting with a capital letter, such as "Uncertain: where choice Y ends", "Answer letter and text disagree", "Inserted list count", or [].
 - Never drop a question: give your best reading and flag it. Never invent content. Escape backslashes (\\\\frac, \\\\ce)."""
@@ -214,7 +214,7 @@ IMPORT = """You split raw Science Bowl question text into structured JSON withou
 
 === OUTPUT ===
 Output only a JSON array, no code fences or other text, one object per question in source order:
-{"type": "TOSS-UP" or "BONUS", "num": the source's number or null, "round": the round or set heading the question is under ("Round 3", "RR2") or null, "subject": "...", "kind": "...", "stem": "...", "options": [...], "answer": "...", "answer_text": "...", "accept": [...], "reject": [...], "notes": "...", "parts": [...], "flags": [...]}
+{"type": "TOSS-UP" or "BONUS", "num": the source's number or null, "round": the round or set heading the question is under ("Round 3", "RR2") or null, "author": the username of the question's writer when the source clearly marks one ("Author: ctimothy", "Written by yrc") or null, "subject": "...", "kind": "...", "stem": "...", "options": [...], "answer": "...", "answer_text": "...", "accept": [...], "reject": [...], "notes": "...", "parts": [...], "flags": [...]}
 - VISUAL: "type" is "BONUS", "stem" is the lead-in, and "parts" lists {"label", "kind", "stem", "options", "answer", "accept", "reject"} labelled A, B, C. Otherwise "parts" is [].
 - "flags": short notes for a human about anything uncertain (where a choice ends, an answer letter that disagrees with its text), or []. Escape backslashes and double quotes."""
 
