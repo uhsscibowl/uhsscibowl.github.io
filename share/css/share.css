@@ -523,5 +523,17 @@ body.stale::before { content: ""; position: fixed; top: 0; left: 0; right: 0; he
 .card.offline, .card.add.offline { border-style: dashed; }
 /* offline: the bar turns grey and stays still; a small plug in the corner says why */
 body.offline::before { background: var(--grey); animation: none; }
-body.offline::after { content: "\f1e6"; font: 900 .9rem "Font Awesome 6 Free"; position: fixed; top: 8px; left: 50%; transform: translateX(-50%); z-index: 2000;
-  background: var(--grey); color: var(--white); border-radius: 999px; padding: .15em .7em; }
+.offmark { position: fixed; top: 6px; left: 50%; transform: translateX(-50%); z-index: 2000; background: var(--grey); color: var(--white);
+  border: 0; border-radius: 999px; padding: .2em .75em; cursor: pointer; }
+/* the Sort window's preview: the resulting packet, laid out like the rail */
+ol.preview { list-style: none; margin: 4px 0 0; padding: 6px; max-height: 42vh; overflow: auto; border: var(--line); border-radius: var(--r); display: grid; gap: 2px; }
+ol.preview li { display: grid; grid-template-columns: 2.7em 1.9em 3.4em 1fr; column-gap: .3rem; align-items: center; font-size: .85rem; }
+ol.preview li > .pill:first-child { justify-self: end; }
+ol.preview .num { font: 700 .8rem var(--mono); }
+ol.preview .snip { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+ol.preview .snip.empty { height: 1em; border: 1.5px dashed var(--grey); border-radius: 6px; }
+
+/* Wi-Fi with a line through it */
+.officon { position: relative; display: inline-grid; place-items: center; }
+.officon > i { grid-area: 1 / 1; }
+.officon > i + i { transform: scale(1.05); }

@@ -115,6 +115,8 @@ export async function copyText(text, detail = null) {
 }
 
 export const icon = (name, style = "solid") => h(`i.fa-${style}.fa-${name}`, { "aria-hidden": "true" });
+/** Offline: Wi-Fi with a line through it. */
+export const offIcon = () => h("span.officon", { "aria-hidden": "true" }, icon("wifi"), icon("slash"));
 
 /** A button: icon (optional), label (optional), tooltip title. */
 export function btn(cls, ic, label, title, onClick, extra = {}) {
@@ -168,6 +170,7 @@ const SERVER = new Set(["db_error", "server_error", "latex_failed", "ai_failed",
  *  `fix` adds a way out (the import window passes its external-AI route for AI errors). */
 export function fail(e, { fix = null } = {}) {
   if (e?.code === "demo") return;
+  if (e?.code === "offline") { refuseOffline(lastPressed?.closest ? lastPressed.closest("button, a, .toggle, label") || lastPressed : null); return; }
   console.warn(e);
   const ai = ["exhausted", "ai_failed", "cancelled_ai"].includes(e?.code);
   const person = !ai && (SERVER.has(e?.code) || e?.status >= 500 || !MESSAGES[e?.code]) && contact;
@@ -387,3 +390,17 @@ document.addEventListener("mouseover", (e) => {
 }, true);
 document.addEventListener("mouseout", (e) => { if (tipFor && !tipFor.contains(e.relatedTarget)) hideTip(); }, true);
 for (const ev of ["mousedown", "scroll", "keydown"]) document.addEventListener(ev, hideTip, true);
+
+
+/** Something that needs the internet, tried offline: it shakes and an "Offline" tip shows under it for a moment. */
+export function refuseOffline(el) {
+  if (!el?.getBoundingClientRect) return;
+  shake(el);
+  const r = el.getBoundingClientRect();
+  const host = [...document.querySelectorAll("dialog[open]")].pop() || document.body;
+  const t = h("div.tip", { role: "status" }, "Offline");
+  host.append(t);
+  t.style.top = `${r.bottom + 6}px`;
+  t.style.left = `${Math.max(4, r.left + r.width / 2 - t.offsetWidth / 2)}px`;
+  setTimeout(() => t.remove(), 1600);
+}

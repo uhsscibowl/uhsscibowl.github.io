@@ -1,6 +1,6 @@
 // Shell: sign-in, folder-tab navigation and the hash router.
 import { api, cache, code } from "./api.js";
-import { btn, clear, errText, fail, h, hints, icon, lastPressed, setContact, shake, showCode } from "./dom.js";
+import { btn, clear, errText, fail, h, hints, icon, lastPressed, setContact, shake, showCode, offIcon } from "./dom.js";
 
 export const state = { me: null, directory: null, guard: null };
 
@@ -31,20 +31,27 @@ export async function directory(force) {
 // Without a connection the site keeps running on the answers it kept (read-only, like while loading), offline packets
 // work as usual, and it checks every 20 seconds (and when the browser says it is back online) to return to normal.
 let retry = null;
+let offMark = null;
 function goOffline() {
   if (!cache.get("/api/me")) return;
   cache.offline = true; cache.stale = true;
   document.body.classList.add("stale", "offline");
+  if (!offMark) {
+    offMark = btn("offmark", null, null, "Offline", () => back());
+    offMark.append(offIcon());
+    document.body.append(offMark);
+  }
   if (retry) return;
-  const back = async () => {
-    try { await refreshMe(); } catch { return; }
-    clearInterval(retry); retry = null;
-    cache.offline = false; cache.stale = false;
-    document.body.classList.remove("stale", "offline");
-    route();
-  };
   retry = setInterval(back, 20000);
   window.addEventListener("online", back, { once: true });
+}
+async function back() {
+  try { await refreshMe(); } catch { if (offMark) shake(offMark); return; }
+  clearInterval(retry); retry = null;
+  cache.offline = false; cache.stale = false;
+  document.body.classList.remove("stale", "offline");
+  offMark?.remove(); offMark = null;
+  route();
 }
 window.addEventListener("share:offline", () => { if (state.me) goOffline(); });
 

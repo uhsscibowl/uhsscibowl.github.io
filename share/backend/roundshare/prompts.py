@@ -66,8 +66,7 @@ Required form of short answers:
 - Answers are exact unless the question asks for rounding or an approximation: a decimal approximation of an exact value (2.02 for 10 sqrt(2)/7) is never an accept."""
 
 QUESTION_FIELDS = ('"level" (HS or MS), "type", "subject" (may be custom), "subcategory", "kind" (MC, SA, IDENTIFY, '
-                   'ORDER or VISUAL), "stem", "options" (MC choices W to Z, or list items from item 1), "answer" (for IDENTIFY and ORDER, '
-                   '"answer_items" spells out the items it selects, in order), '
+                   'ORDER or VISUAL), "stem", "options" (MC choices W to Z, or list items from item 1), "answer" (for IDENTIFY and ORDER, the selected item numbers followed by the items in parentheses), '
                    '"accept", "reject", "notes", and for VISUAL "parts" (each with "label", "kind", "stem", "options", '
                    '"answer", "accept", "reject")')
 
@@ -108,7 +107,13 @@ Do not comment on difficulty, interest, length, or other things to ask. You may 
 - "Verified": correct, unambiguous and ready to read. The feedback may still list small fixes (spelling, punctuation, formatting). Do not invent issues.
 
 === FEEDBACK ===
-Plain text addressed to the writer, LaTeX allowed, as long as the problems require. Accuracy and ambiguity first, then LaTeX, then spelling and formatting, one paragraph each. Write each problem as an imperative fix, with the reason only when it is not obvious and the value you get for calculations: "Remove the asterisk at the beginning of the stem, which is extraneous text not read as part of the question." Never name the rule broken, never say what is correct or conforming, and never explain why the key is right. Give each fix once, as one instruction: no alternatives ("either ... or ..."), no restating, no reminders. Never mention field or key names such as "stem", "options" or "answer_items": say "the question", "item 2", "the answer". When the key is wrong, say so once and show the complete working that proves it (the solution, for math and physics) or the specific fact that contradicts it, without repeating the claim. No conclusions such as whether the question can be used, no praise, summary, lists or headings. Mention only fixes: never say what was checked or not found. Empty if there is nothing to fix.
+Plain text addressed to the writer, LaTeX allowed, as long as the problems require. Accuracy and ambiguity first, then LaTeX, then spelling and formatting, one paragraph each.
+- A scientific or logical problem (a wrong key, a false statement, an ambiguity): state the problem itself first, as a fact, with the reason: "Warm fronts bring calmer weather than stationary fronts because ...". For math and physics, show the complete working once. Then the fix only if it is not obvious. Never restate the problem in a second sentence.
+- A mechanical slip (a typo, punctuation, capitalization, LaTeX, formatting): give only the fix, as one short instruction: "Remove the asterisk at the beginning of the question." Never name the convention or standard it breaks, and never explain why it matters.
+- Give each fix once: no alternatives ("either ... or ..."), no reminders, no praise, summary, lists or headings, no conclusions such as whether the question can be used. Never say what is correct, what was checked, or why the key is right.
+- Refer to MC choices as W, X, Y and Z (never A to D) and to list items by number. Never mention field or key names ("stem", "options"): say "the question", "choice X", "item 2", "the answer".
+- The site writes MC, IDENTIFY and ORDER answers itself, so their format is always right: never comment on it.
+- Empty if there is nothing to fix (not "None").
 If "answer" is empty, say only that the answer is missing; your answer goes in "answer", and the feedback must not describe an answer as given, correct or conforming.
 
 === OUTPUT ===

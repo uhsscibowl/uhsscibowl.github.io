@@ -317,17 +317,33 @@ export function lint(q) {
     const lead = path[path.length - 1] === "stem" || path.includes("options") ? leadIn(v) : "";
     if (lead) out.push({ text: "Remove question number", path, at: [0, lead.length], fix: (s) => s.slice(leadIn(s).length) });
     for (const [, b] of guidesNeeded(v)) out.push({ text: "Add pronunciation guide", path, at: [b, b], guide: b });
+    // a guide with nothing in it: the cursor goes inside
+    for (const m of v.matchAll(/\(read:\s*\)/g)) out.push({ text: "Empty read guide", path, at: [m.index + 7, m.index + 7], k: "empty-guide@" + path.join(".") });
+    // fractions written as 3/4 belong in math: $\frac{3}{4}$
+    eachText(v, (t, off) => {
+      for (const m of t.matchAll(/(?<![\w/.\\])(\d+)\/(\d+)(?![\w/])/g)) {
+        const a = off + m.index, b = a + m[0].length;
+        out.push({ text: "Put fractions in math mode", path, at: [a, b], fix: (x) => x.slice(0, a) + `$\\frac{${m[1]}}{${m[2]}}$` + x.slice(b) });
+      }
+    });
   }
   const answerish = (path, v) => { if (v && lowerOutsideMath(readStripped(v))) out.push({ text: "Answers use capitals", path, fix: capWords }); };
   const kindChecks = (x, base) => {
     if (x.kind === "SA") answerish([...base, "answer"], x.answer);
     formatProblem(x, base, out);
-    // every question ends with a period or question mark, Identify and Order statements too
+    // every question ends with a period or question mark, Identify and Order statements too; a last sentence that
+    // starts with a question word ("Which", "What", "How many") gets a question mark
     const st = (x.stem || "").trimEnd();
     if (st && !/[.?!]["')\]]*$/.test(st)) {
+      const last = st.split(/(?<=[.?!])\s+/).pop();
+      const mark = /^(which|what|how|who|whom|whose|where|when|why|is|are|does|do|can|will)\b/i.test(last) ? "?" : ".";
       out.push({ text: "End questions with proper punctuation", path: [...base, "stem"], at: [st.length, st.length],
-        fix: (s) => s.trimEnd().replace(/[:;,]$/, "") + "." });
+        fix: (s) => s.trimEnd().replace(/[:;,]$/, "") + mark });
     }
+    // a question starting lowercase, like a list item
+    const w0 = (st.match(/^[A-Za-z]+/) || [""])[0];
+    if (st && /^[a-z]/.test(st) && !/[A-Z]/.test(w0.slice(1)) && !/^(pH|mRNA|tRNA|rRNA)$/.test(w0))
+      out.push({ text: "Lowercase start", path: [...base, "stem"], at: [0, 1], fix: (v) => v.replace(/^(\s*)([a-z])/, (m, a, b) => a + b.toUpperCase()) });
     const given = answerInQuestion(x);
     if (given) out.push({ text: "Answer appears in question", path: [...base, "stem"], k: "Answer appears in question@" + base.join(".") });
     x.accept.forEach((a, i) => answerish([...base, "accept", i], a));

@@ -47,8 +47,13 @@ share/
   on the kept answers (`body.offline`, read-only, retried every 20 s and on the browser's "online"), and after a fresh
   start it keeps the 30 most likely packets (`app.prefetch`, own school's first). Offline packets (`js/offlinestore.js`,
   `js/offline.js`: `share.offline.<person id>`, ids "off-…") are written with the normal editor without AI and merged by
-  hand into a real packet (`/api/import/commit`, appended at the end). They are made in the same new-packet window
-  (`createDialog({offline: true})`: rows of name and difficulty, pairs, sequence or random; no tags). When adding a JS file, add it to `sw.js` CORE.
+  hand into a real packet: the merge window (place, "Replace blanks" of the same type and subject, optional Sort) stores
+  `share.merge` in sessionStorage and the real packet opens with them inserted unsaved (`Editor.takeMerge`); Save there
+  makes them real and then offers to delete the offline packet. Offline, plain TeX and Markdown (copy and download) are
+  made in the browser (`markdown.js` `plainTex`, `plainTexDocument`); things that need the server shake with an
+  "Offline" tip (`dom.refuseOffline`). The top-of-window mark (`.offmark`, crossed-out Wi-Fi) checks again when clicked.
+  Offline packets are made in the same new-packet window (`createDialog({offline: true})`: rows of name and difficulty,
+  pairs, sequence or random; no tags), whose card shows only while offline. When adding a JS file, add it to `sw.js` CORE.
 * One web container stays up during the admin setting `warm_hours` (Pacific, default "15-1", 3 PM to 1 AM; `keep_warm`, an
   hourly cron that sets the web function's `min_containers`), about $5 a month of the Modal credit; empty turns it off.
 * Usage meters (Turso, Modal billing, Volume) are refreshed in the background (`shared.cached`: an expired value is
@@ -63,6 +68,8 @@ share/
   Grades go up every July 1 (12 → unc).
 * Schools have a level (HS/MS) that all their packets take. The admin creates schools and captains,
   adds students, deactivates schools (their unpublished packets become community packets anyone can edit).
+* Anyone in a school makes packets: a captain's starts shared with the school, a student's with just the student (so
+  the school's captains manage it).
 * Captains add and manage students; only the admin manages captains (codes, demotion, deletion), and can make a student a captain.
 * Each active school has a join code (`schools.join_code`, "JOIN" + 6 letters or digits, kept in plain text so captains and
   the admin can always see it, and either can replace it). Typed at sign-in it lets someone make their own student account
@@ -107,7 +114,9 @@ share/
   (green, no check mark) by anyone who can edit it. When a check calls the key wrong, two other models of the check order
   solve the question independently (`prompts.VERIFY`); if either finds the key right the check shows "Key disputed" with
   their working (`check_dispute`), and if both do the answer suggestion is dropped and the verdict becomes Minor Issues.
-  IDENTIFY/ORDER answers reach the AI spelled out (`answer_items`).
+  IDENTIFY/ORDER answers reach the AI with their items spelled out in the answer itself (`ai.answer_items`); feedback
+  states scientific problems first and gives only the fix for mechanical slips (`prompts.CHECK`). An override keeps the
+  verdict readable, with a green mark that takes it back.
 * Packet review (Gemini 4 Hydrogen): the captain sets each kind of change (prompts.CAPS) to off, suggest or apply,
   plus their own instructions; the prompt is built from those choices. "Apply" edits are written at once (originals
   kept in the review, downloadable as CSV); suggestions wait for anyone with edit access to accept or reject them.
@@ -125,6 +134,11 @@ share/
   kind of change on, the reply is an object with "changes" (suggestions, accepted or rejected in the import window like
   a review) and "applied" (made, with the old values). Create packet per round takes rounds from a CSV's round column,
   a ZIP, or the round headings an AI finds; AI feedback reviews every new packet.
+* Sort (`Editor.sortDialog`, also used after a merge): sequence or random, Shuffle (within each subject), fill gaps,
+  delete blanks, a number of pairs to reach with blank pairs; the result is computed in the browser and previewed (with
+  a per-subject count and blanks) before it is applied. Big reorders renumber positions (`Editor.positions`).
+* Lint fixes can be taken back with Ctrl+Z before typing again (`Editor.undo`); Delete deletes the selected questions;
+  right-click on the rail opens the question menu with Delete. Leaving with unsaved changes lists them and offers Save.
 * Packet-order problems (a toss-up with no bonus, a bonus with no toss-up, a pair with two subjects) show as a red star
   by the question number (`text.orderProblems`), with fixes and Ignore (once, "subject:<id>", or for the packet,
   "subject"; `packets.ignored`). Rate neg-bait (`/api/packets/{id}/negbait`) rates every toss-up with the Decisions API
@@ -219,7 +233,8 @@ share/
 `Add or fix pronunciation guides` · `Rewrite broken or ambiguous questions` · `Add correct alternatives and common wrong answers` ·
 `Shuffle choices so answer isn't predictable` · `Change values of numerical choices` · `Fix wrong or missing answers` · `Add or fix moderator notes` ·
 `Set aside unsalvageable questions` · `Estimate packet/question difficulty` · `Copy AI prompt` · `Reset question?` · `Delete permanently?` ·
-`Still loading` · `Prompt ({time})`. Style: no articles, "e.g.,", Oxford commas.
+`Still loading` · `Prompt ({time})` · `Put fractions in math mode` · `Empty read guide` · `Lowercase start` · `Saved to this device` ·
+`Replace blanks` · `Shuffle again` · `Unsaved changes` (leave window) · `{n} blank`. Style: no articles, "e.g.,", Oxford commas.
 
 ## Working on it
 

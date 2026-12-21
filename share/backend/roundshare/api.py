@@ -342,8 +342,12 @@ def unique_name(db, school_id, name, skip=None):
 
 @app.post("/api/packets")
 def create_packet(request: Request, data: dict = Body(default={})):
+    """Any member of a school makes packets.  A captain's packet starts shared with the school; a student's with just
+    the student (the school's captains manage it, as for every packet whose list names no captain)."""
     me = me_of(request)
-    require_captain(me)
+    require_person(me)
+    if not me.school_id:
+        raise ApiError(403, "no_school")
     db = get_db()
     guards.require_writes(db)
     name = unique_name(db, me.school_id, data.get("name"))
@@ -360,7 +364,8 @@ def create_packet(request: Request, data: dict = Body(default={})):
                    "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", me.school_id, name, level, diff,
                    1 if data.get("print_difficulty") else 0, me.id, t, t)
         pid = r.rowid
-        stmts = [("INSERT INTO packet_editors (packet_id, school_id) VALUES (?, ?)", (pid, me.school_id))]
+        stmts = [("INSERT INTO packet_editors (packet_id, school_id) VALUES (?, ?)", (pid, me.school_id)) if me.captain
+                 else ("INSERT INTO packet_editors (packet_id, person_id) VALUES (?, ?)", (pid, me.id))]
         if n and subjects:
             pos = 1024.0
             for i in range(n):
@@ -697,6 +702,10 @@ def bulk(request: Request, data: dict = Body(default={})):
                   "(SELECT 1 FROM tags WHERE lower(name) = lower(?))", (name, me.id, t, name))] +
                 [("INSERT OR IGNORE INTO packet_tags (packet_id, tag_id) SELECT ?, id FROM tags WHERE lower(name) = lower(?)",
                   (i, name)) for i in ids])
+    elif action == "untag":   # take a tag off every chosen packet
+        name = str(data.get("tag") or "").strip().lstrip("#")
+        db.many([("DELETE FROM packet_tags WHERE packet_id = ? AND tag_id IN (SELECT id FROM tags WHERE lower(name) = lower(?))", (i, name))
+                 for i in ids] + [("DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM packet_tags)", ())])
     else:
         raise ApiError(400, "bad_action")
     return {"ok": True}
@@ -893,8 +902,9 @@ def to_dump(request: Request, data: dict = Body(default={})):
 
 
 @app.post("/api/questions/{qid}/override")
-def override_check(qid: str, request: Request):
-    """Mark the current AI check as overridden: the question counts as fine (green, no check mark)."""
+def override_check(qid: str, request: Request, data: dict = Body(default={})):
+    """Mark the current AI check as overridden: the question counts as fine (green, no check mark); {"undo": true}
+    takes the override back."""
     me = me_of(request)
     require_person(me)
     db = get_db()
@@ -902,6 +912,9 @@ def override_check(qid: str, request: Request):
     if not row:
         raise ApiError(404, "gone")
     Perms(db, me).packet(row["packet_id"], "edit")
+    if data.get("undo"):
+        db.run("UPDATE questions SET check_override = NULL WHERE id = ?", qid)
+        return {"ok": True}
     if not row["checked_at"]:
         raise ApiError(409, "nothing")
     h = check_hash(from_row(row))

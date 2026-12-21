@@ -479,3 +479,20 @@ def test_every_font_compiles(tmp_path, font):
                                  "date": True, "color1": "B42318", "color2": "2E7D4F", "toptext": "For practice only & fun"})
     out = exporter.compile_pdfs(db, [pkt], s)
     assert out[1][:4] == b"%PDF"
+
+
+def test_student_packets_and_untag(client):
+    c = client
+    sid = c.post("/api/admin/schools", json={"name": "Stu"}, headers=H(c.admin)).json()["id"]
+    cap = c.post("/api/admin/captains", json={"school_id": sid, "username": "stucap", "discord": "sc"}, headers=H(c.admin)).json()["code"]
+    s1, s2 = [p["code"] for p in c.post("/api/school/people", json={"usernames": ["onee", "twoo"]}, headers=H(cap)).json()["people"]]
+    # a student's packet: theirs and the captains', not the whole school's
+    pid = c.post("/api/packets", json={"name": "Mine", "preload": {"n": 1, "subjects": ["Physics"]}}, headers=H(s1)).json()["id"]
+    assert c.get(f"/api/packets/{pid}", headers=H(s1)).json()["can_edit"]
+    assert c.get(f"/api/packets/{pid}", headers=H(cap)).json()["can_manage"]
+    assert c.get(f"/api/packets/{pid}", headers=H(s2)).status_code in (403, 404)
+    # tags off several packets at once
+    c.post("/api/packets/bulk", json={"ids": [pid], "action": "tag", "tag": "wk1"}, headers=H(cap))
+    assert c.get(f"/api/packets/{pid}", headers=H(cap)).json()["tags"] == ["wk1"]
+    c.post("/api/packets/bulk", json={"ids": [pid], "action": "untag", "tag": "wk1"}, headers=H(cap))
+    assert c.get(f"/api/packets/{pid}", headers=H(cap)).json()["tags"] == []

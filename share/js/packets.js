@@ -1,8 +1,8 @@
 // The shelf of packet cards (spec §5.1) and the create-packet dialog (§5.9, §6.1).
 import { api } from "./api.js";
 import { go, state } from "./app.js";
-import { ask, btn, busy, clear, confirm, dialog, download, fail, h, icon, seg, shake, toggle } from "./dom.js";
-import { fetchFile } from "./api.js";
+import { ask, btn, busy, clear, closePop, confirm, dialog, download, fail, h, icon, popover, seg, shake, toggle, offIcon } from "./dom.js";
+import { cache, fetchFile } from "./api.js";
 import { offline } from "./offlinestore.js";
 const offlineStore = () => offline;
 import { SHORT, SUBJECTS } from "./text.js";
@@ -47,7 +47,7 @@ export async function packetsScreen(panel) {
       mine && ps.some((p) => p.published_at) ? btn("btn icon", "lock-open", null, "Unpublish", async () => {
         if (await confirm("Unpublish to allow editing?")) return bulk("unpublish");
       }) : null,
-      mine ? btn("btn icon", "hashtag", null, "Tag", async () => { const t = await ask(null, "#"); if (t) return bulk("tag", { tag: t }); }) : null,
+      mine ? btn("btn icon", "hashtag", null, "Tags", (e) => tagPop(e.currentTarget, ps)) : null,
       mine && ps.every((p) => !p.published_at) ? btn("btn icon", "trash", null, "Delete", async () => {
         if (await confirm(null, h("div.col", h("div.row", ps.map((p) => h("span.pill.sm", p.name))), h("p", "Export first?"),
           h("div.row", btn("btn", "file-csv", "CSV", "CSV", () => exportNow(ps, "csv")), btn("btn", "file-zipper", "ZIP", "ZIP", () => exportNow(ps, "zip")))), "purple"))
@@ -55,6 +55,23 @@ export async function packetsScreen(panel) {
       }) : null,
       btn("btn icon flat", "xmark", null, "Clear", () => { picked.clear(); draw(); drawBulk(); }),
     ] : visible.size ? btn("btn icon flat", "check-double", null, "Select all (Ctrl+A)", selectAll) : null);
+  };
+  // tags of several packets at once: each tag one of them has (× takes it off all), and a box to add one to all
+  const tagPop = async (anchor, ps) => {
+    let all = [];
+    try { all = (await api.get("/api/tags")).tags; } catch { /* offline: no suggestions */ }
+    const have = [...new Set(ps.flatMap((p) => p.tags))].sort();
+    const list = h("datalist", { id: "bulktags" }, all.map((t) => h("option", { value: t })));
+    const inp = h("input.box.sm", { placeholder: "#", list: "bulktags", style: { width: "10em" }, onkeydown: (e) => {
+      if (e.key !== "Enter") return;
+      const t = e.target.value.trim().replace(/^#/, "");
+      if (t) { closePop(); bulk("tag", { tag: t }); }
+    } });
+    popover(anchor, h("div.col", { style: { gap: "8px" } },
+      have.length ? h("div.row", have.map((t) => h("span.pill.sm.tint.entry", "#" + t, " ", h("span.x", { role: "button", tabindex: 0, title: "Remove",
+        onclick: () => { closePop(); bulk("untag", { tag: t }); } }, icon("xmark"))))) : null,
+      h("div.row", inp, list)));
+    setTimeout(() => inp.focus(), 0);
   };
   const shelf = h("div");
   const chips = h("div.row");
@@ -80,7 +97,8 @@ export async function packetsScreen(panel) {
       const sorted = list.sort((a, b) => rank(b) - rank(a) || (b.updated_at || "").localeCompare(a.updated_at || ""));
       // offline packets (this browser only) sit on the first tab, for everyone
       const first = tab === (me.person.school_id ? "own" : "shared");
-      body = h("div.shelf", tab === "own" && captain ? [addCard(), importCard()] : null, first ? offlineCards() : null, cards(sorted));
+      // everyone in a school makes packets; captains also import whole files as one packet per round
+      body = h("div.shelf", tab === "own" ? [addCard(), captain ? importCard() : null] : null, first ? offlineCards() : null, cards(sorted));
     }
     clear(shelf, body);
   };
@@ -104,9 +122,10 @@ export async function packetsScreen(panel) {
   };
   const addCard = () => h("button.card.add", { type: "button", title: "New packet", onclick: () => createDialog() }, icon("plus"));
   const offlineCards = () => [
-    h("button.card.add.offline", { type: "button", title: "Offline packet", onclick: () => createDialog({ offline: true }) }, icon("plus"), " ", icon("plug-circle-xmark")),
+    // a new offline packet only without internet (online, a real packet is better)
+    !cache.offline ? null : h("button.card.add.offline", { type: "button", title: "Offline packet", onclick: () => createDialog({ offline: true }) }, icon("plus"), " ", offIcon()),
     ...offlineStore().list().map((p) => h("a.card.offline", { href: `#/p/${p.id}` },
-      h("div.name", icon("plug-circle-xmark"), " ", p.name),
+      h("div.name", offIcon(), " ", p.name),
       h("div.meta", h("span.grow"), h("span.count", { title: `${p.questions.filter((q) => q.stem.trim()).length} questions` },
         String(p.questions.filter((q) => q.stem.trim()).length))))),
   ];
@@ -143,6 +162,7 @@ async function exportNow(ps, format) {
  *  `from`: the packet being duplicated (its name, difficulty, tags and layout are the defaults). */
 export function createDialog({ from = null, offline = false } = {}) {
   // offline: the same window makes offline packets (this browser only; no tags, nothing sent to the server)
+  const cap = state.me?.person?.role === "captain";   // tags are for captains (students' packets get them from a captain)
   const s = { n: "24", mode: from ? "copy" : "sequence", seq: [...SUBJECTS], pick: new Set(SUBJECTS), tags: [...(from?.tags || [])] };
   const rows = [{ name: from ? `${from.name} (2)` : "", difficulty: from?.difficulty ?? null }];
   const rowBox = h("div.col");
@@ -201,15 +221,15 @@ export function createDialog({ from = null, offline = false } = {}) {
           ? await api.post(`/api/packets/${from.id}/template`, { name: r.name.trim(), difficulty: r.difficulty })
           : await api.post("/api/packets", { name: r.name.trim(), difficulty: r.difficulty, preload: { n: Number(s.n) || 0, mode: s.mode, subjects } });
         made.push(res.id);
-        if (s.tags.length || from) await api.put(`/api/packets/${res.id}/tags`, { tags: s.tags });
+        if ((s.tags.length || from) && cap) await api.put(`/api/packets/${res.id}/tags`, { tags: s.tags });
       }
       // stay on this window, busy, until the new packet (or the shelf) has loaded
       await go(made.length === 1 ? `#/p/${made[0]}` : "#/packets?" + Date.now());
       d.close();
     } catch (er) { fail(er); if (made.length) { d.close(); go("#/packets?" + Date.now()); } }
   });
-  const d = dialog({ class: "roomy" }, h("h2", icon(from ? "clone" : "plus"), offline ? [" ", icon("plug-circle-xmark")] : null),
-    h("div.col", rowBox, h("div.row", addRow), offline ? null : tagBox,
+  const d = dialog({ class: "roomy" }, h("h2", icon(from ? "clone" : "plus"), offline ? [" ", offIcon()] : null),
+    h("div.col", rowBox, h("div.row", addRow), offline || !cap ? null : tagBox,
       h("div.row", { style: { marginTop: ".5rem" } }, pairs, seg(modes, s.mode, (v) => { s.mode = v; drawSeq(); })),
       seqBox),
     h("div.actions", btn("btn icon", "xmark", null, "Cancel", () => d.close()), create));

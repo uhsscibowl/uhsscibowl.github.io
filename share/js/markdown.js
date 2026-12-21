@@ -84,16 +84,66 @@ function body(x, lead) {
   return lines;
 }
 
-/** The whole question as Markdown, laid out like the PDF. */
+/** The whole question as Markdown: "**TOSS-UP 1** — Earth and Space — *Short Answer* — question", then the choices or
+ *  items, the answer, accepts, rejects and notes. */
 export function questionMarkdown(q, num) {
-  const head = `**${q.type}**`;
-  const lead = `${num}) ${q.subject} – *${FORMAT[q.kind] || "Short Answer"}*`;
-  const lines = [head, ""];
+  const lead = `**${q.type} ${num}** — ${q.subject} — *${FORMAT[q.kind] || "Short Answer"}* —`;
+  const lines = [];
   if (q.kind === "VISUAL") {
     lines.push(`${lead} ${plainText(q.stem)}`);
-    for (const p of q.parts) lines.push("", ...body(p, `${p.label})`));
+    for (const p of q.parts) lines.push("", ...body(p, `**${p.label})** *${FORMAT[p.kind] || "Short Answer"}* —`));
   } else lines.push(...body(q, lead));
   if (q.notes) lines.push("", `*NOTE: ${plainText(q.notes)}*`);
   // line breaks that Markdown keeps: two spaces before each newline inside a block
   return lines.join("\n").replace(/([^\n])\n(?=[^\n])/g, "$1  \n") + "\n";
+}
+
+// ---------------------------------------------------------------- plain TeX (also offline)
+// The same as the server's Copy plain TeX (exporter.plain_tex and ScienceBowl.tex_text), so it works without internet.
+function texText(s) {
+  const out = [];
+  for (const part of (s || "").split(/((?<!\\)\$(?:\\\$|[^$])+?(?<!\\)\$)/)) {
+    if (part.length > 1 && part.startsWith("$") && part.endsWith("$")) { out.push(part); continue; }
+    let p = part.replace(/\(read: ((?:[^()]|\([^()]*\))*)\)/g, (m, g) => "\u0000" + g + "\u0001");
+    p = p.replace(/\\\$/g, "\u0002").replace(/\\/g, "\\textbackslash{}").replace(/&/g, "\\&").replace(/%/g, "\\%").replace(/#/g, "\\#")
+      .replace(/_/g, "\\_").replace(/~/g, "\\textasciitilde{}").replace(/\^/g, "\\textasciicircum{}").replace(/\u0002/g, "\\$");
+    p = p.replace(/\u0000/g, "\\textit{(read: ").replace(/\u0001/g, ")}");
+    p = p.replace(/(?<![\w\\])-(?=\d)/g, "\\textminus{}");
+    out.push(p);
+  }
+  let open = true;
+  return out.join("").replace(/"/g, () => { const r = open ? "``" : "''"; open = !open; return r; });
+}
+
+/** One question in standard LaTeX (amsmath and mhchem), for any document. */
+export function plainTex(q, num = 1) {
+  const fmt = (k) => (k === "MC" ? "Multiple Choice" : "Short Answer");
+  const out = [`{\\centering\\textbf{${q.kind === "VISUAL" ? "VISUAL BONUS" : q.type}}\\par}`];
+  const body = (x, lead) => {
+    const lines = [`${lead} --- \\textit{${fmt(x.kind)}} \\quad ${texText(x.stem)}\\par`];
+    if (x.kind === "MC") x.options.forEach((o, i) => lines.push(`${LETTERS[i]}) ${texText(o)}\\par`));
+    else if (x.kind === "IDENTIFY" || x.kind === "ORDER") x.options.forEach((o, i) => lines.push(`${i + 1}) ${texText(o)}\\par`));
+    lines.push(`\\medskip ANSWER: ${texText(composeAnswer(x))}\\par`);
+    if (x.accept?.length) lines.push(`(ACCEPT: ${texText(x.accept.join("; "))})\\par`);
+    if (x.reject?.length) lines.push(`(DO NOT ACCEPT: ${texText(x.reject.join("; "))})\\par`);
+    return lines;
+  };
+  if (q.kind === "VISUAL") {
+    out.push(`${num}) ${q.subject} --- \\textit{Visual} \\quad ${texText(q.stem)}\\par`);
+    for (const p of q.parts) out.push(...body(p, `${p.label})`));
+  } else out.push(...body(q, `${num}) ${q.subject}`));
+  if (q.notes) out.push(`\\textit{NOTE: ${texText(q.notes)}}\\par`);
+  return out.join("\n");
+}
+
+/** Whole packets as one plain LaTeX document (the TeX download, made here). */
+export function plainTexDocument(packets) {
+  const head = "\\documentclass[11pt]{article}\n\\usepackage[margin=1in]{geometry}\n\\usepackage{amsmath,amssymb}\n\\usepackage[version=4]{mhchem}\n" +
+    "\\setlength{\\parindent}{0pt}\n\\setlength{\\parskip}{0.5em}\n\\begin{document}\n";
+  const parts = packets.map((p) => {
+    const qs = p.questions.filter((q) => q.stem.trim());
+    let n = 0;
+    return `\\section*{${texText(p.name)}}\n\n` + qs.map((q) => { if (q.type === "TOSS-UP") n++; return plainTex(q, Math.max(n, 1)) + "\n\\medskip\\hrule\\medskip"; }).join("\n\n");
+  });
+  return head + parts.join("\n\n") + "\n\\end{document}\n";
 }

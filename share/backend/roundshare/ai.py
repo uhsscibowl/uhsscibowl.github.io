@@ -498,6 +498,9 @@ def suggested_answer(q, ans):
         cur = {p["label"]: p["answer"] for p in q["parts"]}
         out = {k: norm(v) for k, v in ans.items() if k in cur and norm(v) and norm(v) != norm(cur[k])}
         return out or None
+    if q["kind"] in ("IDENTIFY", "ORDER") and isinstance(ans, str):   # "132 (1 (Cold), ...)" or "1, 3, 2" -> "132"
+        head = ans.split("(")[0].strip().upper()
+        ans = head if head in ("ALL", "NONE") else re.sub(r"\D", "", head)
     if not isinstance(ans, str) or not norm(ans) or norm(ans) == norm(q["answer"]):
         return None
     return norm(ans)
@@ -523,9 +526,9 @@ def check_payload(q, level):
          "kind": q["kind"], "stem": q["stem"], "options": q["options"], "answer": q["answer"],
          "accept": q["accept"], "reject": q["reject"], "notes": q["notes"],
          "parts": [{**{k: p[k] for k in ("label", "kind", "stem", "options", "answer", "accept", "reject")},
-                    **({"answer_items": answer_items(p)} if answer_items(p) else {})} for p in q["parts"]]}
-    if answer_items(q):
-        d["answer_items"] = answer_items(q)
+                    **({"answer": f'{p["answer"]} ({answer_items(p)})'} if answer_items(p) else {})} for p in q["parts"]]}
+    if answer_items(q):   # the items spelled out with the answer itself: "132 (1 (Cold), 3 (Warm), 2 (Stationary))"
+        d["answer"] = f'{q["answer"]} ({answer_items(q)})'
     if q["kind"] == "MC" and q.get("answer_text"):
         d["answer_text"] = q["answer_text"]
     return json.dumps(d, ensure_ascii=False)
@@ -636,6 +639,8 @@ def run_check(qid, person_id, job, gemma=False):
             if verdict not in ("Verified", "Minor Issues", "Major Issues"):
                 verdict = "Minor Issues"
             fb = result.get("feedback") or ""
+            if fb.strip().strip(".").lower() in ("none", "n/a", "na", "no issues", "nothing to fix"):   # say nothing, not "None"
+                fb = ""
             also = [a for a in (result.get("also_accept") or []) if isinstance(a, str)]
             sug = suggested_answer(q, result.get("answer"))
             # the check says the key is wrong: two other models solve the question on their own first

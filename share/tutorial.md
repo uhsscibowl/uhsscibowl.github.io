@@ -12,7 +12,7 @@ Your captain may instead give you your school's **join code**, which starts with
 
 ## Packets
 
-The first tab shows packets in three groups: your school's, packets other schools have shared with you, and published packets (sorted by season). Each card shows the school, the difficulty, any tags, and how many questions have text compared with the number of slots, so `12/14` means two slots are still empty. <i class="fa-solid fa-lock"></i> means published.
+The first tab shows packets in three groups: your school's, packets other schools have shared with you, and published packets (sorted by season). Each card shows the school, the difficulty, any tags, and how many questions have text compared with the number of slots, so `12/14` means two slots are still empty. <i class="fa-solid fa-lock"></i> means published. Anyone in a school can make a packet with <i class="fa-solid fa-plus"></i>; a student's packet is shared with just that student and the school's captains until a captain shares it further.
 
 <div data-demo="shelf"></div>
 
@@ -71,12 +71,13 @@ Little amber pills appear under a question when something doesn't follow the usu
 
 ### Saving
 
-Nothing is saved until you press **Save** or Ctrl+S. An amber dot in a question's circle means it has unsaved changes; <i class="fa-solid fa-rotate-left"></i> next to **Unsaved changes** lets you throw away the changes to one question, or all of them. If someone else saved the same question after you opened it, the question tells you. **Overwrite** keeps your version and **Reload** takes theirs. Either way, check that nothing important got lost.
+Nothing is saved until you press **Save** or Ctrl+S. Delete removes the selected questions (after asking), and right-clicking a question in the list opens its menu. Ctrl+Z right after clicking a <i class="fa-solid fa-bolt"></i> pill takes that fix back. An amber dot in a question's circle means it has unsaved changes; <i class="fa-solid fa-rotate-left"></i> next to **Unsaved changes** lets you throw away the changes to one question, or all of them. If someone else saved the same question after you opened it, the question tells you. **Overwrite** keeps your version and **Reload** takes theirs. Either way, check that nothing important got lost.
 
 
 ### Without internet
 
-The site keeps a copy of itself and of the packets you open (and your school's newest ones), so it opens and you can read them with no connection; a grey bar and a plug at the top of the window say you're offline, and nothing can be changed until the connection is back. To write questions offline, use an **offline packet**: the <i class="fa-solid fa-plus"></i> <i class="fa-solid fa-plug-circle-xmark"></i> card on the shelf makes them, with the same choices as a new packet (names, difficulties, how many pairs, and the subject order). It lives only in this browser, works like any packet (without AI checks), and **Save** keeps it here. Back online, <i class="fa-solid fa-code-merge"></i> adds its questions to the end of a real packet you pick; it never merges by itself, and afterwards you can keep it or throw it away.
+The site keeps a copy of itself and of the packets you open (and your school's newest ones), so it opens and you can read them with no connection; a grey bar and a crossed-out Wi-Fi sign at the top of the window say you're offline (click the sign to check again right away), and nothing can be changed until the connection is back. To write questions offline, use an **offline packet**: the <i class="fa-solid fa-plus"></i> card with the crossed-out Wi-Fi sign, which appears on the shelf when you're offline, makes them, with the same choices as a new packet (names, difficulties, how many pairs, and the subject order). It lives only in this browser, works like any packet (without AI checks), and **Save** keeps it on this device; <i class="fa-solid fa-download"></i> downloads it as TeX or Markdown. Back online, <i class="fa-solid fa-code-merge"></i> merges it into a real packet you pick: at the end, at the start or after a question, filling that packet's empty questions of the same type and subject first if you like, and sorting afterwards with the Sort window's preview. The packet opens with the questions in it; **Save** there makes them real, and then you can keep the offline packet or throw it away. It never merges by itself.
+
 ## The AI check
 
 On a saved question, <i class="fa-solid fa-wand-magic-sparkles"></i> (or `ctrl+enter`) asks an AI to look it over. It looks for anything that would make the question wrong or open to a challenge, then for formatting problems. It never rewrites your question.
@@ -224,7 +225,7 @@ Suggestions appear on each question with the old and new text side by side. Anyo
 ### Other tools
 
 * <i class="fa-solid fa-hashtag"></i> adds tags, which everyone can filter by.
-* <i class="fa-solid fa-arrow-down-wide-short"></i> sorts a packet into a subject order, a toss-up and a bonus of each subject in turn. It can fill gaps with empty questions, or leave them out.
+* <i class="fa-solid fa-arrow-down-wide-short"></i> sorts a packet into a subject order, a toss-up and a bonus of each subject in turn, and shows the result before anything changes, with how many questions of each subject there will be (and how many are empty). It can fill gaps with empty questions or leave them out, add empty pairs up to a number of pairs, and shuffle the questions within each subject (<i class="fa-solid fa-dice"></i> draws again).
 * <i class="fa-solid fa-clone"></i> opens the new-packet window set to this packet: the same layout (slots and subjects, but empty), difficulty and tags, so you can change just the difficulty, or make several copies at once.
 * A red <i class="fa-solid fa-star"></i> next to a question's number marks a problem with the packet's order: a toss-up with no bonus after it, a bonus with no toss-up before it, or a pair whose subjects differ. Click it to fix it in one step (add the missing question, or make the pair's subjects match), or to ignore it, once or for the whole packet.
 * <i class="fa-solid fa-hand"></i> rates every toss-up's neg-bait at once, without a full AI check.

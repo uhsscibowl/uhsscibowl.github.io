@@ -1,11 +1,11 @@
 // The packet editor (spec §5): top bar, question rail, question card, saving and the AI check.
 import { api, cache, fetchFile, imageBlob, imageURL, stream } from "./api.js";
 import { directory, setLeaveGuard, state } from "./app.js";
-import { ask, btn, clear, closePop, confirm, copyText, debounce, demoRefused, dialog, download, errText, fail, h, hint, hints, icon, picker, placePop, popover, seg, shake, sortable, toast, toggle } from "./dom.js";
+import { ask, btn, clear, closePop, confirm, copyText, debounce, demoRefused, dialog, download, errText, fail, h, hint, hints, icon, picker, placePop, popover, seg, shake, sortable, toast, toggle, offIcon } from "./dom.js";
 import { uploadImage } from "./images.js";
 import {
   CHECK_FIELDS, LETTERS, SHORT, SUBJECTS, canon, composeAnswer, convertText, dismiss, emptyPart, emptyQuestion, get, hasContent, isDismissed, label, lint,
-  numbers, orderProblems, previewHTML, readPartial, renderText, set, sortQuestions, statedCount,
+  newId, numbers, orderProblems, previewHTML, readPartial, renderText, set, sortQuestions, statedCount,
 } from "./text.js";
 
 const DIFFS = ["RR", "Early DE", "Mid DE", "Late DE"];
@@ -110,16 +110,18 @@ export class Editor {
       document.addEventListener("keydown", this.onKey);
       window.addEventListener("beforeunload", this.beforeUnload);
       setLeaveGuard(async () => {
-        if (this.dirty() && !(await confirm("Discard changes?"))) return false;
+        if (this.dirty() && !(await this.leaveDialog())) return false;
         document.removeEventListener("keydown", this.onKey);
         window.removeEventListener("beforeunload", this.beforeUnload);
         Object.values(this.streams).forEach((a) => a.abort());
         return true;
       });
     }
+    this.takeMerge();
     this.draw();
     this.qs.filter((q) => q.checking).forEach((q) => this.watchCheck(q, "GET"));
     if (p.review?.status === "running") this.pollReview();
+    if (this.mergeSort) { this.mergeSort = false; this.sortDialog(); }
   }
 
   local(q) {
@@ -337,14 +339,16 @@ export class Editor {
       // unsaved changes: an amber dot inside the status circle
       if (this.isDirty(q) && !(q._conflict || q._locked)) { badge.classList.add("dirty"); if (badge.textContent) badge.classList.add("marked"); badge.append(h("span.dot")); badge.title = "Unsaved"; }
       return h("li" + (q.type === "BONUS" ? ".bonus" : "") + (q.id === this.cur ? ".on" : "") + (this.sel.has(q.id) ? ".sel" : "") ,
-        { "data-id": q.id, onclick: (e) => this.pick(q.id, e) },
-        h("span.pill.sm." + (q.type === "TOSS-UP" ? "tu" : "b"), q.type === "TOSS-UP" ? "TU" : q.kind === "VISUAL" ? "VB" : "B"),
+        { "data-id": q.id, onclick: (e) => this.pick(q.id, e),
+          // right-click: the question's menu, with Delete
+          oncontextmenu: (e) => { e.preventDefault(); if (!this.sel.has(q.id)) this.pick(q.id); this.moreMenu(e.currentTarget, this.qs.find((x) => x.id === q.id), true); } },
+        h("span.pill.sm." + (q.type === "TOSS-UP" ? "tu" : "b"), { title: q.subject }, q.type === "TOSS-UP" ? "TU" : q.kind === "VISUAL" ? "VB" : "B"),
         bin ? h("span.num.when", { title: q.deleted_at ? ptTime(q.deleted_at) : null }, q.deleted_at ? shortDate(q.deleted_at) : "")
           : h("span.num", dump ? SHORT[q.subject] || "" : nums[i],
           // a packet-order problem: a red star with the problem as its tooltip; a click offers fixes
           probs[i] ? h("button.star", { type: "button", title: probs[i].map((p) => p.text).join("\n"),
             onclick: (e) => { e.stopPropagation(); this.orderPop(e.currentTarget, probs[i]); } }, icon("star")) : null),
-        q.stem.trim() ? h("span.snip", pend.has(q.id) ? icon("bolt") : null, auto.has(q.id) ? h("span", { title: "AI-edited" }, icon("robot")) : null, q.stem.replace(/\$[^$]*\$/g, "…").slice(0, 60)) : h("span.snip.empty"),
+        q.stem.trim() ? h("span.snip", pend.has(q.id) ? icon("bolt") : null, auto.has(q.id) ? h("span", { title: "AI-edited" }, icon("robot")) : null, q.stem.replace(/\$([A-Za-z])\$/g, "$1").replace(/\$[^$]*\$/g, "…").slice(0, 60)) : h("span.snip.empty"),
         badge,
         q._conflict || q._locked ? h("span", { title: "Problem", style: { color: "var(--red)" } }, icon("circle-exclamation"))
           : h("span"));
@@ -420,7 +424,12 @@ export class Editor {
       const i = this.qs.findIndex((q) => q.id === p.key.split(":")[1]);
       const q = this.qs[i];
       if (p.code === "no_bonus") return [btn("btn sm", "plus", "Add bonus", null, () => { this.qs.splice(i + 1, 0, blank("BONUS", q.subject)); done(); })];
-      if (p.code === "no_tossup") return [btn("btn sm", "plus", "Add toss-up", null, () => { this.qs.splice(i, 0, blank("TOSS-UP", q.subject)); done(); })];
+      if (p.code === "no_tossup") {
+        // a bonus right before its toss-up: swapping the two fixes both
+        const nx = this.qs[i + 1];
+        return [nx && nx.type === "TOSS-UP" ? btn("btn sm", "right-left", "Swap", null, () => { this.qs.splice(i, 2, nx, q); done(); }) : null,
+          btn("btn sm", "plus", "Add toss-up", null, () => { this.qs.splice(i, 0, blank("TOSS-UP", q.subject)); done(); })];
+      }
       return [btn("btn sm", "pen", `Make TU${p.n} ${p.b.subject}`, null, () => { p.tu.subject = p.b.subject; done(); }),
         btn("btn sm", "pen", `Make B${p.n} ${p.tu.subject}`, null, () => { p.b.subject = p.tu.subject; done(); })];
     };
@@ -441,11 +450,11 @@ export class Editor {
   }
 
   /** Turn a checked question green even though the AI found issues (green without the check mark). */
-  async override(q) {
-    if (!(await confirm("Override AI result?"))) return;
+  async override(q, undo = false) {
+    if (!undo && !(await confirm("Override AI result?"))) return;
     try {
-      await api.post(`/api/questions/${q.id}/override`);
-      q.check = { ...q.check, override: true };
+      await api.post(`/api/questions/${q.id}/override`, undo ? { undo: true } : {});
+      q.check = { ...q.check, override: !undo };
       this.drawRail(); if (q.id === this.cur) this.drawAI(q);
     } catch (e) { fail(e); }
   }
@@ -606,6 +615,7 @@ export class Editor {
     el.addEventListener("focus", () => (this.lastField = el));
     el.addEventListener("keydown", (e) => this.textKeys(e, el));
     el.addEventListener("input", () => {
+      this.undoFresh = false;   // typing since: Ctrl+Z is the field's own again
       const { text, removed } = convertText(el.value);
       if (removed) this.removedFlag.add(this.cur);
       if (text !== el.value) {
@@ -722,8 +732,10 @@ export class Editor {
   }
 
   /** A choice or list item: one line that wraps (and grows) instead of running out of the box. */
-  itemBox(value, onEnter) {
-    const ta = h("textarea.box.itembox", { rows: 1, value, onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); onEnter?.(e); } } });
+  itemBox(value, onEnter, placeholder = null) {
+    // Enter makes a new item in lists; in notes (no onEnter) it is a line break
+    const ta = h("textarea.box.itembox", { rows: 1, value, placeholder, style: placeholder ? { width: "100%" } : null,
+      onkeydown: (e) => { if (e.key === "Enter" && onEnter) { e.preventDefault(); onEnter(e); } } });
     const grow = () => { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + 2 + "px"; };
     ta.addEventListener("input", grow);
     requestAnimationFrame(grow);
@@ -745,7 +757,11 @@ export class Editor {
           if (x.answer === L) x.answer_text = "";
           pillEl.replaceChildren(icon("check"), h("span", { html: renderText(composeAnswer(x) || "–") }));
         }, base),
-        h("input", { type: "radio", name, checked: x.answer === L, title: "Correct", onchange: () => { x.answer = L; x.answer_text = ""; this.changed(); pillEl.replaceChildren(icon("check"), h("span", { html: renderText(composeAnswer(x) || "–") })); } })));
+        h("input", { type: "radio", name, checked: x.answer === L, title: "Correct",
+          onclick: (e) => {   // the chosen choice clicked again: no answer
+            if (x.answer === L) { e.target.checked = false; x.answer = ""; x.answer_text = ""; this.changed(); pillEl.replaceChildren(icon("check"), h("span", "–")); }
+          },
+          onchange: () => { x.answer = L; x.answer_text = ""; this.changed(); pillEl.replaceChildren(icon("check"), h("span", { html: renderText(composeAnswer(x) || "–") })); } })));
       const items = h("div.items.sortitems", rows);
       clear(box, items, h("div.row", pillEl));
       // drag a choice to reorder: the answer letter follows its choice
@@ -883,7 +899,7 @@ export class Editor {
     }
     if (withNotes) {
       let nb;
-      const note = h("div", this.bindText(h("input.box", { value: x.notes, placeholder: "Notes", style: { width: "100%" } }), x, ["notes"], (v) => {
+      const note = h("div", this.bindText(this.itemBox(x.notes, null, "Notes"), x, ["notes"], (v) => {
         nb.querySelector("i").className = `fa-${v ? "solid" : "regular"} fa-note-sticky`;
       }));
       nb = toggle("note-sticky", "Notes", !!x.notes, note);
@@ -977,7 +993,7 @@ export class Editor {
       (q.contributors || []).map((c) => h("span.pill.sm.ghost", { title: "Contributor" }, c.name)));
   }
 
-  moreMenu(anchor, q) {
+  moreMenu(anchor, q, withDelete = false) {
     popover(anchor, h("div.menu",
       h("button", { type: "button", onclick: () => { closePop(); this.copyTex(q, "plain"); } }, icon("file-lines"), "Copy plain TeX"),
       h("button", { type: "button", onclick: () => { closePop(); this.copyTex(q); } }, icon("copy"), "Copy fancy TeX"),
@@ -990,7 +1006,8 @@ export class Editor {
         icon("table"), "Copy CSV row"),
       h("button", { type: "button", onclick: async () => { closePop(); try { await copyText((await api.post("/api/prompt", { kind: "check", question: q, level: this.p.level })).text); } catch (e) { fail(e); } } },
         icon("robot"), "Copy AI prompt"),
-      this.editable && !q._locked ? h("button", { type: "button", onclick: () => { closePop(); this.resetQuestion(q); } }, icon("rotate-left"), "Reset question") : null));
+      this.editable && !q._locked ? h("button", { type: "button", onclick: () => { closePop(); this.resetQuestion(q); } }, icon("rotate-left"), "Reset question") : null,
+      withDelete && this.editable ? h("button", { type: "button", onclick: () => { closePop(); this.deleteSelected(); } }, icon("trash"), "Delete") : null));
   }
 
   /** Empty the question (its type and subject stay); like any edit, it takes effect on Save. */
@@ -1010,6 +1027,7 @@ export class Editor {
 
   async copyTex(q, kind = "tex") {
     const num = numbers(this.qs)[this.qs.indexOf(q)] || 1;
+    if (kind === "plain") { await copyText((await import("./markdown.js")).plainTex(q, num)); return; }
     try { const r = await api.post("/api/questions/snippet", { question: q, num }); await navigator.clipboard.writeText(r[kind]); toast("Copied", "ok"); } catch (e) { fail(e); }
   }
 
@@ -1076,8 +1094,9 @@ export class Editor {
       const items = lint(q);
       const ro = !this.editable || q._locked;
       const pill = (it) => {
-        const p = h("span.pill.warn" + (it.fix || it.apply ? ".fixpill" : ""), { onclick: () => this.applyLint(q, it), title: it.fix || it.apply ? "Fix" : null },
-          it.fix || it.apply ? icon("bolt") : it.guide !== undefined ? icon("volume-high") : null, it.text,
+        const act = it.fix || it.apply || it.guide !== undefined;
+        const p = h("span.pill.warn" + (act ? ".fixpill" : ""), { onclick: () => this.applyLint(q, it), title: act ? "Fix" : null },
+          act ? icon("bolt") : null, it.text,
           ro ? null : h("button.btn.flat.sm", { type: "button", title: "Dismiss", onclick: (e) => { e.stopPropagation(); dismiss(q, it.k, it.s); this.changed(true); } }, "×"));
         return it.fix || it.apply ? hint(p, "bolt") : p;
       };
@@ -1095,6 +1114,9 @@ export class Editor {
 
   applyLint(q, it) {
     if (!this.editable || q._locked) return;
+    (this.undo ||= []).push({ id: q.id, before: structuredClone(Object.fromEntries(FIELDS_UNDO.map((k) => [k, q[k]]))) });
+    if (this.undo.length > 30) this.undo.shift();
+    this.undoFresh = true;
     if (it.apply) { it.apply(it.path.length > 1 ? get(q, it.path.slice(0, -1)) : q); this.changed(true); this.drawCard(); return; }
     const el = this.cardEl.querySelector(`[data-path='${JSON.stringify(it.path)}']`);
     if (it.guide !== undefined && el) {
@@ -1122,6 +1144,9 @@ export class Editor {
       out.set(q.id, p);
       prev = p;
     });
+    // a big reorder (Sort) can leave no room between kept positions: then number them all afresh
+    const vals = this.qs.map((q) => out.get(q.id));
+    if (vals.some((v, i) => i && !(v - vals[i - 1] > 1e-6))) this.qs.forEach((q, i) => out.set(q.id, (i + 1) * 1024));
     return out;
   }
 
@@ -1157,6 +1182,14 @@ export class Editor {
       this.loadedOrder = this.qs.filter((q) => q.version != null).map((q) => q.id).join(",");
       if (r.removed) toast("Unsupported character removed", "warn");
       toast(problems ? "Not saved" : "Saved", problems ? "bad" : "ok");
+      // the offline packet that was merged in: keep it, or throw it away now
+      if (this.mergedFrom && !problems) {
+        const from = this.mergedFrom;
+        this.mergedFrom = null;
+        const { offline } = await import("./offlinestore.js");
+        const op = offline.get(from);
+        if (op && await confirm(null, h("div.row", icon("trash"), offIcon(), h("b", op.name)), "purple")) offline.remove(from);
+      }
     } catch (e) {
       if (e.code === "no_access" || e.code === "published") { send.forEach((q) => (q._locked = true)); toast("No access", "bad"); }
       else fail(e);
@@ -1180,13 +1213,54 @@ export class Editor {
     this.save();
   }
 
+  /** An offline packet being merged into this one (offline.js): its questions go in, unsaved — into blank questions of
+   *  the same type and subject first if asked, then at the chosen place — and Sort opens if asked. */
+  takeMerge() {
+    let m;
+    try { m = JSON.parse(sessionStorage.getItem("share.merge") || "null"); } catch { m = null; }
+    if (!m || m.dest !== this.p.id || !this.editable) return;
+    sessionStorage.removeItem("share.merge");
+    const fresh = [];
+    for (const src of m.questions) {
+      const slot = m.replace ? this.qs.find((q) => !hasContent(q) && !q._merged && q.type === src.type && q.subject === src.subject) : null;
+      if (slot) { Object.assign(slot, structuredClone({ ...src, id: slot.id })); slot._merged = true; continue; }
+      const q = { ...emptyQuestion(src.type, src.subject), ...structuredClone(src), id: newId(), version: null, contributors: [], check: null };
+      q._orig = null; q._checked = null;
+      fresh.push(q);
+    }
+    const at = m.after === null ? this.qs.length : m.after === "" ? 0 : this.qs.findIndex((q) => q.id === m.after) + 1;
+    this.qs.splice(Math.max(0, at), 0, ...fresh);
+    this.mergedFrom = m.from;
+    this.mergeSort = !!m.sort;
+    this.cur = fresh[0]?.id || this.cur;
+  }
+
+  /** Leaving with unsaved changes: which questions, then Save (and leave), Discard (and leave) or stay. */
+  leaveDialog() {
+    return new Promise((res) => {
+      const nums = numbers(this.qs);
+      const dirty = this.qs.filter((q) => this.isDirty(q));
+      let done = false;
+      const end = (v) => { done = true; res(v); d.close(); };
+      const d = dialog(h("h2", "Unsaved changes"),
+        h("div.row", dirty.length ? dirty.map((q) => h("span.pill.sm" + (q.type === "BONUS" ? ".b" : ".tu"), label(q, nums[this.qs.indexOf(q)])))
+          : h("span.pill.sm", icon("arrow-down-1-9"))),
+        h("div.actions", btn("btn icon", "xmark", null, "Cancel", () => end(false)),
+          btn("btn purple", "rotate-left", "Discard", null, () => end(true)),
+          btn("btn solid", "floppy-disk", "Save", null, async () => { await this.save(); if (!this.dirty()) end(true); })));
+      d.addEventListener("close", () => { if (!done) res(false); });
+    });
+  }
+
   /** The questions with unsaved changes, each with its own discard, and Discard all. */
   discardDialog() {
     const nums = numbers(this.qs);
     const rows = h("div.col");
     const draw = () => {
       const dirty = this.qs.filter((q) => this.isDirty(q));
-      if (!dirty.length) { d.close(); return; }
+      if (!this.dirty()) { d.close(); return; }
+      // only the order changed: Discard all puts it back
+      if (!dirty.length) { clear(rows, h("div.row", h("span.pill.sm", icon("arrow-down-1-9")))); return; }
       clear(rows, dirty.map((q) => h("div.row.nw",
         h("span.pill.sm" + (q.type === "BONUS" ? ".b" : ".tu"), label(q, nums[this.qs.indexOf(q)])),
         h("span.snip", (q.stem || "").replace(/\$[^$]*\$/g, "…").slice(0, 70)), h("span.grow"),
@@ -1313,11 +1387,13 @@ export class Editor {
       "+ ", h("span", { html: renderText(a) }), ro ? null : h("button.btn.flat.sm", { type: "button", title: "Dismiss", onclick: (e) => { e.stopPropagation(); dismiss(q, "ai:accept:" + a, q.stem); this.changed(true); this.drawAI(q); } }, "×")));
     const thoughts = c?.thoughts || "";
     const thoughtBox = thoughts && this.showThoughts ? h("div.thoughts", thoughts) : null;
-    const copy = c?.verdict ? btn("btn icon flat sm", "copy", null, "Copy", () => copyText([c.verdict, c.feedback,
+    const copy = c?.verdict ? btn("btn icon flat sm", "copy", null, "Copy", () => copyText([`**${c.verdict}.** ${c.feedback || ""}`.trim(),
       c.also_accept?.length ? "+ " + c.also_accept.join("; ") : ""].filter(Boolean).join("\n\n"))) : null;
     const canOverride = !live && c?.verdict && c.verdict !== "Verified" && !c.override && !this.stale(q) && this.editable && !this.isDirty(q);
-    const verdict = v ? (c.override ? h("span.pill.ok", { title: c.verdict }, icon("circle")) : h("span.pill." + v[2] + (canOverride ? ".click" : ""),
-      { title: canOverride ? "Override" : null, onclick: canOverride ? () => this.override(q) : null }, c.verdict)) : null;
+    const verdict = v ? [h("span.pill." + v[2] + (canOverride ? ".click" : ""),
+      { title: canOverride ? "Override" : null, onclick: canOverride ? () => this.override(q) : null }, c.verdict),
+    // overridden: a green mark next to the verdict; clicking it takes the override back
+    c.override ? h("button.pill.sm.ok", { type: "button", title: "Override", onclick: this.editable ? () => this.override(q, true) : null }, icon("check")) : null] : null;
     // the model pill opens the exact prompt that was sent
     const model = c?.model ? (c.prompt && !live ? hint(h("button.pill.sm.ghost.mono", { type: "button", title: c.at ? `Prompt (${ptTime(c.at)})` : "Prompt", onclick: () => this.showPrompt(`/api/questions/${q.id}/prompt`) },
       c.model.replace(/^.*\//, ""), " ", icon("robot")), "model") : h("span.pill.sm.ghost.mono", { title: "Model" }, c.model.replace(/^.*\//, ""))) : null;
@@ -1563,26 +1639,74 @@ export class Editor {
   }
 
   /** Sort the packet into a subject sequence (no AI): toss-up and bonus pairs, optionally filling gaps with blanks. */
-  sortDialog() {
+  /** Sort the packet into a subject sequence (no AI), with a preview of the result before anything changes.
+   *  Options: sequence or random subjects, shuffling within each subject (questions leave their old pairs and places),
+   *  filling gaps with blanks, deleting blanks, and a number of pairs to reach with blank pairs.  The random parts are
+   *  drawn here, so the preview is exactly what Sort applies; the dice draws again.
+   *  `incoming`/`onApply`: the merge window uses the same choices for a packet with an offline packet's questions in it. */
+  sortDialog({ list = null, onApply = null } = {}) {
     const saved = JSON.parse(localStorage.getItem("share.sort") || "null") || {};
-    const s = { seq: saved.seq || [...SUBJECTS], random: !!saved.random, fill: !!saved.fill, drop: !!saved.drop };
-    // random order draws from every subject, so the sequence is hidden
-    const strip = subjectStrip(s.seq, (v) => (s.seq = v));
+    const s = { seq: saved.seq || [...SUBJECTS], random: !!saved.random, fill: !!saved.fill, drop: !!saved.drop, shuffle: !!saved.shuffle, pairs: "" };
+    const source = list || this.qs;
+    const blank = (type, subject) => { const q = emptyQuestion(type, subject); q._orig = null; q._checked = null; q.contributors = []; return q; };
+    let result = [];
+    const compute = () => {
+      let qs = [...source];
+      if (s.shuffle) for (let i = qs.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [qs[i], qs[j]] = [qs[j], qs[i]]; }
+      const seq = s.random ? [...SUBJECTS] : s.seq;
+      qs = sortQuestions(qs, { ...s, seq }, blank);
+      // up to the number of pairs asked for: blank pairs that carry on the sequence (or draw at random)
+      const want = Math.min(200, Number(s.pairs) || 0);
+      let have = qs.filter((q) => q.type === "TOSS-UP").length;
+      while (have < want) {
+        const subj = s.random ? seq[Math.floor(Math.random() * seq.length)] : seq[have % seq.length];
+        qs.push(blank("TOSS-UP", subj), blank("BONUS", subj));
+        have++;
+      }
+      result = qs;
+      drawPreview();
+    };
+    const preview = h("ol.preview");
+    const summary = h("div.row");
+    const drawPreview = () => {
+      const nums = numbers(result);
+      clear(preview, result.map((q, i) => h("li" + (q.type === "BONUS" ? ".bonus" : ""),
+        h("span.pill.sm." + (q.type === "TOSS-UP" ? "tu" : "b"), { title: q.subject }, q.type === "TOSS-UP" ? "TU" : q.kind === "VISUAL" ? "VB" : "B"),
+        h("span.num", nums[i]),
+        h("span.subj.soft", SHORT[q.subject] || q.subject),
+        hasContent(q) ? h("span.snip", q.stem.replace(/\$([A-Za-z])\$/g, "$1").replace(/\$[^$]*\$/g, "…").slice(0, 60)) : h("span.snip.empty"))));
+      // per subject: how many questions, and how many of them are blank
+      const by = {};
+      for (const q of result) { const b = (by[q.subject] ||= { n: 0, blank: 0 }); b.n++; if (!hasContent(q)) b.blank++; }
+      clear(summary, Object.entries(by).map(([subj, b]) => h("span.pill.sm", { title: `${b.n} questions` }, SHORT[subj] || subj, " ", h("b", b.n),
+        b.blank ? h("span.soft", { title: `${b.blank} blank` }, " ", icon("square", "regular"), " ", b.blank) : null)));
+    };
+    const strip = subjectStrip(s.seq, (v) => { s.seq = v; compute(); });
     strip.hidden = s.random;
+    const dice = btn("btn icon sm", "dice", null, "Shuffle again", () => compute());
+    const showDice = () => (dice.hidden = !(s.random || s.shuffle));
+    const pairsIn = h("label.row", h("input.box.mono", { type: "number", min: 0, value: s.pairs, title: "Pairs", style: { width: "6em" },
+      oninput: (e) => { s.pairs = e.target.value; compute(); } }), h("span.soft", "Pairs"));
     const d = dialog({ class: "roomy" }, h("h2", icon("arrow-down-wide-short")),
       h("div.col",
-        seg([{ value: false, icon: "arrow-right-long", title: "Sequence" }, { value: true, icon: "shuffle", title: "Random" }], s.random, (v) => { s.random = v; strip.hidden = v; }, "sm"),
+        h("div.row", seg([{ value: false, icon: "arrow-right-long", title: "Sequence" }, { value: true, icon: "shuffle", title: "Random" }], s.random,
+          (v) => { s.random = v; strip.hidden = v; showDice(); compute(); }, "sm"),
+        toggle(null, "dice", s.shuffle, (v) => { s.shuffle = v; showDice(); compute(); }, "Shuffle"), dice),
         strip,
-        h("div.row", toggle(null, "square-plus", s.fill, (v) => (s.fill = v), "Fill gaps with blanks"),
-          toggle(null, "eraser", s.drop, (v) => (s.drop = v), "Delete blank questions"))),
+        h("div.row", toggle(null, "square-plus", s.fill, (v) => { s.fill = v; compute(); }, "Fill gaps with blanks"),
+          toggle(null, "eraser", s.drop, (v) => { s.drop = v; compute(); }, "Delete blank questions"), pairsIn),
+        summary, preview),
       h("div.actions", btn("btn icon", "xmark", null, "Cancel", () => d.close()),
         btn("btn solid icon", "check", null, "Sort", () => {
-          localStorage.setItem("share.sort", JSON.stringify(s));
-          this.qs = sortQuestions(this.qs, s.random ? { ...s, seq: [...SUBJECTS] } : s, (type, subject) => { const q = emptyQuestion(type, subject); q._orig = null; q._checked = null; q.contributors = []; return q; });
-          if (!this.qs.some((q) => q.id === this.cur)) this.cur = this.qs[0]?.id || null;
+          localStorage.setItem("share.sort", JSON.stringify({ ...s, pairs: "" }));
           d.close();
+          if (onApply) { onApply(result); return; }
+          this.qs = result;
+          if (!this.qs.some((q) => q.id === this.cur)) this.cur = this.qs[0]?.id || null;
           this.drawRail(); this.drawCard(); this.status();
         })));
+    showDice();
+    compute();
   }
 
   topbarRefresh() { const t = this.panel.querySelector(".topbar"); if (t) t.replaceWith(this.topbar()); this.status(); }
@@ -1708,7 +1832,20 @@ export class Editor {
   // ------------------------------------------------------------------ keys
   onKey(e) {
     if (!document.body.contains(this.panel)) return;
+    const typing = e.target.closest?.("input, textarea, select, [contenteditable]");
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); this.save(); }
+    // Ctrl+Z right after a lint fix (before any typing) takes the fix back
+    else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z" && this.undo?.length && this.undoFresh) {
+      e.preventDefault();
+      const u = this.undo.pop();
+      const q = this.qs.find((x) => x.id === u.id);
+      if (q) { Object.assign(q, structuredClone(u.before)); this.changed(true); this.drawCard(); }
+      this.undoFresh = this.undo.length > 0;
+    }
+    // Delete removes the selected questions (after asking), when not typing
+    else if (e.key === "Delete" && !typing && !document.querySelector("dialog[open]") && this.editable) {
+      e.preventDefault(); this.deleteSelected();
+    }
     else if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
       e.preventDefault();
       const i = this.qs.findIndex((q) => q.id === this.cur) + (e.key === "ArrowUp" ? -1 : 1);
@@ -1716,6 +1853,8 @@ export class Editor {
     } else if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); const q = this.q(); if (q) this.startCheck(q); }
   }
 }
+
+const FIELDS_UNDO = ["type", "subject", "subcategory", "kind", "stem", "options", "answer", "answer_text", "accept", "reject", "notes", "parts", "dismissed"];
 
 function remap(answer, fn, order, n) {
   if (answer === "ALL" || answer === "NONE" || !answer) {
