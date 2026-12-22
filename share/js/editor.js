@@ -1,7 +1,7 @@
 // The packet editor (spec §5): top bar, question rail, question card, saving and the AI check.
 import { api, cache, fetchFile, imageBlob, imageURL, stream } from "./api.js";
 import { directory, setLeaveGuard, state } from "./app.js";
-import { combo, tagEditor } from "./dom.js";
+import { aiSteps, combo, tagEditor } from "./dom.js";
 import { ask, btn, clear, closePop, confirm, copyText, debounce, demoRefused, dialog, download, errText, fail, h, hint, hints, icon, picker, placePop, popover, seg, shake, sortable, toast, toggle, offIcon } from "./dom.js";
 import { uploadImage } from "./images.js";
 import {
@@ -248,7 +248,7 @@ export class Editor {
       bin ? null : btn("btn sm", null, "+B", "Add bonus", () => this.add(["BONUS"])),
       dump ? null : btn("btn sm", null, "+TU/B", "Add pair", () => this.add(["TOSS-UP", "BONUS"])),
       h("span.grow"),
-      btn("btn sm icon", "right-left", null, "Move", (e) => this.movePop(e.currentTarget)),
+      btn("btn sm icon", "right-left", null, "Move", () => { const ids = this.selection(); if (ids.length) this.moveDialog(ids); }),
       this.p.kind === "dump" || this.p.community || !this.p.id ? null : btn("btn sm icon", "box-archive", null, "Move to Dump", () => this.toDump()),
       btn("btn sm icon", "trash", null, "Delete", () => this.deleteSelected())) : null;
     return h("div.rail", this.rail, foot);
@@ -534,15 +534,6 @@ export class Editor {
   }
 
   selection() { return this.sel.size ? [...this.sel] : this.cur ? [this.cur] : []; }
-
-  async movePop(anchor) {
-    const ids = this.selection();
-    if (!ids.length) return;
-    if (ids.some((id) => this.isDirty(this.qs.find((q) => q.id === id)))) { toast("Save first", "warn"); return; }
-    const { packets } = await api.get("/api/packets");
-    const targets = packets.filter((x) => x.can_edit && x.id !== this.p.id).map((x) => ({ key: x.id, label: `${x.name} (${x.school_name})`, icon: "layer-group" }));
-    popover(anchor, picker("Packet", () => targets, (o) => { closePop(); this.moveTo(o.key, ids, o.label); }));
-  }
 
   async moveTo(target, ids, name) {
     if (ids.some((id) => { const q = this.qs.find((x) => x.id === id); return !q || this.isDirty(q); })) { toast("Save first", "warn"); this.drawRail(); return; }
@@ -965,9 +956,11 @@ export class Editor {
       for (const [field, ic, title, cls, sign] of [["accept", "circle-check", "Accept", "accept", "+"], ["reject", "circle-xmark", "Reject", "reject", "−"]]) {
         let tb;
         const box = this.chips(x, field, cls, sign, (n) => (tb.querySelector("i").className = `fa-${n ? "solid" : "regular"} fa-${ic}`));
-        tb = toggle(ic, title, x[field].length > 0, box, "." + cls);
+        // labelled at the left, like ANSWER
+        const row = h("div.answer-row", h("span.label", title), box);
+        tb = toggle(ic, title, x[field].length > 0, row, "." + cls);
         bar.append(tb);
-        panels.append(box);
+        panels.append(row);
       }
     }
     // top level: the toggles go in the card's footer row (out.bar); in a visual part they head its panels
@@ -992,7 +985,7 @@ export class Editor {
         if (e.key === "Enter") { e.preventDefault(); if (commit(e.target)) { draw(); box.querySelector("input").focus(); } }
       }, onblur: (e) => { if (commit(e.target)) draw(); } });
       inp.commit = () => commit(inp);
-      clear(box, h("b", sign), x[field].map((a, i) => h("span.pill.sm", { "data-i": i }, h("span", { html: renderText(a) }),
+      clear(box, x[field].map((a, i) => h("span.pill.sm", { "data-i": i }, h("span", { html: renderText(a) }),
         h("button", { type: "button", title: "Remove", onclick: () => { x[field].splice(i, 1); this.changed(); onCount(x[field].length); draw(); } }, "×"))), inp);
       sortable(box, { draggable: ".pill", onEnd: (ev) => {
         const [m] = x[field].splice(ev.oldDraggableIndex, 1); x[field].splice(ev.newDraggableIndex, 0, m); this.changed(); draw();
@@ -1079,7 +1072,9 @@ export class Editor {
       item("robot", "Copy AI prompt", async () => {
         await copyText((await api.post("/api/prompt", many ? { kind: "check", questions: list, level: this.p.level } : { kind: "check", question: q, level: this.p.level })).text);
       }),
-      this.editable && !q._locked && !many ? item("rotate-left", "Reset question", () => this.resetQuestion(q)) : null,
+      // two different things: take back this question's unsaved edits, or empty it
+      this.editable && !q._locked && !many && this.isDirty(q) && q.version != null ? item("rotate-left", "Discard changes", () => this.discardOne(q)) : null,
+      this.editable && !q._locked && !many ? item("eraser", "Clear question", () => this.resetQuestion(q)) : null,
       this.editable ? item("arrow-right-to-bracket", "Move to", () => this.moveDialog(list.map((x) => x.id))) : null,
       withDelete && this.editable ? item("trash", "Delete", () => this.deleteSelected()) : null));
   }
@@ -1092,19 +1087,28 @@ export class Editor {
     let targets = [];
     try { targets = (await this.targets()).filter((t) => t.kind !== "deleted"); } catch (e) { fail(e); }
     const here = { id: this.p.id, name: this.p.name, kind: this.p.kind, school_name: this.p.school_name, here: true };
-    const packets = [here, ...targets.filter((t) => t.kind === "dump"), ...targets.filter((t) => t.kind !== "dump")];
+    // last: a new packet, named here (made when moving)
+    const fresh = { fresh: true, name: "", difficulty: null, school_name: state.me.person.school_name || "" };
+    const packets = [here, ...targets.filter((t) => t.kind === "dump"), ...targets.filter((t) => t.kind !== "dump"), fresh];
     let target = here, where = "end", gap = null, theirs = [];
     const nums = numbers(this.qs);
     const listBox = h("div.pklist");
     const posBox = h("div.col");
     const drawList = () => clear(listBox, packets.map((t) => h("button.pkrow" + (t === target ? ".on" : ""), { type: "button",
       onclick: async () => { target = t; drawList(); await drawPos(); } },
-      t.kind === "dump" ? h("span", { title: "Unused questions" }, icon("box-archive")) : icon(t.here ? "file-pen" : "layer-group"),
-      h("b", t.name), h("span.soft", `(${t.school_name})`))));
+      t.kind === "dump" ? h("span", { title: "Unused questions" }, icon("box-archive")) : icon(t.fresh ? "folder-plus" : t.here ? "file-pen" : "layer-group"),
+      t.fresh ? h("b", "New packet") : [h("b", t.name), h("span.soft", `(${t.school_name})`)])));
     const qsOf = () => (target.here ? this.qs.filter((q) => !ids.includes(q.id)) : theirs);
     const drawPos = async () => {
       gap = null;
       if (target.kind === "dump") { clear(posBox); return; }
+      if (target.fresh) {   // its name and difficulty, as in the new-packet window
+        const nm = h("input.box", { placeholder: "Name", value: fresh.name, style: { flex: "1", minWidth: "12em" }, oninput: (e) => (fresh.name = e.target.value) });
+        clear(posBox, h("div.row.nw", nm, seg([{ value: null, label: "–", title: "No difficulty" }, ...DIFFS.map((x) => ({ value: x, label: x }))],
+          fresh.difficulty, (v) => (fresh.difficulty = v), "sm")));
+        setTimeout(() => nm.focus(), 0);
+        return;
+      }
       if (!target.here) {
         clear(posBox, h("span.bigspin.sm", h("i.fa-solid.fa-spinner")));
         try { theirs = (await api.get(`/api/packets/${target.id}`)).questions; } catch (e) { fail(e); theirs = []; }
@@ -1122,6 +1126,15 @@ export class Editor {
         (v) => { where = v; between.hidden = v !== "middle"; }, "sm"), between);
     };
     const go = btn("btn solid", "arrow-right-to-bracket", "Move", null, async () => {
+      if (target.fresh) {
+        if (!fresh.name.trim()) { shake(go, posBox.querySelector("input")); return; }
+        if (moving.some((q) => this.isDirty(q))) { shake(go); toast("Save first", "warn"); return; }
+        try {
+          const made = await api.post("/api/packets", { name: fresh.name.trim(), difficulty: fresh.difficulty, preload: { n: 0 } });
+          Object.assign(target, { id: made.id, name: fresh.name.trim(), fresh: false });
+          theirs = [];
+        } catch (e) { fail(e); return; }
+      }
       const qs = target.kind === "dump" ? [] : qsOf();
       const at = where === "start" ? 0 : where === "end" || gap == null ? qs.length : gap;
       if (where === "middle" && gap == null && qs.length) { shake(go, posBox.querySelector(".gaps")); return; }
@@ -1156,7 +1169,7 @@ export class Editor {
 
   /** Empty the question (its type and subject stay); like any edit, it takes effect on Save. */
   async resetQuestion(q) {
-    if (!(await confirm("Reset question?"))) return;
+    if (!(await confirm("Clear question?"))) return;
     Object.assign(q, { kind: "SA", subcategory: "", stem: "", options: [], answer: "", answer_text: "", accept: [], reject: [], notes: "",
       image: null, parts: [], dismissed: [] });
     this.changed(true); this.drawCard();
@@ -1247,12 +1260,12 @@ export class Editor {
       const items = lint(q);
       const ro = !this.editable || q._locked;
       const pill = (it) => {
-        const act = it.fix || it.apply || it.guide !== undefined;
-        const p = h("span.pill.warn" + (act ? ".fixpill" : ""), { onclick: () => this.applyLint(q, it), title: act ? "Fix" : null,
+        const act = !ro && (it.fix || it.apply || it.guide !== undefined);   // read-only (published): just the note
+        const p = h("span.pill.warn" + (act ? ".fixpill" : ""), { onclick: act ? () => this.applyLint(q, it) : null, title: act ? "Fix" : null,
           onmouseenter: () => this.markLint(it, true), onmouseleave: () => this.markLint(it, false) },
           act ? icon("bolt") : null, it.text,
           ro ? null : h("button.btn.flat.sm", { type: "button", title: "Dismiss", onclick: (e) => { e.stopPropagation(); dismiss(q, it.k, it.s); this.changed(true); } }, "×"));
-        return it.fix || it.apply ? hint(p, "bolt") : p;
+        return act && (it.fix || it.apply) ? hint(p, "bolt") : p;
       };
       // a visual bonus's part problems are shown inside that part
       const partBoxes = [...this.cardEl.querySelectorAll(".partlint")];
@@ -1284,10 +1297,12 @@ export class Editor {
     if (b <= a) return;
     const cs = getComputedStyle(el);
     const m = h("div.lintmark");
-    for (const k of ["font", "letterSpacing", "lineHeight", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "borderTopWidth",
+    // the font one property at a time (the "font" shorthand reads as "" in some browsers, and the copy then sits lower)
+    for (const k of ["fontFamily", "fontSize", "fontWeight", "fontStyle", "fontVariant", "fontStretch", "fontFeatureSettings", "letterSpacing", "lineHeight", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "borderTopWidth",
       "borderRightWidth", "borderBottomWidth", "borderLeftWidth", "textAlign", "boxSizing", "wordSpacing", "tabSize"]) m.style[k] = cs[k];
-    const r = el.getBoundingClientRect(), pr = el.offsetParent?.getBoundingClientRect() || { left: 0, top: 0 };
-    Object.assign(m.style, { left: `${r.left - pr.left}px`, top: `${r.top - pr.top}px`, width: `${r.width}px`, height: `${r.height}px`,
+    // relative to the card's padding box: its border (the card's thick colored top) is not part of the offset
+    const op = el.offsetParent, r = el.getBoundingClientRect(), pr = op?.getBoundingClientRect() || { left: 0, top: 0 };
+    Object.assign(m.style, { left: `${r.left - pr.left - (op?.clientLeft || 0)}px`, top: `${r.top - pr.top - (op?.clientTop || 0)}px`, width: `${r.width}px`, height: `${r.height}px`,
       whiteSpace: el.tagName === "TEXTAREA" ? "pre-wrap" : "pre", borderStyle: "solid", borderColor: "transparent" });
     m.append(document.createTextNode(v.slice(0, a)), h("mark", v.slice(a, b)), document.createTextNode(v.slice(b)));
     el.offsetParent?.append(m);
@@ -1602,6 +1617,8 @@ export class Editor {
     // other models solved it on their own because the check called the key wrong; some found the key right
     const dispute = !live && c?.dispute?.length ? h("button.pill.sm.warn", { type: "button", onclick: () => this.showDispute(c.dispute) },
       icon("scale-balanced"), " ", "Key disputed") : null;
+    // nothing to show (say, a check with only neg-bait, or classifications that all match): no box at all
+    if (!verdict && !live && !dispute && !pills.filter(Boolean).length && !fb.length && !answerPills.length && !also.length) { clear(this.aiBox); return; }
     clear(this.aiBox, h("div.ai" + (!live && this.stale(q) ? ".stale" : ""),
       h("div.row", verdict || (live ? h("span.pill.sm.purple", { title: "Checking" }, h("span.pulse")) : null), dispute, pills,
         h("span.grow"),
@@ -1652,8 +1669,25 @@ export class Editor {
     const r = this.p.review;
     if (!r || r.hidden) { clear(this.reviewBox); return; }
     // the review runs on the server: this page can be closed meanwhile
-    if (r.status === "running") { clear(this.reviewBox, h("div.reviewpanel", h("div.row", h("span.pulse.ai"), h("b", "Packet review"), h("span.soft", "Leave anytime")))); return; }
-    if (r.status === "failed") { clear(this.reviewBox, h("div.reviewpanel", h("span.pill.bad", "Review failed"))); return; }
+    if (r.status === "running") {
+      const p = r.progress || {};
+      clear(this.reviewBox, h("div.reviewpanel", h("div.row", h("span.pulse.ai"), h("b", "Packet review"), h("span.soft", "Leave anytime"),
+        p.done ? h("span.pill.sm", { title: `${p.done} questions` }, icon("layer-group"), " ", p.total ? `${p.done}/${p.total}` : String(p.done)) : null,
+        h("span.grow"), btn("btn icon flat sm", "circle-info", null, "Details", () => this.reviewSteps(r)))));
+      return;
+    }
+    if (r.status === "failed") {
+      // what happened (the steps, the busy models, the error code); the × clears it, which brings back an earlier review
+      clear(this.reviewBox, h("div.reviewpanel", h("div.row", h("span.pill.bad", "Review failed"), h("span.grow"),
+        btn("btn icon flat sm", "circle-info", null, "Details", () => this.reviewSteps(r)),
+        this.editable && typeof r.id === "number" ? btn("btn icon flat sm", "xmark", null, "Close", async () => {
+          try { await api.del(`/api/reviews/${r.id}`); } catch (e) { fail(e); return; }
+          const p = await api.get(`/api/packets/${this.p.id}`).catch(() => null);
+          this.p.review = p?.review || null;
+          this.topbarRefresh(); this.drawReview(); this.drawRail(); this.drawCard();
+        }) : null)));
+      return;
+    }
     const res = this.rv()?.result;
     if (!res) { clear(this.reviewBox); return; }
     const refOf = Object.fromEntries(Object.entries(res.refs || {}).map(([ref, id]) => [id, ref]));
@@ -1691,6 +1725,21 @@ export class Editor {
       (res.cannot || []).map((c) => h("div.line", icon("hand"), c.ref && res.refs?.[c.ref] ? refPill(res.refs[c.ref]) : null, h("span", { html: renderText(c.note || "") })))));
   }
 
+  /** A packet review's steps: while it runs (redrawn as it goes), or after it failed (with the error and its code). */
+  reviewSteps(r) {
+    const body = h("div");
+    const show = () => {
+      const cur = this.p.review?.id === r.id || r.status === "running" ? this.p.review || r : r;
+      const failed = cur.status === "failed", res = failed ? cur.result || {} : {};
+      clear(body, aiSteps((failed ? res.progress : cur.progress) || {}, failed),
+        failed ? h("div.row", h("span.pill.bad", errText({ code: res.error })), res.ref ? h("span.pill.sm.ghost.mono", { title: "Error code" }, res.ref) : null) : null);
+      if (cur.status !== "running") clearInterval(timer);
+    };
+    const timer = setInterval(() => { if (!d.open) clearInterval(timer); else show(); }, 1000);
+    const d = dialog({ class: "progress" }, h("h2", icon("list-check")), body, h("div.actions", btn("btn solid icon", "check", null, "Close", () => d.close())));
+    show();
+  }
+
   /** The review's pending suggestions for this question, each with a before/after view, and the changes it made. */
   reviewPills(q) {
     const r = this.rv();
@@ -1703,7 +1752,15 @@ export class Editor {
       done.length ? h("div.row", done.map((a) => h("span.pill.sm.tint", { title: a.reason }, icon("bolt"), " ", a.kinds.map((k) => CAP_LABEL[k] || k).join(", ")))) : null);
   }
 
+  /** One suggestion of the packet review, compared with the question as it is now: fields already changed to what it
+   *  suggests are left out (and nothing shows when none is left).  Clicking a row leaves it out of Accept (only the
+   *  rows still marked are applied). */
   suggestionBox(sg) {
+    const q = this.qs.find((x) => x.id === sg.qid);
+    const cur = (k) => (q ? q[k] : sg.before[k]);
+    const same = (a, b) => JSON.stringify(a ?? "") === JSON.stringify(b ?? "");
+    const keys = Object.keys(sg.fields).filter((k) => !same(cur(k), sg.fields[k]));
+    if (!keys.length) return null;
     const show = (k, v) => {
       if (Array.isArray(v) && k === "parts") return h("div.col", v.map((p) => h("div", { html: `<b>${p.label})</b> ` + renderText(p.stem) + (p.answer ? ` → ${renderText(p.answer)}` : "") })));
       if (Array.isArray(v)) return h("div", v.length ? v.map((x, i) => h("div", { html: (k === "options" ? `<b>${i + 1}.</b> ` : "") + renderText(x) })) : "–");
@@ -1711,35 +1768,54 @@ export class Editor {
     };
     const key = [...sg.kinds].sort().join(",");
     const like = this.rv().result.suggestions.filter((x) => x.status === "pending" && [...x.kinds].sort().join(",") === key).length;
-    // a small change shows word by word; a long rewrite shows whole
+    // a small change shows word by word; a long rewrite shows whole; a list shows item by item (a changed item whole)
     const pair = (k) => {
-      const a = sg.before[k], b = sg.fields[k];
-      if (typeof a === "string" && typeof b === "string" && !a.includes("$") && !b.includes("$")) {
-        const w = wordDiff(a, b);
+      const a = cur(k), b = sg.fields[k];
+      if (typeof a === "string" && typeof b === "string") {
+        const w = wordDiff(a, b, renderText);
         if (w) return [h("div.before.words", { html: w[0] }), h("div.after.words", { html: w[1] })];
       }
-      if (Array.isArray(a) && Array.isArray(b) && k === "options" && a.length === b.length && !a.concat(b).some((x) => String(x).includes("$"))) {
-        const rows = a.map((x, i) => wordDiff(String(x), String(b[i])) || [esc(x), esc(b[i])]);
-        return [h("div.before.words", rows.map((r, i) => h("div", { html: `<b>${i + 1}.</b> ` + r[0] }))),
-          h("div.after.words", rows.map((r, i) => h("div", { html: `<b>${i + 1}.</b> ` + r[1] })))];
+      if (Array.isArray(a) && Array.isArray(b) && k !== "parts") {
+        const n = Math.max(a.length, b.length), num = (i) => (k === "options" ? `<b>${i + 1}.</b> ` : "");
+        const rows = [...Array(n).keys()].map((i) => {
+          const x = a[i] == null ? null : String(a[i]), y = b[i] == null ? null : String(b[i]);
+          if (x === y) return [renderText(x), renderText(y)];
+          return (x != null && y != null && wordDiff(x, y, renderText)) || [x == null ? "" : `<del>${renderText(x)}</del>`, y == null ? "" : `<ins>${renderText(y)}</ins>`];
+        });
+        return [h("div.before.words", rows.map((r, i) => (a[i] == null ? null : h("div", { html: num(i) + r[0] })))),
+          h("div.after.words", rows.map((r, i) => (b[i] == null ? null : h("div", { html: num(i) + r[1] }))))];
       }
       return [h("div.before", show(k, a)), h("div.after", show(k, b))];
     };
+    const off = new Set();
+    const rows = keys.map((k) => {
+      const row = h("div.diff" + (this.editable ? ".pickable" : ""), { title: this.editable && keys.length > 1 ? "Accept" : null,
+        onclick: this.editable && keys.length > 1 ? () => { off.has(k) ? off.delete(k) : off.add(k); row.classList.toggle("off", off.has(k)); } : null },
+      h("span.label", FIELD_LABEL[k] || k), ...pair(k));
+      return row;
+    });
+    // as text, for pasting anywhere: the reason, then each field's new value
+    const asText = () => [sg.reason || "", ...keys.map((k) => `${(FIELD_LABEL[k] || k).toUpperCase()}: ${Array.isArray(sg.fields[k]) ? sg.fields[k].map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join("; ") : sg.fields[k]}`)].filter(Boolean).join("\n");
     return h("div.suggestion",
       h("div.row", sg.kinds.map((k) => h("span.pill.sm.review", icon(CAP_ICON[k] || "lightbulb"), " ", CAP_LABEL[k] || k)), h("span.grow"),
+        btn("btn icon flat sm", "copy", null, "Copy", () => copyText(asText())),
         this.editable && like > 1 ? btn("btn sm", "check-double", "Accept all like this", null, () => this.acceptLike(sg)) : null,
         this.editable ? btn("btn icon sm", "xmark", null, "Reject", () => this.decide(sg, false)) : null,
-        this.editable ? btn("btn icon sm solid", "check", null, "Accept", () => this.decide(sg, true)) : null),
+        this.editable ? btn("btn icon sm solid", "check", null, "Accept", () => this.decide(sg, true, keys.filter((k) => !off.has(k)))) : null),
       sg.reason ? h("div.soft", { html: renderText(sg.reason) }) : null,
-      Object.keys(sg.fields).map((k) => h("div.diff", h("span.label", FIELD_LABEL[k] || k), ...pair(k))));
+      rows);
   }
 
-  /** Accept or reject a suggestion (anyone who can edit the packet); the changed questions reload from the server. */
-  async decide(it, accept) {
+  /** Accept (all its fields, or only `keys`) or reject a suggestion (anyone who can edit the packet); the changed
+   *  question reloads from the server.  The values shown as current go along, so a change made meanwhile is caught. */
+  async decide(it, accept, keys = null) {
     const q = it.qid ? this.qs.find((x) => x.id === it.qid) : null;
     if ((q && this.isDirty(q)) || (!it.qid && accept && this.dirty())) { toast("Save first", "warn"); return; }
+    if (accept && keys && !keys.length) { this.decide(it, false); return; }
     try {
-      const r = await api.post(`/api/reviews/${this.p.review.id}/suggestions/${it.id}`, { accept });
+      const body = { accept };
+      if (accept && q) { body.fields = keys || Object.keys(it.fields); body.seen = Object.fromEntries(body.fields.map((k) => [k, q[k]])); }
+      const r = await api.post(`/api/reviews/${this.p.review.id}/suggestions/${it.id}`, body);
       this.p.review.result = r.result;
       if (accept && it.qid) await this.refetch([it.qid]);
       else if (accept) { await this.load(); return; }
@@ -1826,7 +1902,7 @@ export class Editor {
       if (!document.body.contains(this.panel) || location.hash.indexOf(`/p/${this.p.id}`) < 0) return;
       try {
         const p = await api.get(`/api/packets/${this.p.id}`);
-        if (p.review?.status === "running") { this.pollReview(); return; }
+        if (p.review?.status === "running") { this.p.review = p.review; this.drawReview(); this.pollReview(); return; }
         // the review may have changed questions: take the saved versions of every question without local edits
         this.p.review = p.review;
         Object.assign(this.p, { difficulty: p.difficulty });
@@ -1837,7 +1913,7 @@ export class Editor {
         if (!this.qs.some((q) => q.id === this.cur)) this.cur = this.qs[0]?.id || null;
         this.draw();
       } catch { this.pollReview(); }
-    }, 8000);
+    }, 4000);
   }
 
   /** Sort the packet into a subject sequence (no AI): toss-up and bonus pairs, optionally filling gaps with blanks. */
@@ -1907,14 +1983,24 @@ export class Editor {
         h("label.row", pairsBox, h("span.soft", "Pairs")),
         summary, preview),
       h("div.actions", btn("btn icon", "xmark", null, "Cancel", () => d.close()),
-        btn("btn solid icon", "check", null, "Sort", (e) => {
+        btn("btn solid icon", "check", null, "Sort", async (e) => {
           if (pairsBox.classList.contains("bad")) { shake(e.currentTarget, pairsBox); return; }
           localStorage.setItem("share.sort", JSON.stringify({ ...s, pairs: "" }));
           d.close();
           if (onApply) { onApply(result); return; }
+          // saved at once: blanks it removed are deleted on the server too (else they come back on reload),
+          // and the new order and new blanks are saved
+          const gone = this.qs.filter((q) => q.version != null && !result.includes(q)).map((q) => q.id);
           this.qs = result;
           if (!this.qs.some((q) => q.id === this.cur)) this.cur = this.qs[0]?.id || null;
           this.drawRail(); this.drawCard(); this.status();
+          try {
+            if (gone.length) {
+              await api.post("/api/questions/delete", { ids: gone });
+              this.loadedOrder = this.loadedOrder.split(",").filter((x) => !gone.includes(x)).join(",");
+            }
+          } catch (er) { fail(er); return; }
+          await this.save();
         })));
     showDice();
     compute();
@@ -2139,23 +2225,26 @@ export function unfinished(q) {
 
 const esc = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
-/** Word-level diff of two plain texts as [before html, after html] with the changed words marked, or null when most
- *  of the text changed (then the whole old and new texts read better). */
-export function wordDiff(a, b) {
-  const A = a.split(/(\s+)/), B = b.split(/(\s+)/);
+/** Word-level diff of two texts as [before html, after html] with the changed words marked, or null when most of the
+ *  text changed (then the whole old and new texts read better).  Math ($...$) counts as one word, so `render`
+ *  (renderText) can typeset each piece. */
+export function wordDiff(a, b, render = esc) {
+  const split = (t) => t.split(/(\$(?:\\.|[^$\\])*\$|\s+)/).filter((x) => x !== "");
+  const A = split(a), B = split(b);
   const n = A.length, m = B.length;
   if (n * m > 250000) return null;
   const L = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
   for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = A[i] === B[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
   let i = 0, j = 0, same = 0;
   const x = [], y = [];
+  const out = (t, tag) => (t.trim() ? `<${tag}>${render(t)}</${tag}>` : esc(t));
   while (i < n && j < m) {
-    if (A[i] === B[j]) { x.push(esc(A[i])); y.push(esc(B[j])); if (A[i].trim()) same++; i++; j++; }
-    else if (L[i + 1][j] >= L[i][j + 1]) { if (A[i].trim()) x.push(`<del>${esc(A[i])}</del>`); else x.push(esc(A[i])); i++; }
-    else { if (B[j].trim()) y.push(`<ins>${esc(B[j])}</ins>`); else y.push(esc(B[j])); j++; }
+    if (A[i] === B[j]) { x.push(render(A[i])); y.push(render(B[j])); if (A[i].trim()) same++; i++; j++; }
+    else if (L[i + 1][j] >= L[i][j + 1]) { x.push(out(A[i], "del")); i++; }
+    else { y.push(out(B[j], "ins")); j++; }
   }
-  for (; i < n; i++) x.push(A[i].trim() ? `<del>${esc(A[i])}</del>` : esc(A[i]));
-  for (; j < m; j++) y.push(B[j].trim() ? `<ins>${esc(B[j])}</ins>` : esc(B[j]));
+  for (; i < n; i++) x.push(out(A[i], "del"));
+  for (; j < m; j++) y.push(out(B[j], "ins"));
   const words = Math.max(A.filter((t) => t.trim()).length, B.filter((t) => t.trim()).length);
   return words && same / words >= 0.5 ? [x.join(""), y.join("")] : null;
 }

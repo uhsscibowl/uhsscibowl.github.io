@@ -3,7 +3,7 @@
 // -> Import, then optionally a packet review with the captain's choices.
 import { api } from "./api.js";
 import { state } from "./app.js";
-import { btn, clear, combo, dialog, errText, fail, h, hint, icon, message, seg, shake, sortable, toast, toggle } from "./dom.js";
+import { aiSteps, btn, clear, combo, dialog, errText, fail, h, hint, icon, message, seg, shake, sortable, toast, toggle } from "./dom.js";
 import { Editor, reviewControls, reviewSettings, subjectStrip } from "./editor.js";
 import { SUBJECTS, canon, emptyQuestion, label, leadIn, newId, numbers, sortQuestions } from "./text.js";
 
@@ -108,7 +108,7 @@ function sourceStep(body, { packetId, perRound }, next, discard) {
             if (v && src.foreign) toast("Doesn't seem to follow website format (AI parsing needed)", "warn");
             src.skip = v; src.chose = true; refreshDiscard(); drawSources();
           }, "sm"),
-        src.skip && src.count != null && !src.jsonError ? h("span.pill.sm", { title: `${src.count} questions` }, icon("layer-group"), " ", src.count) : null,
+        src.skip && src.count != null && (src.count || !src.jsonError) ? h("span.pill.sm", { title: `${src.count} questions` }, icon("layer-group"), " ", src.count) : null,
         src.jsonError ? jsonErrorPill(src.jsonError) : null) : null;
       const skipSeg = switchRow?.querySelector(".seg");
       // the site can read it (and AI parsing is chosen): Yes pulses, since the site's parser keeps it verbatim
@@ -257,20 +257,11 @@ function sourceStep(body, { packetId, perRound }, next, discard) {
 
 /** The steps of an AI parse, in a window that stays until it finishes or is cancelled (a click outside does nothing). */
 function progressWindow(onCancel) {
-  const steps = [["finding", "Finding AI"], ["generating", "Generating"], ["parsing", "Parsing response"]];
-  const list = h("table.steps");
-  const info = h("div.col.soft.tried");
-  const d = dialog({ class: "progress" }, h("h2", icon("wand-magic-sparkles")), list, info,
+  const body = h("div");
+  const d = dialog({ class: "progress" }, h("h2", icon("wand-magic-sparkles")), body,
     h("div.actions", btn("btn", "xmark", "Cancel", null, () => { onCancel(); d.close(); })));
   d.dataset.sticky = "1";
-  const show = (p = {}) => {
-    const at = Math.max(0, steps.findIndex(([k]) => k === (p.step || "finding")));
-    clear(list, h("tbody", steps.map(([k, t], i) => h("tr.step" + (i < at ? ".done" : i === at ? ".now" : ""),
-      h("td.ic", i < at ? icon("check") : i === at ? h("span.pulse.ai") : icon("circle", "regular")), h("td", t),
-      h("td", i === at && p.model && k !== "finding" ? h("span.pill.sm.ghost.mono", p.model.replace(/^.*\//, "")) : null)))));
-    clear(info, (p.tried || []).map((t) => h("div.row", icon("xmark"), h("span.mono", t.model.replace(/^.*\//, "")), t.key ? h("span", `#${t.key}`) : null, t.why ? h("span", t.why) : null)),
-      p.retries_left != null ? h("div", `${p.retries_left} retries left`) : null);
-  };
+  const show = (p = {}) => clear(body, aiSteps(p));
   show();
   return { d, show, close: () => d.open && d.close() };
 }

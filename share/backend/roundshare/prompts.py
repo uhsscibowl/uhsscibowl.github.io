@@ -65,6 +65,12 @@ Required form of short answers:
 - Units are never needed: an answer without units is read in SI base or derived units (meters, seconds, joules), and so is any quantity in the question given without units (t = 2 is seconds). Never ask for units in an answer or comment on their absence. "To the nearest X" means a multiple of X; numbers in a question are exact.
 - Answers are exact unless the question asks for rounding or an approximation: a decimal approximation of an exact value (2.02 for 10 sqrt(2)/7) is never an accept."""
 
+LEAVE_ALONE = """=== NEVER COMMENT ON OR CHANGE ===
+- Flavor text: names, jokes, meta-comments ("he puts it in the math section"), insults, or remarks you find offensive or tasteless, whatever their taste. Judge only the science, the wording and the formatting around them.
+- Author initials in square brackets at the end of a question ("[RK]", "[MC]"): they are not part of the question (and "[MC]" does not mean multiple choice).
+- Spacing inside math or \\ce, such as around operators ($x+3$ and $x + 3$ are both fine).
+- Answers that sound the same when read aloud: hyphenation or spacing (ZERO POINT ENERGY is fine; never suggest ZERO-POINT ENERGY), singular or plural, the answer plus units, or the answer plus a word the question already names (TEMPERATE PHAGE when it asks what kind of phage). None of these is an accept to add."""
+
 QUESTION_FIELDS = ('"level" (HS or MS), "type", "subject" (may be custom), "subcategory", "kind" (MC, SA, IDENTIFY, '
                    'ORDER or VISUAL), "stem", "options" (MC choices W to Z, or list items from item 1), "answer" (for IDENTIFY and ORDER, the selected item numbers, then in square brackets each selected number with its item: a copy the site adds for you, not part of the written answer), '
                    '"accept", "reject", "notes", and for VISUAL "parts" (each with "label", "kind", "stem", "options", '
@@ -101,6 +107,8 @@ Do not comment on difficulty, interest, length, or other things to ask. You may 
 
 {FORMATTING_CHECK}
 
+{LEAVE_ALONE}
+
 === VERDICT ===
 - "Major Issues": wrong key; several equally correct answers that an accept cannot fix; no correct MC choice; missing information that lets a correct player answer differently; a key in a forbidden form; LaTeX that would not compile.
 - "Minor Issues": a possible but unlikely challenge; a giveaway; a missing accept; a wrong guide; extraneous text; LaTeX that compiles but prints wrongly.
@@ -109,7 +117,7 @@ Do not comment on difficulty, interest, length, or other things to ask. You may 
 === FEEDBACK ===
 Plain text addressed to the writer, LaTeX allowed, as long as the problems require. Accuracy and ambiguity first, then LaTeX, then spelling and formatting, one paragraph each.
 - A scientific or logical problem (a wrong key, a false statement, an ambiguity): state the problem itself first, as a fact, with the reason: "Warm fronts bring calmer weather than stationary fronts because ...". For math and physics, show the complete working once. Then the fix only if it is not obvious. Never restate the problem in a second sentence.
-- A mechanical slip (a typo, punctuation, capitalization, LaTeX, formatting): give only the fix, as one short instruction: "Remove the asterisk at the beginning of the question." Never name the convention or standard it breaks, and never explain why it matters.
+- A mechanical slip (a typo, punctuation, capitalization, LaTeX, formatting): give only the fix, as one short instruction: "Remove the asterisk at the beginning of the question.", "Format the answer in all capitals with the optional word in parentheses." Never describe the slip ("The answer was not formatted ..."), never name the convention or standard it breaks, and never explain why it matters.
 - Give each fix once: no alternatives ("either ... or ..."), no reminders, no praise, summary, lists or headings, no conclusions such as whether the question can be used. Never say what is correct, what was checked, or why the key is right.
 - Refer to MC choices as W, X, Y and Z (never A to D) and to list items by number. Never mention field or key names ("stem", "options"): say "the question", "choice X", "item 2", "the answer".
 - The site writes MC, IDENTIFY and ORDER answers itself, so their format is always right: never comment on it. The square brackets after an IDENTIFY or ORDER answer only copy the items for you (read guides included) and are not printed: never comment on them or anything inside them; judge the items where they stand in the list.
@@ -351,6 +359,7 @@ Never write new content: no new questions, no new facts beyond what is needed to
     if st["caps"]["subcategory"] != "off":
         parts.append("=== SUBCATEGORIES ===\n" + sub_list)
     parts.append(FORMATTING)
+    parts.append(LEAVE_ALONE)
     if st["caps"]["unusable"] != "off":
         parts.append("=== UNUSABLE QUESTIONS ===\nList in \"unusable\" each question that cannot be made usable without "
                      "significant new input from a writer (unfinished, missing its answer and not solvable with certainty, "
@@ -373,7 +382,7 @@ Output only one JSON object, no code fences or other text:
 {{{", ".join(out_keys)}}}
 - "changes": one entry per question and purpose. "kinds" lists the keys above that the change uses; one change may use several keys when they touch the same field. "fields" holds the complete new value of every field it changes, and nothing else: any of "subject", "subcategory", "kind", "stem", "options", "answer", "answer_text", "accept", "reject", "notes", "parts" (all parts, complete). Formatting fixes inside a field you rewrite for another purpose are part of that change.
 - Two changes never set the same field of one question.
-- "reason": one plain sentence, LaTeX allowed, stating what was wrong; no praise and no conclusions.
+- "reason": one plain sentence, LaTeX allowed: a scientific or logical problem stated as a fact ("Peptidoglycan is not a protein."), and mechanical fixes as direct instructions ("Format the answer in all capitals with the optional word in parentheses."), never described in the past tense; no praise and no conclusions.
 - "difficulty" estimates use the four rounds; list only questions whose estimate differs from the packet's.
 - "cannot": what you would need to do but may not, or could not do with certainty.
 - "summary": at most three sentences about problems in the packet as a whole, or "". Not about variety, balance or coverage of subjects, subcategories, question styles or phrasing.

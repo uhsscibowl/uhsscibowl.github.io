@@ -29,7 +29,7 @@ export async function peopleScreen(panel) {
   const custom = gr.groups.filter((g) => g.kind === "custom");
   const groupBox = (p) => {
     const mine = custom.filter((g) => g.members.includes(p.id)).map((g) => g.name);
-    const ed = tagEditor(mine, () => custom.map((g) => g.name), { prefix: "", ic: "users", readOnly: !cap,
+    const ed = tagEditor(mine, () => custom.map((g) => g.name), { prefix: "", ic: "users", readOnly: !cap, tip: (c) => `Groups (${c.length})`,
       onAdd: async (name) => {
         try {
           const g = custom.find((x) => x.name === name);
@@ -128,7 +128,7 @@ export async function peopleScreen(panel) {
 /** The new school year, started by a captain (not by the calendar): each part is chosen here. */
 function newYearDialog(r, reload) {
   const me = state.me;
-  const st = { grades: true, dump: new Set(), delete_empty: false, join_code: false, hand: false, successor: null, discord: "" };
+  const st = { grades: true, dump: new Set(), delete_empty: false, purge_deleted: false, purge_dump: false, join_code: false, hand: false, successor: null, discord: "" };
   const graduating = me.person.grade === "12";
   const students = r.people.filter((p) => p.role === "student");
   const box = h("div.col.newyear");
@@ -145,6 +145,9 @@ function newYearDialog(r, reload) {
       h("div.row.indent", packets.map((p) => h("button.pill.sm" + (st.dump.has(p.id) ? ".b" : ".ghost"), { type: "button",
         onclick: () => { st.dump.has(p.id) ? st.dump.delete(p.id) : st.dump.add(p.id); draw(); } }, p.name)))) : null,
     check("delete_empty", "trash", "Empty packets"),
+    // erased for good: what's in the Deleted packet, and what's in the Dump
+    check("purge_deleted", "eraser", h("span", { title: "Delete permanently?" }, "Deleted ", icon("trash-can"))),
+    check("purge_dump", "eraser", h("span", { title: "Delete permanently?" }, "Dump ", icon("box-archive"))),
     check("join_code", "arrows-rotate", "Join code"));
   api.get("/api/packets").then(({ packets: ps }) => {
     packets = ps.filter((p) => p.own && !p.kind && !p.published_at && p.can_manage && p.filled);
@@ -159,7 +162,7 @@ function newYearDialog(r, reload) {
     }
     try {
       const res = await api.post("/api/school/new-year", { grades: st.grades, unc, dump: [...st.dump], delete_empty: st.delete_empty,
-        join_code: st.join_code, successor: st.hand ? { id: st.successor, discord: st.discord } : null });
+        purge_deleted: st.purge_deleted, purge_dump: st.purge_dump, join_code: st.join_code, successor: st.hand ? { id: st.successor, discord: st.discord } : null });
       d.close();
       state.me.new_year_due = false;
       document.querySelector('.tab[href="#/people"]')?.classList.remove("hint");

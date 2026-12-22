@@ -156,12 +156,16 @@ export function savedLater() {
 }
 /** Pills with × plus a type-to-find box that adds an existing item or a new one (Enter): packet tags, groups.
  *  `cur`: the chosen names (changed in place); `all()`: every existing name; onAdd(name) and onRemove(name) save. */
-export function tagEditor(cur, all, { prefix = "#", ic = "hashtag", onAdd, onRemove, readOnly = false } = {}) {
+export function tagEditor(cur, all, { prefix = "#", ic = "hashtag", onAdd, onRemove, readOnly = false, tip = null } = {}) {
   const list = h("div.row.tagchips");
-  const draw = () => clear(list, cur.map((t) => h("span.pill.sm.tint", prefix + t,
-    readOnly ? null : h("button.btn.flat.sm", { type: "button", title: "Remove", onclick: async () => {
-      const i = cur.indexOf(t); if (i >= 0) cur.splice(i, 1); draw(); await onRemove?.(t);
-    } }, "×"))));
+  let root = list;
+  const draw = () => {
+    clear(list, cur.map((t) => h("span.pill.sm.tint", prefix + t,
+      readOnly ? null : h("button.btn.flat.sm", { type: "button", title: "Remove", onclick: async () => {
+        const i = cur.indexOf(t); if (i >= 0) cur.splice(i, 1); draw(); await onRemove?.(t);
+      } }, "×"))));
+    if (tip) root.dataset.tip = tip(cur);   // e.g., "Groups (2)", kept up to date
+  };
   draw();
   if (readOnly) return list;
   const pk = picker(prefix || "+", () => {
@@ -173,10 +177,26 @@ export function tagEditor(cur, all, { prefix = "#", ic = "hashtag", onAdd, onRem
     return opts;
   }, async (o) => { if (!cur.includes(o.key)) { cur.push(o.key); draw(); await onAdd?.(o.key); } });
   const box = h("div.col.tageditor", list, pk);
+  root = box; draw();
   box.focus = () => pk.querySelector("input").focus();
   box.redraw = draw;
   return box;
 }
+/** The steps of an AI job (finding a model, generating, parsing), the models that were busy, retries left and, while it
+ *  generates, how many questions it has done ("12", or "12/48" when the total is known).  `failed`: it stopped at its step. */
+export function aiSteps(p = {}, failed = false) {
+  const steps = [["finding", "Finding AI"], ["generating", "Generating"], ["parsing", "Parsing response"]];
+  const at = Math.max(0, steps.findIndex(([k]) => k === (p.step || "finding")));
+  const count = p.done ? h("span.pill.sm", { title: `${p.done} questions` }, icon("layer-group"), " ", p.total ? `${p.done}/${p.total}` : String(p.done)) : null;
+  return h("div.col",
+    h("table.steps", h("tbody", steps.map(([k, t], i) => h("tr.step" + (i < at ? ".done" : i === at ? ".now" : ""),
+      h("td.ic", i < at ? icon("check") : i === at ? (failed ? icon("xmark") : h("span.pulse.ai")) : icon("circle", "regular")), h("td", t),
+      h("td", h("span.row", i === at && p.model && k !== "finding" ? h("span.pill.sm.ghost.mono", p.model.replace(/^.*\//, "")) : null,
+        k === "generating" && i <= at ? count : null)))))),
+    h("div.col.soft.tried", (p.tried || []).map((t) => h("div.row", icon("xmark"), h("span.mono", t.model.replace(/^.*\//, "")), t.key ? h("span", `#${t.key}`) : null, t.why ? h("span", t.why) : null)),
+      p.retries_left != null ? h("div", `${p.retries_left} retries left`) : null));
+}
+
 let contact = "";   // the admin's Discord (admin settings), for errors that need a person
 export function setContact(c) { contact = c || ""; }
 
@@ -192,7 +212,7 @@ const MESSAGES = {
   running: "Already running", gone: "Question gone", self: "Not yourself", not_empty: "Not empty", not_deleted: "Delete first",
   has_people: "Has members", no_school: "No school", conflict: "Already exists", offline: "Offline", empty: "Empty question", unfinished: "Unfinished", no_group: "Not found", bad_initials: "Invalid initials",
   community: "Community packet", demo: "", bad_question: "Invalid question", db_error: "Server error", nothing: "Nothing selected",
-  dump: "Dump packet", stale: "Changed since", loading: "Still loading",
+  dump: "Dump packet", stale: "Changed since", loading: "Still loading", bad_reply: "Couldn't parse",
 };
 export function errText(e) {
   const m = MESSAGES[e?.code];
@@ -439,24 +459,29 @@ document.addEventListener("mouseover", (e) => {
   tipFor = el;
   tipTimer = setTimeout(() => {
     if (tipFor !== el || !el.isConnected || !el.dataset.tip) return;
+    const r = el.getBoundingClientRect();
+    if (!r.width && !r.height) return;   // hidden or being redrawn: no tip in a corner
     const host = [...document.querySelectorAll("dialog[open]")].pop() || document.body;
     tipEl = h("div.tip", { role: "tooltip" }, el.dataset.tip);
     host.append(tipEl);
-    const r = el.getBoundingClientRect(), w = tipEl.offsetWidth, ht = tipEl.offsetHeight;
+    const w = tipEl.offsetWidth, ht = tipEl.offsetHeight;
     const top = r.top - ht - 6 >= 4 ? r.top - ht - 6 : r.bottom + 6;
     tipEl.style.top = `${top}px`;
     tipEl.style.left = `${Math.max(4, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 4))}px`;
   }, 350);
 }, true);
 document.addEventListener("mouseout", (e) => { if (tipFor && !tipFor.contains(e.relatedTarget)) hideTip(); }, true);
+// a redraw that takes the element away takes its tip too (it would stay where the element was)
+new MutationObserver(() => { if (tipFor && !tipFor.isConnected) hideTip(); }).observe(document.documentElement, { subtree: true, childList: true });
 for (const ev of ["mousedown", "scroll", "keydown"]) document.addEventListener(ev, hideTip, true);
 
 
 /** Something that needs the internet, tried offline: it shakes and an "Offline" tip shows under it for a moment. */
 export function refuseOffline(el) {
-  if (!el?.getBoundingClientRect) return;
+  if (!el?.getBoundingClientRect || !el.isConnected) return;
   shake(el);
   const r = el.getBoundingClientRect();
+  if (!r.width && !r.height) return;
   const host = [...document.querySelectorAll("dialog[open]")].pop() || document.body;
   const t = h("div.tip", { role: "status" }, "Offline");
   host.append(t);

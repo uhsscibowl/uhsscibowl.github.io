@@ -521,8 +521,7 @@ body.stale::before { content: ""; position: fixed; top: 0; left: 0; right: 0; he
 .card.offline, .card.add.offline { border-style: dashed; }
 /* offline: the bar turns grey and stays still; a small plug in the corner says why */
 body.offline::before { background: var(--grey); animation: none; }
-.offmark { position: fixed; top: 6px; left: 50%; transform: translateX(-50%); z-index: 2000; background: var(--grey); color: var(--white);
-  border: 0; border-radius: 999px; padding: .2em .75em; cursor: pointer; }
+.btn.offmark { background: var(--grey); border-color: var(--grey); color: var(--white); }
 /* the Sort window's preview: the resulting packet, laid out like the rail */
 ol.preview { list-style: none; margin: 4px 0 0; padding: 6px; max-height: 42vh; overflow: auto; border: var(--line); border-radius: var(--r); display: grid; gap: 2px; }
 ol.preview li { display: grid; grid-template-columns: 2.7em 1.9em 3.4em 1fr; column-gap: .3rem; align-items: center; font-size: .85rem; }
@@ -600,3 +599,21 @@ ol.gaps li.gap:hover span { background: var(--blue-tint); height: 4px; }
 ol.gaps li.gap.on span { background: var(--purple); height: 4px; }
 .exportfirst { gap: 6px; margin-bottom: 0; }
 ol.gaps li.gq .pill { justify-self: start; }
+/* the admin's read-only limits: label and value in one line each */
+table.kvtable { width: 100%; }
+table.kvtable td { white-space: nowrap; }
+/* field names in AI suggestions, like the card's ANSWER, ACCEPT and REJECT */
+.diff .label { font: 700 .72rem var(--mono); letter-spacing: .08em; color: var(--ink-soft); text-transform: uppercase; padding-top: .25em; }
+/* a suggestion's rows: a click leaves one out of Accept */
+.diff.pickable { cursor: pointer; border-radius: 8px; }
+.diff.pickable:hover { background: var(--well); }
+.diff.off { opacity: .4; }
+.diff.off .label { text-decoration: line-through; }
+/* the editor is at least a window tall, so the rail can always stay in view (sticky) and its foot (Move, Delete) is never
+   pushed below the window by a long question list next to a short card */
+.editor { min-height: calc(100vh - 20px); }
+.tutorial .demo .editor { min-height: 0; }
+/* struck-out math in AI suggestions: line-through doesn't reach into KaTeX's boxes, so a line is drawn across them */
+.diff .before:not(.words) .katex, .diff .before.words del .katex { background-repeat: no-repeat; background-size: 100% 1px; background-position: 0 var(--strike, 58%); }
+.diff .before:not(.words) .katex { background-image: linear-gradient(rgba(27, 21, 48, .3), rgba(27, 21, 48, .3)); }
+.diff .before.words del .katex { background-image: linear-gradient(var(--red), var(--red)); }

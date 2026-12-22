@@ -1,6 +1,6 @@
 // Admin dashboard (spec §12): schools, captains, people, community packets, limits, meters, AI settings.
 import { api } from "./api.js";
-import { ask, btn, clear, confirm, copyText, dialog, fail, h, icon, savedLater, seg, shake, showCode, sortable, toast } from "./dom.js";
+import { ask, btn, clear, confirm, copyText, dialog, fail, h, icon, seg, shake, showCode, sortable, toast } from "./dom.js";
 
 const GIB = 1024 ** 3;
 
@@ -57,9 +57,6 @@ export async function adminScreen(panel) {
     h("option", { value: "" }, blank), s.schools.filter((x) => x.active).map((x) => h("option", { value: x.id, selected: x.id === cur }, x.name)));
   const schoolName = (id) => s.schools.find((x) => x.id === id)?.name || "–";
   const GRADES = ["", "6", "7", "8", "9", "10", "11", "12", "unc"];
-  const gradeSel = (p) => h("select.box", { title: "Grade", onchange: async (e) => {
-    try { await api.patch(`/api/people/${p.id}`, { grade: e.target.value || null }); savedLater(); } catch (er) { fail(er); }
-  } }, GRADES.map((g) => h("option", { value: g, selected: (p.grade || "") === g }, g || "–")));
   const newGrade = () => h("select.box", { title: "Grade" }, GRADES.map((g) => h("option", { value: g }, g || "–")));
   const ib = (ic, title, fn) => btn("btn flat sm icon fw", ic, null, title, fn);   // fixed-width icon buttons
   const USER = /^[a-z]{3,10}$/, DISCORD = /^[a-z0-9_.]{2,32}$/;
@@ -83,15 +80,48 @@ export async function adminScreen(panel) {
         !x.people && !x.packets ? ib("trash", "Delete", act(async () => { if (await confirm(`Delete ${x.name}?`)) await api.del(`/api/admin/schools/${x.id}`); })) : null)))))));
   schools.querySelector("h3").append(h("span.grow"), btn("btn solid icon sm", "plus", null, "Add school", addSchool));
 
+  // one window edits everything about a person: username, school, Discord (captains), grade, initials
+  const editPerson = (p, captain) => {
+    let sc = p.school_id;
+    const sel = schoolSel(p.school_id, (v) => (sc = v), captain ? "School" : "No school");
+    const un = h("input.box", { value: p.username, placeholder: "Username", title: "3–10 lowercase letters" });
+    const dc = captain ? h("input.box.mono", { value: p.discord || "", placeholder: "Discord" }) : null;
+    const gr = newGrade();
+    gr.value = p.grade || "";
+    const ini = h("input.box.initials", { value: p.initials || "", placeholder: "Initials", maxlength: 3, title: "1–3 letters",
+      oninput: (e) => { e.target.value = e.target.value.replace(/[^\p{L}]/gu, ""); } });
+    formDialog(icon("pen"), [{ el: un, ok: () => USER.test(un.value.trim().toLowerCase()) }, { el: sel, ok: () => !captain || !!sc },
+      dc ? { el: h("label.row", icon("discord", "brands"), dc), ok: () => DISCORD.test(dc.value.trim().toLowerCase()) } : null,
+      { el: h("div.row", gr, ini) }].filter(Boolean),
+    async () => {
+      const body = {};
+      const u = un.value.trim().toLowerCase();
+      if (u !== p.username) body.username = u;
+      if ((gr.value || null) !== (p.grade || null)) body.grade = gr.value || null;
+      if (ini.value.trim() !== (p.initials || "")) body.initials = ini.value.trim();
+      if (dc && dc.value.trim().toLowerCase() !== (p.discord || "")) body.discord = dc.value.trim().toLowerCase();
+      if (Object.keys(body).length) await api.patch(`/api/people/${p.id}`, body);
+      if (sc !== p.school_id) await (sc ? api.post(`/api/admin/people/${p.id}/move`, { school_id: sc }) : api.post(`/api/people/${p.id}/remove`));
+      reload();
+    });
+  };
   const personActions = (p, captain) => [
-    ib("pen", "Rename", act(async () => { const n = await ask(null, "Username", p.username); if (n) await api.patch(`/api/people/${p.id}`, { username: n.toLowerCase() }); })),
-    captain ? ib("comment", "Discord", act(async () => { const n = await ask(null, "Discord", p.discord || ""); if (n) await api.patch(`/api/people/${p.id}`, { discord: n }); })) : null,
+    ib("pen", "Edit", () => editPerson(p, captain)),
     ib("key", "New code", async () => { if (await confirm("The old code stops working")) { try { showCode((await api.post(`/api/people/${p.id}/code`)).code, p.username); } catch (e) { fail(e); } } }),
     !captain && p.school_id ? ib("star", "Make captain", act(async () => { const d = await ask(p.username, "Discord"); if (d) await api.post(`/api/people/${p.id}/promote`, { discord: d }); })) : null,
     captain ? ib("user-minus", "Demote", act(async () => { if (await confirm(`Demote ${p.username}?`)) await api.post(`/api/admin/people/${p.id}/demote`); })) : null,
     p.school_id ? ib("door-open", "Remove from school", act(async () => { if (await confirm(`Remove ${p.username}?`)) await api.post(`/api/people/${p.id}/remove`); })) : null,
     ib("trash", "Delete", act(async () => { if (await confirm(`Delete ${p.username}?`, null, "purple")) await api.del(`/api/people/${p.id}`); })),
   ];
+  // by school (no school last), then by username
+  const bySchool = (list) => [...list].sort((a, b) => (a.school_id ? 0 : 1) - (b.school_id ? 0 : 1)
+    || schoolName(a.school_id).localeCompare(schoolName(b.school_id)) || a.username.localeCompare(b.username));
+  const personRow = (p, captain) => h("tr",
+    h("td", h("b", p.username)), h("td.soft", p.school_id ? schoolName(p.school_id) : "–"),
+    h("td", captain && p.discord ? h("span.nw.mono", { title: "Discord" }, icon("discord", "brands"), " ", p.discord) : null),
+    h("td.n", p.grade ? h("span.pill.sm", { title: "Grade" }, p.grade) : null),
+    h("td.mono", { title: "Initials" }, p.initials || ""),
+    h("td.n.acts", personActions(p, captain)));
 
   // captains
   const addCaptain = () => {
@@ -107,8 +137,7 @@ export async function adminScreen(panel) {
     });
   };
   const captains = h("section.section", h("h3", icon("star"), "Captains", h("span.grow"), btn("btn solid icon sm", "plus", null, "Add captain", addCaptain)),
-    h("div.scrollx", h("table.grid", h("tbody", s.captains.map((p) => h("tr",
-      h("td", h("b", p.username), h("div.sub", schoolName(p.school_id)), p.discord ? h("div.sub.mono", p.discord) : null), h("td", gradeSel(p)), h("td.n.acts", personActions(p, true))))))));
+    h("div.scrollx", h("table.grid", h("tbody", bySchool(s.captains).map((p) => personRow(p, true))))));
 
   // students (in a school or free-floating)
   const addStudent = () => {
@@ -122,10 +151,7 @@ export async function adminScreen(panel) {
     });
   };
   const students = h("section.section", h("h3", icon("user"), "Students", h("span.grow"), btn("btn solid icon sm", "plus", null, "Add student", addStudent)),
-    s.students.length ? h("div.scrollx", h("table.grid", h("tbody", s.students.map((p) => h("tr",
-      h("td", h("b", p.username)),
-      h("td", schoolSel(p.school_id, act((v) => v ? api.post(`/api/admin/people/${p.id}/move`, { school_id: v }) : api.post(`/api/people/${p.id}/remove`)), "No school")),
-      h("td", gradeSel(p)), h("td.n.acts", personActions(p, false))))))) : null);
+    s.students.length ? h("div.scrollx", h("table.grid", h("tbody", bySchool(s.students).map((p) => personRow(p, false))))) : null);
 
   const deleted = s.deleted.length ? h("section.section", h("h3", icon("user-slash"), "Deleted"), h("div.row", s.deleted.map((p) =>
     h("span.pill", p.username, ib("rotate-left", "Undelete", async () => {
@@ -163,12 +189,13 @@ export async function adminScreen(panel) {
   };
 
   // read-only: allowances and guards come from the code (asked for in chat), so the dashboard can't drift from it
-  const kv = (label, value) => h("div.kv", h("span.soft", label), h("b.mono", value));
+  const row = (label, value) => h("tr", h("td.soft", label), h("td.n.mono", value));
   const limits = h("section.section", h("h3", icon("shield-halved"), "Limits"),
-    kv("Turso bytes", gb(set.allowances.turso_storage_bytes)), kv("Rows read", set.allowances.turso_rows_read.toLocaleString()),
-    kv("Rows written", set.allowances.turso_rows_written.toLocaleString()), kv("Modal dollars", "$" + set.allowances.modal_credit_usd),
-    kv("Volume GiB", String(set.allowances.volume_gib)),
-    Object.entries(set.guards).map(([k, v]) => kv(`Guard ${k}`, `${Math.round(v * 100)}%`)));
+    h("table.grid.kvtable", h("tbody",
+      row("Turso bytes", gb(set.allowances.turso_storage_bytes)), row("Rows read", set.allowances.turso_rows_read.toLocaleString()),
+      row("Rows written", set.allowances.turso_rows_written.toLocaleString()), row("Modal dollars", "$" + set.allowances.modal_credit_usd),
+      row("Volume GiB", String(set.allowances.volume_gib)),
+      Object.entries(set.guards).map(([k, v]) => row(h("span", "Guard ", h("span.mono", k)), `${Math.round(v * 100)}%`)))));
   // shown with errors and in the tutorial: who to contact about bugs
   const contact = h("section.section", h("h3", icon("comment"), "Admin Discord"),
     h("input.box.mono", { value: set.admin_discord || "", placeholder: "Discord", onchange: async (e) => { await saveSetting({ admin_discord: e.target.value.trim() }, e.target); } }));

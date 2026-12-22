@@ -51,7 +51,8 @@ share/
   `share.merge` in sessionStorage and the real packet opens with them inserted unsaved (`Editor.takeMerge`); Save there
   makes them real and then offers to delete the offline packet. Offline, plain TeX and Markdown (copy and download) are
   made in the browser (`markdown.js` `plainTex`, `plainTexDocument`); things that need the server shake with an
-  "Offline" tip (`dom.refuseOffline`). The top-of-window mark (`.offmark`, crossed-out Wi-Fi) checks again when clicked.
+  "Offline" tip (`dom.refuseOffline`). The mark among the header's buttons (`.offmark`, crossed-out Wi-Fi) checks again when clicked. Tooltips
+  never show for an element that is hidden or redrawn away (no tip left in a corner).
   Offline packets are made in the same new-packet window (`createDialog({offline: true})`: rows of name and difficulty,
   pairs, sequence or random; no tags), whose card shows only while offline. When adding a JS file, add it to `sw.js` CORE.
 * One web container stays up during the admin setting `warm_hours` (Pacific, default "15-1", 3 PM to 1 AM; `keep_warm`, an
@@ -60,7 +61,8 @@ share/
   isn't spent while others sit idle); refused requests count toward the daily tallies too (Google counts them); a 429 for a
   daily quota rests that key until Pacific midnight; a 503 (overloaded) skips that model on every key for 45 s, so the
   next model is tried at once.
-* Usage meters (Turso, Modal billing, Volume) are refreshed in the background (`shared.cached`: an expired value is
+* Usage meters (Turso, Modal billing via `modal.Workspace.from_context().billing.report`, whose items are objects with a
+  Decimal `cost`; Volume) are refreshed in the background (`shared.cached`: an expired value is
   returned at once while a thread fetches the new one), so no request waits for outside APIs.
 
 ## People, codes, permissions
@@ -72,7 +74,7 @@ share/
   Grades go up when a captain starts the school's **new school year** (`/api/school/new-year`, `schools.new_year`: the
   People tab pulses from July 1 until a captain does it that calendar year): grades +1 (then graduates kept or removed),
   a graduating captain passing the captaincy to a student, unpublished packets' questions to the Dump, empty packets
-  deleted, a new join code. Nothing changes grades by date.
+  deleted, the Deleted and Dump packets' questions erased for good, a new join code. Nothing changes grades by date.
 * Schools have a level (HS/MS) that all their packets take. The admin creates schools and captains,
   adds students, deactivates schools (their unpublished packets become community packets anyone can edit).
 * Anyone in a school makes packets: a captain's starts shared with the school, a student's with just the student (so
@@ -84,7 +86,7 @@ share/
   the "Captains" audience when publishing (stored as `audience 'chosen'` with that group, so later captains see it too).
   Edit lists and audiences take groups (`group_id`); `auth.identify` loads a person's groups. People pickers list your
   school, its groups, captains, others; then each other school (its Captains group only); then people with no school.
-  Captains set everyone's initials in their school (`people.initials`: one to three letters, accented Latin letters allowed,
+  A person's group box has the tooltip "Groups (n)". Captains set everyone's initials in their school (`people.initials`: one to three letters, accented Latin letters allowed,
   periods dropped; unset prints as "NA").
 * Each active school has a join code (`schools.join_code`, "JOIN" + 6 letters or digits, kept in plain text so captains and
   the admin can always see it, and either can replace it). Typed at sign-in it lets someone make their own student account
@@ -117,6 +119,11 @@ share/
 * House style lives in `backend/roundshare/prompts.py` (FORMATTING) and the local checks in `js/text.js`. The owner
   doesn't edit prompts: they ask for changes in chat. Every AI call stores its exact prompt (`ai_prompts`); the model
   pill on a check (and on a review) shows it.
+* House-style exceptions every prompt shares (`prompts.LEAVE_ALONE`): never comment on flavor text (jokes, insults,
+  meta-comments, whatever their taste), bracketed author initials at the end of a stem, spacing inside math or \ce, or
+  answers that sound the same aloud (hyphenation, singular/plural, the answer plus units or plus a word the question names);
+  mechanical fixes are phrased as instructions ("Format the answer in all capitals ..."), never described in the past tense.
+* Local lint "Answer appears in question" fires only when every word of the answer is in the question.
 * Dismissed suggestions (lint pills, AI pills) are saved with the question (`dismissed: [{k, s}]`) and come back when
   the text they were about changes a lot (`text.isDismissed`).
 * Each active school has a **Dump** packet (`packets.kind = 'dump'`, made with the school): questions taken out of
@@ -143,7 +150,14 @@ share/
   verbatim and fields not found in the source get the "Text changed" flag; it runs as a job (`import_job`, which
   answers with a token at once). The page polls `/api/import/ai/{token}` for its steps (`ai.report`: finding an AI,
   the models that were busy, retries left via `ai.with_retries`, generating, parsing) in a window that only its Cancel
-  closes (`/cancel`). Twenty "advanced AI" (Hydrogen/Helium) uses per captain per day while testing (`review_daily_person`)
+  closes (`/cancel`). A running review shows how far the model has got (the furthest question it has named, "12/48", `rev:<id>` in the
+  shared store, steps under Details); a failed one keeps its steps and error code as its result (Details), and its ×
+  clears it, which brings back the review before it. The import window also counts the questions written so far
+  (`ai.counter`). Suggestions are shown against the question as it is now: fields already changed to what they suggest are
+  hidden, and a save drops them from the review (`ai.prune_review`); a click on a row leaves that field out of Accept (the
+  rest is rejected, `rejected_fields`); Accept sends the values it showed (`seen`) and fails as stale if they changed; each
+  suggestion copies as text; math diffs word by word (a math span is one word) and a changed list item is marked whole.
+  Twenty "advanced AI" (Hydrogen/Helium) uses per captain per day while testing (`review_daily_person`)
   (reviews + imports), site-wide 20 per Google key. The review keeps the model's reasoning (download) and a `not_ready`
   list; when every suggestion for a question is accepted and it isn't on that list, the question is marked Verified.
 * Import inputs: files and any number of paste boxes, each with "Skip AI parsing?" (Yes: the site's parser reads it;
@@ -152,7 +166,8 @@ share/
   line; also curly quotes, trailing commas, comments, Python literals, a missing comma between keys, a reply cut off
   mid-way; other key names and values such as "question", "choices", "Toss-up", "Multiple Choice", "W) TEXT" are mapped by
   `importer.normalize_item`). JSON that still can't be read is reported with line, column and reason (`lenient.explain`,
-  the paste's "JSON 3:15" pill) instead of being guessed at as text. Copy prompt builds the parse prompt from the import window's AI Options (`prompts.parse_prompt`): with any
+  the paste's "JSON 3:15" pill) instead of being guessed at as text. A piece of a reply whose start or end was cut off
+  (anything with `"stem":` keys) is read for its complete question objects (`lenient.salvage`), with a "Cut off" pill. Copy prompt builds the parse prompt from the import window's AI Options (`prompts.parse_prompt`): with any
   kind of change on, the reply is an object with "changes" (suggestions, accepted or rejected in the import window like
   a review) and "applied" (made, with the old values). Create packet per round takes rounds from a CSV's round column,
   a ZIP, or the round headings an AI finds; AI feedback reviews every new packet. Authors come in too (captains): a CSV's
@@ -164,16 +179,19 @@ share/
   order holds; with Random the pairs, blanks included, are shuffled), Shuffle (within each subject; Keep pairs), delete
   blanks, a number of pairs to reach with blank pairs (red when fewer than the packet has); the summary shows each
   subject's change in blanks ("(+2)", "Created 2"); the result is computed in the browser and previewed (with
-  a per-subject count and blanks) before it is applied. Big reorders renumber positions (`Editor.positions`).
+  a per-subject count and blanks) before it is applied; applying saves at once (blanks it removed are deleted on the
+  server, new blanks and the order are saved). Big reorders renumber positions (`Editor.positions`).
 * Lint fixes can be taken back with Ctrl+Z before typing again (`Editor.undo`); Delete deletes the selected questions;
   Escape clears the selection; right-click on the rail opens the question menu with Delete, for the whole selection when
   the question is in it (Copy CSV rows, a multi-question AI prompt; `/api/questions/snippet` and `/api/prompt` take
-  `questions`), else the selection moves to that question. **Move to** (`Editor.moveDialog`): a packet list (this packet,
-  the Dump, others; not Deleted) and Start | Middle (clickable gaps between questions) | End; within the packet an unsaved
+  `questions`), else the selection moves to that question. **Move to** (`Editor.moveDialog`, also the rail's Move button): a packet list (this packet,
+  the Dump, others, and New packet with a name and difficulty, made when moving; not Deleted) and Start | Middle (clickable gaps between questions) | End; within the packet an unsaved
   reorder, else `/api/questions/move` with `before`/`after`.
   Dragging several shows one row: the count, first ↔ last, and the least-ready status (`Editor.stackRow`). The rail's
   Sortable is recreated whenever `draw()` makes a new rail, and the rail fits the window below its top (`fitRail`). Leaving with unsaved changes lists them and offers Save.
-* Published packets show lints, question statuses and AI feedback only to the owning school's captains (`Editor.advice`).
+* Published packets show lints, question statuses and AI feedback only to the owning school's captains (`Editor.advice`),
+  and there lint pills are notes (no Fix). A question's ⋯ menu has Discard changes (its unsaved edits) and Clear question
+  (empties it). Accept and Reject boxes are labelled at the left like Answer. An AI box with nothing to show is not drawn.
 * The shelf: new/import/offline/Dump/Deleted cards, a rule, then packets grouped Today, This week, This month, This year,
   then by school year, ordered by last edit, your last edit (`edited_at`), or your last view (`packet_views`).
 * Editor details: a subject typed in the custom box ("m", "Maths", "nrg": `text.subjectFor`) selects that pill; "W)" lines
@@ -201,6 +219,8 @@ share/
   makes a PDF snapshot with the publisher's settings (`packets.snapshot`); viewers download it unless they change a
   setting for that download. Model pills' tooltips give the request's time ("Prompt (12/18/26 10:04 PM PT)", `editor.ptTime`). Copy plain TeX (standard LaTeX), Copy fancy TeX (the class's commands) and Copy Markdown (`js/markdown.js`: math as
   Unicode where it can be, read guides' words, or kept with "(Missing read guide)") per question.
+* The admin's captains and students are listed by school, then username; one Edit window per person changes username,
+  school, Discord (captains), grade and initials. Limits are a table.
 * The admin sees every packet read-only (Packets tab, a thick line between schools), for troubleshooting, and the AI read-only
   (AI tab: usage, settings in force, each model's limits). AI settings, allowances, guards and warm hours come from the code
   only (`util.DEFAULT_SETTINGS`; migration 0010 removed the stored copies); the admin's Discord is the one dashboard setting. Question counts read "55/151"
@@ -286,7 +306,7 @@ share/
 `Author initials` · `Invalid initials` · `Check gap` · `Captain reviews` · `{n} advanced AI calls left today` ·
 `New school year` · `Complete pairs with blank questions` · `Fill gaps with blank pairs` · `Created {n}` · `Removed {n}` ·
 `Most recently viewed by you` · `Most recently edited by you` · `Most recently edited` · `This week` · `This month` ·
-`This year` · `{n} empty questions` · `3–10 lowercase letters` (username tooltip). Style: no articles, "e.g.,", Oxford commas.
+`This year` · `{n} empty questions` · `3–10 lowercase letters` (username tooltip) · `Groups ({n})`. Style: no articles, "e.g.,", Oxford commas.
 
 ## Working on it
 

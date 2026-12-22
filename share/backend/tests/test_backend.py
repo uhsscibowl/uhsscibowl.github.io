@@ -619,3 +619,50 @@ def test_round17(client):
     # order problems count every slot: a written toss-up before an empty bonus is a pair
     w = pairing_warnings([dict(type="TOSS-UP", subject="Physics", stem="x", check=None), dict(type="BONUS", subject="Physics", stem="", check=None)])
     assert not any(x["code"] in ("tu_tu", "b_b") for x in w) and any(x["code"] == "empty" for x in w)
+
+
+def test_round18(client):
+    from roundshare import lenient
+    from roundshare.db import get_db, jdump, jload
+    c = client
+    sid = c.post("/api/admin/schools", json={"name": "Eight"}, headers=H(c.admin)).json()["id"]
+    cap = c.post("/api/admin/captains", json={"school_id": sid, "username": "eightcap", "discord": "ec"}, headers=H(c.admin)).json()["code"]
+    # a pasted piece of an AI reply whose start was cut off: the complete questions in it are read, and it says where it broke
+    frag = ('ct": [], "notes": "", "parts": [], "flags": [] }, { "type": "TOSSUP", "num": 2, "subject": "Chemistry", "kind": "MC", '
+            '"stem": "Which metal forms the most stable nitrides?", "options": ["Lithium", "Sodium", "Potassium", "Rubidium"], "answer": "W" }, '
+            '{ "type": "BONUS", "num": 2, "subject": "Biology", "kind": "SA", "stem": "What enzyme extends telomeres?", "answer": "TELOMERASE" }, '
+            '{ "type": "TOSSUP", "stem": "Cut off he')
+    got = c.post("/api/import/parse", data={"text": frag}, headers=H(cap)).json()
+    assert got["source"] == "json" and len(got["rows"]) == 2 and got["json_error"]["why"] == "Cut off"
+    assert len(lenient.salvage(frag)) == 2
+    # a packet review's suggestion: made by hand on save it goes; accepted in part, only those fields change
+    pid = c.post("/api/packets", json={"name": "Rev", "preload": {"n": 1, "subjects": ["Physics"]}}, headers=H(cap)).json()["id"]
+    q1, q2 = c.get(f"/api/packets/{pid}", headers=H(cap)).json()["questions"]
+    for q, stem in ((q1, "Wht is speed?"), (q2, "What is mass")):
+        q.update(stem=stem, answer="x")
+    c.post(f"/api/packets/{pid}/save", json={"questions": [q1, q2]}, headers=H(cap))
+    q1, q2 = c.get(f"/api/packets/{pid}", headers=H(cap)).json()["questions"]
+    db = get_db()
+    res = {"version": 2, "not_ready": [], "applied": [], "packet": [], "cannot": [], "summary": "", "refs": {}, "originals": {},
+           "suggestions": [{"id": 1, "qid": q1["id"], "ref": "TU1", "kinds": ["style"], "fields": {"stem": "What is speed?"},
+                            "before": {"stem": "Wht is speed?"}, "reason": "r", "status": "pending"},
+                           {"id": 2, "qid": q2["id"], "ref": "B1", "kinds": ["style", "answer"], "fields": {"stem": "What is mass?", "answer": "Y"},
+                            "before": {"stem": "What is mass", "answer": "x"}, "reason": "r", "status": "pending"}]}
+    rid = db.run("INSERT INTO packet_reviews (packet_id, requested_by, day, status, content_hash, created_at, result) VALUES (?, 1, 'd', 'done', 'h', 't', ?)",
+                 pid, jdump(res)).rowid
+    q1["stem"] = "What is speed?"
+    c.post(f"/api/packets/{pid}/save", json={"questions": [q1]}, headers=H(cap))
+    left = jload(db.one("SELECT result FROM packet_reviews WHERE id = ?", rid)["result"])["suggestions"]
+    assert [s["id"] for s in left] == [2]
+    r = c.post(f"/api/reviews/{rid}/suggestions/2", json={"accept": True, "fields": ["answer"], "seen": {"answer": "x"}}, headers=H(cap)).json()
+    got = next(q for q in c.get(f"/api/packets/{pid}", headers=H(cap)).json()["questions"] if q["id"] == q2["id"])
+    assert got["answer"] == "Y" and got["stem"] == "What is mass" and r["result"]["suggestions"][0]["rejected_fields"] == {"stem": "What is mass?"}
+    # the new school year can erase the Deleted packet's questions for good
+    c.post("/api/questions/delete", json={"ids": [got["id"]]}, headers=H(cap))
+    assert c.post("/api/school/new-year", json={"purge_deleted": True}, headers=H(cap)).json()["purge_deleted"] == 1
+    assert not db.one("SELECT 1 FROM questions WHERE id = ?", got["id"])
+    # the admin edits a captain's initials and Discord in one go
+    cid = next(p for p in c.get("/api/admin", headers=H(c.admin)).json()["captains"] if p["username"] == "eightcap")["id"]
+    assert c.patch(f"/api/people/{cid}", json={"initials": "EC", "discord": "newname"}, headers=H(c.admin)).status_code == 200
+    p = next(p for p in c.get("/api/admin", headers=H(c.admin)).json()["captains"] if p["id"] == cid)
+    assert p["initials"] == "EC" and p["discord"] == "newname"

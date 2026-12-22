@@ -444,6 +444,8 @@ def packet_detail(db, perms, p):
         rv = rv[0]
         out["review"] = {"id": rv["id"], "status": rv["status"], "result": jload(rv["result"]), "at": rv["created_at"],
                          "stale": rv["content_hash"] != exporter.packet_content_hash({**p, "questions": qs})}
+        if rv["status"] == "running":   # its steps so far, and how far through the packet it has got
+            out["review"]["progress"] = shared.get(f"rev:{rv['id']}")
     if me.captain and (p["can_manage"] or p["is_editor"]):
         out["authors"] = authors
     return out
@@ -866,6 +868,11 @@ def save(pid: int, request: Request, data: dict = Body(default={})):
                 writes.append(("UPDATE questions SET position = ? WHERE id = ?", (i * 1024.0, qid)))
         writes.append(("UPDATE packets SET updated_at = ? WHERE id = ?", (t, pid)))
         tx.many(writes)
+    # suggestions of the packet review that these edits have made by hand go away
+    try:
+        ai.prune_review(db, pid, {qid: q for qid, raw, q, pos in incoming if results.get(qid, {}).get("status") == "ok"})
+    except Exception as e:   # noqa: BLE001  (never fails a save)
+        print("prune_review:", repr(e))
     return {"results": results, "positions": positions, "removed": removed}
 
 
@@ -1313,7 +1320,8 @@ def decide(rid: int, sid: int, request: Request, data: dict = Body(default={})):
     db = get_db()
     rv = review_row(db, me, rid)
     guards.require_writes(db)
-    res, out = ai.decide_suggestion(db, rv, sid, bool(data.get("accept")), me.id)
+    fields = data.get("fields") if isinstance(data.get("fields"), list) else None
+    res, out = ai.decide_suggestion(db, rv, sid, bool(data.get("accept")), me.id, fields, data.get("seen"))
     return {"result": res, **out}
 
 
@@ -1402,7 +1410,8 @@ def import_parse(request: Request, kind: str = Form("text"), text: str = Form(""
     # the paste-parsing prompt's output, made by any AI chat: an array, objects one per line, or (with AI Options) an
     # object with "questions" plus "changes" (suggestions), "applied" (made, with old values) and "cannot"
     head = content.strip()[:300]
-    if head[:1] in "[{" or "```" in head:
+    keys = len(re.findall(r'"stem"\s*:', content))
+    if head[:1] in "[{" or "```" in head or keys:
         try:
             got = lenient.loads(content)
         except ValueError:
@@ -1413,7 +1422,11 @@ def import_parse(request: Request, kind: str = Form("text"), text: str = Form(""
             got = [got]
         if isinstance(got, list) and got and all(isinstance(x, dict) and ("stem" in x or "question" in x) for x in got):
             return {"rows": importer.ai_rows(got), "source": "json"}
-        if got is None and head[:1] in "[{":   # meant as JSON but unreadable: say where, instead of guessing at it as text
+        # part of a reply (its start or end cut off): the complete questions in it, and where it breaks
+        whole = lenient.salvage(content) if keys else []
+        if whole:
+            return {"rows": importer.ai_rows(whole), "source": "json", "json_error": lenient.explain(content) if len(whole) < keys else None}
+        if (got is None and head[:1] in "[{") or keys:   # meant as JSON but unreadable: say where, instead of guessing at it as text
             return {"rows": [importer.raw_row(content)], "source": "json", "json_error": lenient.explain(content)}
     if name.endswith(".csv") or kind == "csv":
         return {"rows": importer.rows_to_staged(importer.read_csv_text(content)), "source": "csv"}
@@ -1452,7 +1465,7 @@ def run_import(token, person_id, text, heavy):
             raise ai.Cancelled()
         if ev.get("failed"):
             prog["tried"].append({"model": ev["failed"], "key": ev.get("key"), "why": ev.get("why")})
-        for k in ("step", "model", "retries_left"):
+        for k in ("step", "model", "retries_left", "done"):
             if k in ev:
                 prog[k] = ev[k]
         shared.put("imp:" + token, {"person": person_id, "done": False, "progress": prog}, 3600)
@@ -1932,7 +1945,7 @@ def new_year_due(p):
 def new_school_year(request: Request, data: dict = Body(default={})):
     """Everything a school does once a year, each part chosen in the window: grades up one (graduates: unc, then kept or
     removed from the school), a graduating captain hands over to a student, packets' questions to the Dump, empty packets
-    deleted, a new join code."""
+    deleted, the Deleted and Dump packets' questions erased for good, a new join code."""
     me = me_of(request)
     require_captain(me)
     db = get_db()
@@ -1964,6 +1977,25 @@ def new_school_year(request: Request, data: dict = Body(default={})):
         if empty:
             delete_packets(db, me, empty)
         out["deleted"] = len(empty)
+    # questions in the Deleted and Dump packets, erased for good
+    for key, kind in (("purge_deleted", "deleted"), ("purge_dump", "dump")):
+        if not data.get(key):
+            continue
+        from .questions import fts_enabled
+        ids_ = [r["id"] for r in db.all("SELECT q.id FROM questions q JOIN packets p ON p.id = q.packet_id "
+                                         "WHERE p.school_id = ? AND p.kind = ?", sid, kind)]
+        fts, t = fts_enabled(db), iso()
+        stmts = []
+        for qid in ids_:
+            stmts += [("INSERT OR REPLACE INTO deleted_questions (id, packet_id, deleted_by, deleted_at) "
+                       "SELECT id, packet_id, ?, ? FROM questions WHERE id = ?", (me.id, t, qid)),
+                      ("DELETE FROM contributors WHERE question_id = ?", (qid,)), ("DELETE FROM questions WHERE id = ?", (qid,))]
+            if fts:
+                stmts.append(("DELETE FROM question_fts WHERE id = ?", (qid,)))
+        if stmts:
+            with db.tx() as tx:
+                tx.many(stmts)
+        out[key] = len(ids_)
     if data.get("join_code"):
         out["join_code"] = join_code(db, sid, reset=True)
     succ = data.get("successor") or {}

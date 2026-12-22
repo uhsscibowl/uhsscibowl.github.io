@@ -42,7 +42,8 @@ def modal_credit_used():
             import modal
             start = datetime(now().year, now().month, 1, tzinfo=timezone.utc)
             rep = modal.Workspace.from_context().billing.report(start=start, end=now().astimezone(timezone.utc), resolution="d")
-            return float(sum(float(getattr(r, "cost", None) or r.get("cost", 0)) for r in rep))
+            # items are BillingReportItem objects (cost a Decimal, often 0) or, in older clients, dicts
+            return float(sum(float((r.get("cost") if isinstance(r, dict) else getattr(r, "cost", 0)) or 0) for r in rep))
         except Exception:
             return None
     return shared.cached("usage:modal", 3600, fetch)

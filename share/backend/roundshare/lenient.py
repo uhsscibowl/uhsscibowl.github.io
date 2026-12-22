@@ -165,6 +165,8 @@ def explain(text):
     if not starts:
         return {"line": 1, "col": 1, "why": "no JSON", "near": t.strip()[:60]}
     off = min(starts)
+    if t[:off].strip() and re.match(r'\s*(?:[^"\n]{0,40}"\s*[:,\]}]|[\]},:])', t):   # begins inside an object: the start was cut off
+        return {"line": 1, "col": 1, "why": "Cut off", "near": t.strip()[:60]}
     cand = _tidy(_repair(t[off:]))
     try:
         json.loads(cand)
@@ -177,3 +179,40 @@ def explain(text):
         line = t.count("\n", 0, pos) + 1
         col = pos - (t.rfind("\n", 0, pos) + 1) + 1
         return {"line": line, "col": col, "why": e.msg, "near": near.replace("\n", " ")}
+
+
+def salvage(text):
+    """The complete question objects in a piece of an AI reply whose start or end was cut off (a paste that begins
+    mid-object, like 'ct": [], "notes": ""}, {"type": ...'): every balanced {...} that starts with a question key and
+    reads as an object with "stem".  [] when there are none."""
+    t = re.sub(r"```(?:jsonl?|JSON)?", "", text or "")
+    out, pos = [], 0
+    for m in re.finditer(r'\{\s*"(?:type|stem|num|ref|question)"\s*:', t):
+        if m.start() < pos:
+            continue
+        depth, inside, esc = 0, False, False
+        for i in range(m.start(), len(t)):
+            c = t[i]
+            if inside:
+                if esc:
+                    esc = False
+                elif c == "\\":
+                    esc = True
+                elif c == '"':
+                    inside = False
+            elif c == '"':
+                inside = True
+            elif c == "{":
+                depth += 1
+            elif c == "}":
+                depth -= 1
+                if not depth:
+                    try:
+                        v = loads(t[m.start():i + 1])
+                    except ValueError:
+                        v = None
+                    if isinstance(v, dict) and ("stem" in v or "question" in v):
+                        out.append(v)
+                        pos = i + 1
+                    break
+    return out

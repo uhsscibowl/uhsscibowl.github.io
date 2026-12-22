@@ -479,6 +479,19 @@ def run_with_fallback(db, order, system, user, image=None, temperature=0.2, max_
         return text, tokens, model
 
 
+def counter(base=0, pattern=r'"type"\s*:'):
+    """on_text for a streamed reply that lists questions: reports how many it has written so far (the import window
+    and the packet review show it).  Reports only when the count changes."""
+    seen = {"n": -1}
+
+    def f(t, model=None):
+        n = base + len(re.findall(pattern, t or ""))
+        if n != seen["n"]:
+            seen["n"] = n
+            report(done=n)
+    return f
+
+
 def with_retries(fn, tries=3, pause=6):
     """Run fn(); when every model is busy, wait and try again (the import window shows the retries left)."""
     for attempt in range(tries):
@@ -787,7 +800,7 @@ def parse_text(db, person_id, text):
         try:
             reply, tokens, model = with_retries(lambda: run_with_fallback(
                 db, s["ai_order_check"], P.parse, chunk, temperature=P.parse_settings["temperature"], max_tokens=max_tokens,
-                small_max=min(2 * est + 200, P.parse_settings["cap_small"])))
+                small_max=min(2 * est + 200, P.parse_settings["cap_small"]), on_text=counter(len(out))))
         except Exhausted:
             raise ApiError(429, "exhausted")
         charge(db, person_id, tokens)
@@ -875,7 +888,7 @@ def import_text(db, person_id, text):
         try:
             reply, tokens, model = with_retries(lambda: run_with_fallback(
                 db, order, P.importer, chunk, temperature=P.import_settings["temperature"],
-                max_tokens=P.import_settings["max_tokens"], on_text=lambda t, m: None))
+                max_tokens=P.import_settings["max_tokens"], on_text=counter(len(out))))
         except Exhausted:
             raise ApiError(429, "exhausted")
         charge(db, person_id, tokens)
@@ -957,35 +970,64 @@ def review_change(q, change, caps):
 
 def run_review(review_id, packet_id, settings=None):
     """The packet review: Gemini 4 Hydrogen returns edits; "apply" permissions change the packet at once
-    (originals kept for download), "suggest" ones wait for someone to accept or reject them."""
+    (originals kept for download), "suggest" ones wait for someone to accept or reject them.  Its steps (and how far
+    through the packet it has written) go to the shared store as `rev:<id>` while it runs; a failure keeps them, with
+    the error code, as the review's result."""
     db = get_db()
+    prog = {"step": "finding", "tried": [], "retries_left": None, "model": None, "done": 0, "total": 0}
+
+    def on_event(ev):
+        if ev.get("failed"):
+            prog["tried"].append({"model": ev["failed"], "key": ev.get("key"), "why": ev.get("why")})
+        for k in ("step", "model", "retries_left", "done"):
+            if k in ev:
+                prog[k] = ev[k]
+        shared.put(f"rev:{review_id}", prog, 3600)
+
+    _PROGRESS.fn = on_event
     try:
         st = prompts.clean_review_settings(settings or {})
-        caps = st["caps"]
         pkt = db.one("SELECT * FROM packets WHERE id = ?", packet_id)
         user, images, byref = review_payload(db, pkt)
+        refs = list(byref)
+        prog["total"] = len(refs)
         P = prompts.get()
         system = P.review(st)
         s = all_settings(db)
         ph = store_prompt(db, system, user)
         db.run("UPDATE packet_reviews SET prompt = ? WHERE id = ?", ph, review_id)
         rv = db.one("SELECT requested_by FROM packet_reviews WHERE id = ?", review_id)
-        # streamed, so a long answer never trips the read timeout; the reasoning is kept for download
-        seen = {"t": ""}
-        text, tokens, model = run_with_fallback(db, as_order(s["ai_model_review"]), system, user, images or None,
-                                                P.review_settings["temperature"], P.review_settings["max_tokens"],
-                                                on_text=lambda t, m: None, on_thought=lambda t: seen.update(t=t))
+        # streamed, so a long answer never trips the read timeout; the reasoning is kept for download.  How far it has
+        # got: the furthest question it has named ("ref": "TU12")
+        seen = {"t": "", "at": 0}
+
+        def on_text(t, m):
+            got = [refs.index(r) + 1 for r in re.findall(r'"ref"\s*:\s*"([^"]+)"', t or "") if r in byref]
+            if got and max(got) > seen["at"]:
+                seen["at"] = max(got)
+                report(done=seen["at"])
+
+        text, tokens, model = with_retries(lambda: run_with_fallback(
+            db, as_order(s["ai_model_review"]), system, user, images or None, P.review_settings["temperature"],
+            P.review_settings["max_tokens"], on_text=on_text, on_thought=lambda t: seen.update(t=t)))
         if rv:
             charge(db, rv["requested_by"], tokens)
+        report(step="parsing", done=len(refs))
         raw = extract_json(text)
         result = process_review(db, pkt, byref, raw, st, rv["requested_by"] if rv else None)
         result["model"] = model
         result["thoughts"] = seen["t"][:200000]
         db.run("UPDATE packet_reviews SET status = 'done', result = ?, finished_at = ? WHERE id = ?",
                jdump(result), iso(), review_id)
-    except Exception as e:
-        print("review failed:", repr(e))
-        db.run("UPDATE packet_reviews SET status = 'failed', finished_at = ? WHERE id = ?", iso(), review_id)
+    except Exception as e:   # noqa: BLE001
+        import secrets
+        ref = secrets.token_hex(3)
+        code = "exhausted" if isinstance(e, Exhausted) else "bad_reply" if isinstance(e, ValueError) else "ai_failed"
+        print(f"ERR {ref} review {review_id} failed: {e!r}")
+        db.run("UPDATE packet_reviews SET status = 'failed', result = ?, finished_at = ? WHERE id = ?",
+               jdump({"error": code, "ref": ref, "progress": prog}), iso(), review_id)
+    finally:
+        _PROGRESS.fn = None
 
 
 def _blank(q, pid, pos, t):
@@ -1108,8 +1150,10 @@ def apply_packet_item(db, pkt, it, person_id):
     return None
 
 
-def decide_suggestion(db, rv_row, sid, accept, person_id):
-    """Accept or reject one suggestion of a review.  Raises ApiError("stale") if the question changed since."""
+def decide_suggestion(db, rv_row, sid, accept, person_id, fields=None, seen=None):
+    """Accept or reject one suggestion of a review.  Accepting may take only some of its fields (`fields`; the others
+    count as rejected).  `seen`: the values the person saw as current; raises ApiError("stale") if the question has
+    changed since."""
     from .questions import clean, to_cols
     res = jload(rv_row["result"], {})
     items = res.get("suggestions", []) + res.get("packet", [])
@@ -1124,20 +1168,57 @@ def decide_suggestion(db, rv_row, sid, accept, person_id):
             if not r:
                 raise ApiError(409, "gone")
             q = from_row(r)
-            if any(q.get(k) != v for k, v in it["before"].items()):
+            keys = [k for k in (fields if fields is not None else list(it["fields"])) if k in it["fields"]]
+            if isinstance(seen, dict) and any(k in seen and q.get(k) != seen[k] for k in keys):
                 raise ApiError(409, "stale")
+            dropped = [k for k in it["fields"] if k not in keys]
+            if dropped:   # only part of it: the rest is rejected
+                it["rejected_fields"] = {k: it["fields"][k] for k in dropped}
+                it["fields"] = {k: it["fields"][k] for k in keys}
             new, _ = clean({**q, **it["fields"]})
             cols = to_cols(new)
             db.run("UPDATE questions SET " + ", ".join(f"{k} = ?" for k in cols) +
                    ", updated_at = ?, updated_by = ?, version = version + 1 WHERE id = ?", *cols.values(), iso(), person_id, q["id"])
             res.setdefault("originals", {}).setdefault(q["id"], {k: q[k] for k in EDITABLE + ("image",)})
-            out["verified"] = mark_ready(db, res, it, new, rv_row, person_id)
+            out["verified"] = False if dropped else mark_ready(db, res, it, new, rv_row, person_id)
         else:
             out["packet"] = apply_packet_item(db, pkt, it, person_id)
     it["status"] = "accepted" if accept else "rejected"
     it["by"] = person_id
     db.run("UPDATE packet_reviews SET result = ? WHERE id = ?", jdump(res), rv_row["id"])
     return res, out
+
+
+def prune_review(db, pid, saved):
+    """Suggestions made by hand: after a save, a pending suggestion's field that now equals what it suggests is
+    dropped, and a suggestion with nothing left goes.  `saved`: {question id: question as saved}."""
+    from .questions import clean
+    rv = db.one("SELECT id, result FROM packet_reviews WHERE packet_id = ? AND status = 'done' ORDER BY id DESC LIMIT 1", pid)
+    if not rv or not saved:
+        return
+    res = jload(rv["result"], {})
+    keep, changed = [], False
+    for s in res.get("suggestions", []):
+        q = saved.get(s.get("qid"))
+        if q is None or s.get("status") != "pending":
+            keep.append(s)
+            continue
+        left = {}
+        for k, v in (s.get("fields") or {}).items():
+            try:
+                made = clean({**q, k: v})[0].get(k) == q.get(k)
+            except Exception:   # noqa: BLE001
+                made = False
+            if not made:
+                left[k] = v
+        if len(left) != len(s.get("fields") or {}):
+            changed = True
+            s["fields"], s["before"] = left, {k: (s.get("before") or {}).get(k) for k in left}
+        if left:
+            keep.append(s)
+    if changed:
+        res["suggestions"] = keep
+        db.run("UPDATE packet_reviews SET result = ? WHERE id = ?", jdump(res), rv["id"])
 
 
 def mark_ready(db, res, it, q, rv_row, person_id):

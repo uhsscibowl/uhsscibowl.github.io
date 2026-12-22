@@ -297,7 +297,8 @@ export function answerInQuestion(x) {
   const ans = words(x.answer.replace(/\([^)]*\)/g, " ")).filter((w) => !STOP.has(w));
   if (!ans.length) return null;
   const stemWords = new Set(words(x.stem).map((w) => w.slice(0, 6)));
-  return ans.find((w) => stemWords.has(w.slice(0, 6))) || null;
+  // only when every word of the answer is there ("VAGUS NERVE" in a question about a nerve is fine)
+  return ans.every((w) => stemWords.has(w.slice(0, 6))) ? ans.join(" ") : null;
 }
 
 /**

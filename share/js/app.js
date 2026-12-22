@@ -32,26 +32,28 @@ export async function directory(force) {
 // Without a connection the site keeps running on the answers it kept (read-only, like while loading), offline packets
 // work as usual, and it checks every 20 seconds (and when the browser says it is back online) to return to normal.
 let retry = null;
-let offMark = null;
+// the crossed-out Wi-Fi among the header's buttons: a click checks again
+const offButton = () => {
+  const b = btn("btn icon offmark", null, null, "Offline", () => back(true));
+  b.append(offIcon());
+  return b;
+};
 function goOffline() {
   if (!cache.get("/api/me")) return;
   cache.offline = true; cache.stale = true;
   document.body.classList.add("stale", "offline");
-  if (!offMark) {
-    offMark = btn("offmark", null, null, "Offline", () => back());
-    offMark.append(offIcon());
-    document.body.append(offMark);
-  }
+  const me = document.querySelector(".tabs .me");
+  if (me && !me.querySelector(".offmark")) me.prepend(offButton());
   if (retry) return;
   retry = setInterval(back, 20000);
   window.addEventListener("online", back, { once: true });
 }
-async function back() {
-  try { await refreshMe(); } catch { if (offMark) shake(offMark); return; }
+async function back(clicked) {
+  try { await refreshMe(); } catch { if (clicked === true) shake(document.querySelector(".offmark")); return; }
   clearInterval(retry); retry = null;
   cache.offline = false; cache.stale = false;
   document.body.classList.remove("stale", "offline");
-  offMark?.remove(); offMark = null;
+  document.querySelectorAll(".offmark").forEach((m) => m.remove());
   route();
 }
 window.addEventListener("share:offline", () => { if (state.me) goOffline(); });
@@ -200,7 +202,7 @@ function shell(active) {
   clear(root, h("div.shell",
     me.banner ? h("div.banner", icon("hard-drive"), "Storage almost full") : null,
     h("nav.tabs", tabs,
-      h("div.me",
+      h("div.me", cache.offline ? offButton() : null,
       me.admin ? null : btn("btn icon", "circle-question", null, "Tutorial", () => openTutorial()), Object.keys(me.flags || {}).map((k) => h("span.pill.sm.warn", { title: "Limit reached" },
         icon({ writes: "pen-to-square", reads: "magnifying-glass", compute: "file-pdf", uploads: "image" }[k] || "ban"),
         { writes: "Saving paused", reads: "Search paused", compute: "PDFs paused", uploads: "Uploads paused" }[k] || "Paused")),
