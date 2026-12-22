@@ -609,10 +609,10 @@ table.kvtable td { white-space: nowrap; }
 .diff.pickable:hover { background: var(--well); }
 .diff.off { opacity: .4; }
 .diff.off .label { text-decoration: line-through; }
-/* the editor is at least a window tall, so the rail can always stay in view (sticky) and its foot (Move, Delete) is never
-   pushed below the window by a long question list next to a short card */
-.editor { min-height: calc(100vh - 20px); }
-.tutorial .demo .editor { min-height: 0; }
+/* the Dump's rail shows each question's subject where others show its number: a wider column, cut short if custom */
+.rail li:has(.num.subj) { grid-template-columns: 2.3em 3.4em 1fr auto auto; }
+.rail li:has(.num.subj) > .pill:first-child { justify-self: start; }
+.rail li .num.subj { font-size: .72rem; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* struck-out math in AI suggestions: line-through doesn't reach into KaTeX's boxes, so a line is drawn across them */
 .diff .before:not(.words) .katex, .diff .before.words del .katex { background-repeat: no-repeat; background-size: 100% 1px; background-position: 0 var(--strike, 58%); }
 .diff .before:not(.words) .katex { background-image: linear-gradient(rgba(27, 21, 48, .3), rgba(27, 21, 48, .3)); }

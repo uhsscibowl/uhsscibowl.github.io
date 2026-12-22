@@ -285,24 +285,29 @@ def _adapt(model, status, text):
 
 
 def _raise_for(model, r, k=0):
-    if r.status_code >= 400:   # in the Modal logs: which model and key, and the provider's own reason (quota names)
+    if r.status_code >= 400:
         try:
             body = r.text
         except Exception:   # noqa: BLE001
             body = ""
-        print(f"AI {r.status_code} {model} key#{k + 1}: {' '.join(body.split())[:600]}")
-    if r.status_code == 429:
-        ra = r.headers.get("retry-after")
+        _fail_status(model, r.status_code, body, k, r.headers.get("retry-after"))
+
+
+def _fail_status(model, code, body, k=0, ra=None):
+    """A refused or broken request (an HTTP error, or an error event in the middle of a stream): rest what needs resting
+    and raise ModelFailed("<code>: ...")."""
+    # in the Modal logs: which model and key, and the provider's own reason (quota names)
+    print(f"AI {code} {model} key#{k + 1}: {' '.join((body or '').split())[:600]}")
+    if code == 429:
         if "per day" in body.lower() or "perday" in body.lower():   # the project's daily allowance: rest until midnight
             pace_add(slot(model, k), cool=seconds_to_pt_midnight())
         else:
-            pace_add(slot(model, k), cool=min(int(float(ra)) if ra and ra.replace(".", "").isdigit() else 30, 3600))
+            pace_add(slot(model, k), cool=min(int(float(ra)) if ra and str(ra).replace(".", "").isdigit() else 30, 3600))
         raise ModelFailed("429")
-    if r.status_code in (500, 503, 504):   # the model is overloaded everywhere: skip it for a while, on every key
+    if code in (500, 503, 504):   # the model is overloaded everywhere: skip it for a while, on every key
         for kk in range(len(keys_for("google" if "gem" in model else "groq"))):
             pace_add(slot(model, kk), cool=45)
-    if r.status_code >= 400:
-        raise ModelFailed(f"{r.status_code}: {r.text[:300]}")
+    raise ModelFailed(f"{code}: {(body or '')[:300]}")
 
 
 def _groq_body(model, m, system, user, image, temperature, max_tokens, stream):
@@ -370,7 +375,7 @@ def _call_google(model, m, system, user, image, temperature, max_tokens, on_text
             text = "".join(p.get("text", "") for cand in d.get("candidates", [])[:1]
                            for p in cand.get("content", {}).get("parts", []) if not p.get("thought"))
             return text, _google_usage(d.get("usageMetadata")), None
-        text, thoughts, usage = "", "", {}
+        text, thoughts, usage, finished = "", "", {}, False
         with c.stream("POST", f"{GOOGLE}/models/{model}:streamGenerateContent?alt=sse", json=body, headers=hdr) as r:
             if r.status_code >= 400:
                 r.read()
@@ -384,7 +389,13 @@ def _call_google(model, m, system, user, image, temperature, max_tokens, on_text
                     d = json.loads(line[5:].strip())
                 except ValueError:
                     continue
+                # Google can fail in the middle of a stream (a 503 after a minute of thinking) with an error event
+                if isinstance(d.get("error"), dict):
+                    e = d["error"]
+                    _fail_status(model, int(e.get("code") or 500), json.dumps(e), key)
                 for cand in d.get("candidates", [])[:1]:
+                    if cand.get("finishReason"):
+                        finished = True
                     for p in cand.get("content", {}).get("parts", []):
                         if p.get("thought") and p.get("text"):
                             thoughts += p["text"]
@@ -393,6 +404,8 @@ def _call_google(model, m, system, user, image, temperature, max_tokens, on_text
                             text += p["text"]
                             on_text(text)
                 usage = d.get("usageMetadata") or usage
+        if not finished and not text.strip():   # the stream stopped before any answer: a failure, not an empty answer
+            _fail_status(model, 502, "stream ended without an answer", key)
         return text, _google_usage(usage), None
 
 
@@ -492,7 +505,7 @@ def counter(base=0, pattern=r'"type"\s*:'):
     return f
 
 
-def with_retries(fn, tries=3, pause=6):
+def with_retries(fn, tries=3, pause=20):
     """Run fn(); when every model is busy, wait and try again (the import window shows the retries left)."""
     for attempt in range(tries):
         try:
@@ -509,9 +522,11 @@ def extract_json(text, opener="{"):
     t = re.sub(r"^```(?:json)?\s*|\s*```$", "", t)
     closer = "}" if opener == "{" else "]"
     i, j = t.find(opener), t.rfind(closer)
-    if i < 0 or j < i:
+    if i < 0:
         raise ValueError("no json")
     try:
+        if j < i:
+            raise ValueError("cut off")   # no closing bracket at all: the lenient reader completes it
         return json.loads(t[i:j + 1])
     except ValueError:   # LaTeX with single backslashes, several objects ...: read it leniently
         from .lenient import loads
@@ -1009,7 +1024,8 @@ def run_review(review_id, packet_id, settings=None):
 
         text, tokens, model = with_retries(lambda: run_with_fallback(
             db, as_order(s["ai_model_review"]), system, user, images or None, P.review_settings["temperature"],
-            P.review_settings["max_tokens"], on_text=on_text, on_thought=lambda t: seen.update(t=t)))
+            P.review_settings["max_tokens"], on_text=on_text, on_thought=lambda t: seen.update(t=t)), tries=4)
+        seen["reply"] = text
         if rv:
             charge(db, rv["requested_by"], tokens)
         report(step="parsing", done=len(refs))
@@ -1025,7 +1041,8 @@ def run_review(review_id, packet_id, settings=None):
         code = "exhausted" if isinstance(e, Exhausted) else "bad_reply" if isinstance(e, ValueError) else "ai_failed"
         print(f"ERR {ref} review {review_id} failed: {e!r}")
         db.run("UPDATE packet_reviews SET status = 'failed', result = ?, finished_at = ? WHERE id = ?",
-               jdump({"error": code, "ref": ref, "progress": prog}), iso(), review_id)
+               jdump({"error": code, "ref": ref, "progress": prog, "reply": (locals().get("seen") or {}).get("reply", "")[:100000]}),
+               iso(), review_id)
     finally:
         _PROGRESS.fn = None
 

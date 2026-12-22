@@ -1330,8 +1330,11 @@ def close_review(rid: int, request: Request):
     """Close a packet review for everyone (it can always be run again)."""
     me = me_of(request)
     db = get_db()
-    review_row(db, me, rid)   # edit access
-    db.run("DELETE FROM packet_reviews WHERE id = ?", rid)
+    rv = review_row(db, me, rid)   # edit access
+    if rv["status"] == "failed":   # every failed attempt in a row goes, so the last good review shows again
+        db.run("DELETE FROM packet_reviews WHERE packet_id = ? AND status = 'failed'", rv["packet_id"])
+    else:
+        db.run("DELETE FROM packet_reviews WHERE id = ?", rid)
     return {"ok": True}
 
 

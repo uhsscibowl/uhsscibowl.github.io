@@ -61,12 +61,13 @@ window.addEventListener("share:offline", () => { if (state.me) goOffline(); });
 /** After a fresh start, keep the packets someone is likely to open (theirs first) so they can be browsed offline. */
 async function prefetch() {
   if (state.me?.admin || navigator.connection?.saveData) return;
+  const who = code.get();   // signing out (or in as someone else) stops it: no requests with a code that's gone
   try {
     const { packets } = await api.get("/api/packets");
     const rank = (p) => (p.own && !p.published_at ? 0 : !p.published_at ? 1 : 2);
     for (const p of [...packets].sort((a, b) => rank(a) - rank(b) || (b.updated_at || "").localeCompare(a.updated_at || "")).slice(0, 30)) {
-      if (cache.stale) return;
-      await api.get(`/api/packets/${p.id}`).catch(() => {});
+      if (cache.stale || code.get() !== who || !state.me) return;
+      try { await api.get(`/api/packets/${p.id}`); } catch (e) { if (e.status === 401) return; }
       await new Promise((r) => setTimeout(r, 400));
     }
   } catch { /* best effort */ }

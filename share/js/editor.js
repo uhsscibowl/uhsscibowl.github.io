@@ -111,21 +111,28 @@ export class Editor {
       document.addEventListener("keydown", this.onKey);
       window.addEventListener("beforeunload", this.beforeUnload);
       // the rail fits the window below wherever it starts, so its buttons are never below the fold
+      // the rail has one fixed height: from where it starts on the page (not where it is after scrolling) to the bottom
+      // of the window, so it never makes the page scroll and its foot (Move, Delete) stays in view
       this.fitRail = () => {
         const box = this.rail?.closest(".rail");
         if (!box || !box.isConnected) return;
-        if (getComputedStyle(box).position !== "sticky") { box.style.maxHeight = ""; return; }
-        box.style.maxHeight = `${Math.max(240, window.innerHeight - Math.max(10, box.getBoundingClientRect().top) - 10)}px`;
+        if (getComputedStyle(box).position !== "sticky") { box.style.height = box.style.maxHeight = ""; return; }
+        const r = box.getBoundingClientRect(), col = box.parentElement, ed = col.parentElement;
+        const top = r.top + window.scrollY;
+        // what the page has below the rail (the drawer, paddings), measured while the rail's column is the tallest
+        if (col.getBoundingClientRect().height >= ed.getBoundingClientRect().height - 1)
+          this.railBelow = Math.max(0, (box.closest(".shell") || document.body).getBoundingClientRect().bottom - r.bottom);
+        const hgt = `${Math.max(240, window.innerHeight - top - (this.railBelow ?? 90))}px`;
+        if (box.style.height !== hgt) box.style.height = box.style.maxHeight = hgt;
       };
-      window.addEventListener("scroll", this.fitRail, { passive: true });
       window.addEventListener("resize", this.fitRail);
       this.railRO = new ResizeObserver(() => this.fitRail());   // the review box above it opening or closing
       this.railRO.observe(document.body);
+      this.railRO.observe(this.panel);   // the body keeps the window's height when the page is shorter
       setLeaveGuard(async () => {
         if (this.dirty() && !(await this.leaveDialog())) return false;
         document.removeEventListener("keydown", this.onKey);
         window.removeEventListener("beforeunload", this.beforeUnload);
-        window.removeEventListener("scroll", this.fitRail);
         window.removeEventListener("resize", this.fitRail);
         this.railRO?.disconnect();
         Object.values(this.streams).forEach((a) => a.abort());
@@ -369,7 +376,7 @@ export class Editor {
           } },
         h("span.pill.sm." + (q.type === "TOSS-UP" ? "tu" : "b"), { title: q.subject }, q.type === "TOSS-UP" ? "TU" : q.kind === "VISUAL" ? "VB" : "B"),
         bin ? h("span.num.when", { title: q.deleted_at ? ptTime(q.deleted_at) : null }, q.deleted_at ? ago(q.deleted_at) : "")
-          : h("span.num", dump ? SHORT[q.subject] || "" : nums[i],
+          : h("span.num" + (dump ? ".subj" : ""), { title: dump ? q.subject : null }, dump ? SHORT[q.subject] || q.subject : nums[i],
           // a packet-order problem: a red star with the problem as its tooltip; a click offers fixes
           probs[i] ? h("button.star", { type: "button", title: probs[i].map((p) => p.text).join("\n"),
             onclick: (e) => { e.stopPropagation(); this.orderPop(e.currentTarget, probs[i]); } }, icon("star")) : null),

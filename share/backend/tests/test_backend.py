@@ -635,6 +635,9 @@ def test_round18(client):
     got = c.post("/api/import/parse", data={"text": frag}, headers=H(cap)).json()
     assert got["source"] == "json" and len(got["rows"]) == 2 and got["json_error"]["why"] == "Cut off"
     assert len(lenient.salvage(frag)) == 2
+    # a review reply cut off before its closing brace is still read
+    from roundshare import ai
+    assert ai.extract_json('{"changes": [{"ref": "TU1", "kinds": ["style"], "fields": {"stem": "A?"}, "reason": "r"}], "summ')["changes"][0]["ref"] == "TU1"
     # a packet review's suggestion: made by hand on save it goes; accepted in part, only those fields change
     pid = c.post("/api/packets", json={"name": "Rev", "preload": {"n": 1, "subjects": ["Physics"]}}, headers=H(cap)).json()["id"]
     q1, q2 = c.get(f"/api/packets/{pid}", headers=H(cap)).json()["questions"]

@@ -151,8 +151,11 @@ share/
   answers with a token at once). The page polls `/api/import/ai/{token}` for its steps (`ai.report`: finding an AI,
   the models that were busy, retries left via `ai.with_retries`, generating, parsing) in a window that only its Cancel
   closes (`/cancel`). A running review shows how far the model has got (the furthest question it has named, "12/48", `rev:<id>` in the
-  shared store, steps under Details); a failed one keeps its steps and error code as its result (Details), and its ×
-  clears it, which brings back the review before it. The import window also counts the questions written so far
+  shared store, steps under Details); a failed one keeps its steps, error code and the model's reply as its result (Details), and its ×
+  clears every failed attempt, which brings back the review before it. Google can fail in the middle of a stream (an
+  error event, often a 503 after a minute of thinking, or a stream that ends with no answer): that counts as the model
+  failing (`ai._fail_status`), so the next model or key is tried, instead of an empty reply that "couldn't parse". A reply
+  cut off before its closing brace is still read leniently. Retries wait 20 s (the 45 s overload rest outlasts shorter waits). The import window also counts the questions written so far
   (`ai.counter`). Suggestions are shown against the question as it is now: fields already changed to what they suggest are
   hidden, and a save drops them from the review (`ai.prune_review`); a click on a row leaves that field out of Accept (the
   rest is rejected, `rejected_fields`); Accept sends the values it showed (`seen`) and fails as stale if they changed; each
@@ -188,7 +191,10 @@ share/
   the Dump, others, and New packet with a name and difficulty, made when moving; not Deleted) and Start | Middle (clickable gaps between questions) | End; within the packet an unsaved
   reorder, else `/api/questions/move` with `before`/`after`.
   Dragging several shows one row: the count, first ↔ last, and the least-ready status (`Editor.stackRow`). The rail's
-  Sortable is recreated whenever `draw()` makes a new rail, and the rail fits the window below its top (`fitRail`). Leaving with unsaved changes lists them and offers Save.
+  Sortable is recreated whenever `draw()` makes a new rail. The rail has one fixed height (`fitRail`): from where it starts
+  on the page to the window's bottom, less what the page has below it, so it never makes the page scroll and doesn't
+  change while scrolling (recomputed on resize and when the panel above it changes). In the Dump the rail shows each
+  question's subject in a wider column. Leaving with unsaved changes lists them and offers Save.
 * Published packets show lints, question statuses and AI feedback only to the owning school's captains (`Editor.advice`),
   and there lint pills are notes (no Fix). A question's ⋯ menu has Discard changes (its unsaved edits) and Clear question
   (empties it). Accept and Reject boxes are labelled at the left like Answer. An AI box with nothing to show is not drawn.
