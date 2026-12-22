@@ -6,13 +6,13 @@ Schools take turns writing Science Bowl packets for each other :) This site make
 
 Your captain should have given you a ten-character alphanumeric code. Keep the code to yourself. If you lose it, your captain can give you a new one, and the old one stops working.
 
-Your captain may instead give you your school's **join code**, which starts with JOIN. Type it here, pick a username and your grade, and you get your own code. Write that one down: it's the one you sign in with from then on.
+Your captain may instead give you your school's **join code**, which starts with JOIN. Type it here, pick a username (3–10 lowercase letters), your initials if you like (they can go on printed packets, and after this only a captain can change them) and your grade, and you get your own code. Write that one down: it's the one you sign in with from then on.
 
 <div data-demo="signin"></div>
 
 ## Packets
 
-The first tab shows packets in three groups: your school's, packets other schools have shared with you, and published packets (sorted by season). Each card shows the school, the difficulty, any tags, and how many questions have text compared with the number of slots, so `12/14` means two slots are still empty. <i class="fa-solid fa-lock"></i> means published. Anyone in a school can make a packet with <i class="fa-solid fa-plus"></i>; a student's packet is shared with just that student and the school's captains until a captain shares it further.
+The first tab shows packets in three groups: your school's, packets other schools have shared with you, and published packets (by season, with packets published only to captains or to chosen people under **Private**). Each card shows the school, the difficulty, any tags, and how many questions have text compared with the number of slots, so `12/14` means two slots are still empty. The new-packet and import cards, offline packets, and the Dump and Deleted packets come first; below the line, packets are grouped into today, this week, this month, this year and earlier school years. The buttons at the top right order them by the last edit by anyone (<i class="fa-solid fa-clock-rotate-left"></i>), your last edit (<i class="fa-solid fa-user-pen"></i>) or when you last opened them (<i class="fa-solid fa-eye"></i>). <i class="fa-solid fa-lock"></i> means published. Anyone in a school can make a packet with <i class="fa-solid fa-plus"></i>; a student's packet is shared with just that student and the school's captains until a captain shares it further.
 
 <div data-demo="shelf"></div>
 
@@ -98,7 +98,7 @@ The AI only checks finished questions, since it never writes anything for you: t
 
 ## Moving questions
 
-**Move to**, in a question's menu (<i class="fa-solid fa-ellipsis"></i> or right-click), puts the question, or all the selected ones, before or after any question of this packet or of another packet you can edit. A move within the packet counts as an unsaved change, like dragging; a move to another packet happens at once, so save first.
+**Move to**, in a question's menu (<i class="fa-solid fa-ellipsis"></i> or right-click), puts the question, or all the selected ones, into this packet or another packet you can edit (or its Dump): at the start, at the end, or with **Middle**, in any gap between two questions (click the line between them). A move within the packet counts as an unsaved change, like dragging; a move to another packet happens at once, so save first.
 
 **Move** under the list opens every other packet you can edit. Drag a saved question out of the list and drop it onto one to move it there; the list opens by itself once you drag out.
 
@@ -203,13 +203,15 @@ The <i class="fa-solid fa-plus"></i> card on your school's shelf makes packets. 
 
 <i class="fa-solid fa-user-group"></i> chooses who can **edit** a packet. A new packet starts with your whole school. Take your school off and add people one at a time to keep a packet private, like a practice your own team shouldn't see yet. You can add other schools and people too: ctimothy could invite yrc to help with a University packet. The list always needs at least one of your captains. Open it in the sample packet below to see the real list of schools and people.
 
+Besides schools and people, the list offers your school's **groups** (made on the People page) and every school's **Captains** group. The picker lists your school first (the school, its groups, its captains, then everyone else), then each other school the same way, then people without a school.
+
 To give a packet to another school, share it with that school (or one of its captains) first, then click its pill in the same window. The other school's captains then manage it (sharing, publishing, renaming); your school stays on the list and can still edit the questions. If you close the window with changes you haven't saved, it asks once by shaking <i class="fa-solid fa-check"></i>.
 
 <div data-demo="editor" data-q="4"></div>
 
 ### Publishing
 
-<i class="fa-solid fa-bullhorn"></i> publishes a finished packet to **everyone**, or to the schools and people you pick. A published packet is locked; its PDF is made straight away with your PDF settings, and that's the PDF everyone downloads. To fix something later, press <i class="fa-solid fa-bullhorn"></i> again and unpublish it (<i class="fa-solid fa-lock-open"></i>), make the change, and publish again. On the **Published** tab, **Download** on a packet's card gets that PDF without opening the packet. Your Discord name shows next to your published packets so readers can tell you about mistakes.
+<i class="fa-solid fa-bullhorn"></i> publishes a finished packet to **everyone**, to **captains** only (every captain of every school, including captains added later), or to the schools, groups and people you pick. A published packet is locked; its PDF is made straight away with your PDF settings, and that's the PDF everyone downloads. To fix something later, press <i class="fa-solid fa-bullhorn"></i> again and unpublish it (<i class="fa-solid fa-lock-open"></i>), make the change, and publish again. On the **Published** tab, **Download** on a packet's card gets that PDF without opening the packet. Your Discord name shows next to your published packets so readers can tell you about mistakes.
 
 ### Packet review
 
@@ -228,7 +230,7 @@ Suggestions appear on each question with the old and new text side by side. Anyo
 ### Other tools
 
 * <i class="fa-solid fa-hashtag"></i> adds tags, which everyone can filter by.
-* <i class="fa-solid fa-arrow-down-wide-short"></i> sorts a packet into a subject order, a toss-up and a bonus of each subject in turn, and shows the result before anything changes, with how many questions of each subject there will be (and how many are empty). It can fill gaps with empty questions or leave them out, add empty pairs up to a number of pairs, and shuffle the questions within each subject (<i class="fa-solid fa-dice"></i> draws again).
+* <i class="fa-solid fa-arrow-down-wide-short"></i> sorts a packet into a subject order, a toss-up and a bonus of each subject in turn, and shows the result before anything changes, with how many questions of each subject there will be (and how many are empty). <i class="fa-solid fa-puzzle-piece"></i> gives a toss-up or bonus without its partner an empty one, <i class="fa-solid fa-square-plus"></i> adds empty pairs where a subject has run out so the order holds (with **Random**, the pairs, empty ones included, come in random order), and it can leave empty questions out, add empty pairs up to a number of pairs (outlined red if that's fewer than the packet has), and shuffle the questions within each subject, keeping toss-ups with their bonuses if you like (<i class="fa-solid fa-dice"></i> draws again). The counts show, for each subject, how many empty questions the sort makes or removes.
 * <i class="fa-solid fa-clone"></i> opens the new-packet window set to this packet: the same layout (slots and subjects, but empty), difficulty and tags, so you can change just the difficulty, or make several copies at once.
 * A red <i class="fa-solid fa-star"></i> next to a question's number marks a problem with the packet's order: a toss-up with no bonus after it, a bonus with no toss-up before it, or a pair whose subjects differ. Click it to fix it in one step (add the missing question, or make the pair's subjects match), or to ignore it, once or for the whole packet.
 * <i class="fa-solid fa-hand"></i> rates every toss-up's neg-bait at once, without a full AI check.
@@ -239,7 +241,9 @@ Suggestions appear on each question with the old and new text side by side. Anyo
 
 ### Your team
 
-**People** lists your school. To add students, type their usernames (3–10 lowercase letters, one per line), pick a grade, and press <i class="fa-solid fa-plus"></i>. Each new code is shown only once, so copy it or download the CSV before closing. The icons on each student's row rename them, give them a new code, make them a captain, remove them from your school, or delete them; tick several students to do it to all of them at once. Deleted students can be brought back from the bottom of the page with a new code, or erased for good with <i class="fa-solid fa-eraser"></i>. The **join code** at the top lets students make their own accounts: share it with your team, and <i class="fa-solid fa-arrows-rotate"></i> replaces it if it gets passed around too far. Grades go up by one every July 1, and **unc** removes everyone who has graduated. Captains also set everyone's **initials** (one to three letters, accents allowed, no periods), which PDFs can print instead of usernames; anyone without initials shows as NA.
+**People** lists your school. Students join with the school's **join code** at the top (click it to copy it; <i class="fa-solid fa-arrows-rotate"></i> replaces it if it gets passed around too far), so you never see their codes. The icons on each student's row rename them, give them a new code, make them a captain, remove them from your school, or delete them; tick several students to do it to all of them at once. Deleted students can be brought back from the bottom of the page with a new code, or erased for good with <i class="fa-solid fa-eraser"></i>. Captains also set everyone's **initials** (one to three letters, accents allowed), which PDFs can print instead of usernames; anyone without initials shows as NA. **Groups** work like tags: type a name in a person's group box to add them (a new name makes a new group), and use groups when sharing or publishing. Changes save as you make them; one "Saved" appears once you stop for a few seconds.
+
+Each summer, <i class="fa-solid fa-sun"></i> starts the **new school year** for your school (the People tab pulses from July 1 until a captain does): grades go up by one (and then you choose whether graduates stay or leave the school), a graduating captain can pass the captaincy to a student, unpublished packets' questions can go to the Dump, empty packets can be deleted, and the join code can be replaced. Tick what you want.
 
 <div data-demo="people"></div>
 

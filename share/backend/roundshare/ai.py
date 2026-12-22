@@ -6,6 +6,7 @@ import os
 import re
 import threading
 import time
+from datetime import timedelta
 
 import httpx
 
@@ -136,13 +137,21 @@ def record_model(db, model, tokens, limits=None, k=0):
     pace_add(slot(model, k), tokens=tokens)
 
 
+def seconds_to_pt_midnight():
+    from .util import PT
+    t = now().astimezone(PT)
+    return int((t.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1) - t).total_seconds()) + 60
+
+
 def free_key(s, model, est, pace, usage):
     """(index of a key that can call `model` now or None, seconds to wait for a minute window)."""
     m = s["ai_models"].get(model)
     if not m:
         return None, 0
     wait = 0
-    for k in range(len(keys_for(m["provider"]))):
+    # the least-used key first, so one Google project's daily allowance isn't spent while the others sit idle
+    n = len(keys_for(m["provider"]))
+    for k in sorted(range(n), key=lambda k: ((usage.get(slot(model, k)) or {}).get("requests", 0), k)):
         name = slot(model, k)
         e = pace.get(name) or {"ev": [], "cool": 0}
         t = time.time()
@@ -284,8 +293,14 @@ def _raise_for(model, r, k=0):
         print(f"AI {r.status_code} {model} key#{k + 1}: {' '.join(body.split())[:600]}")
     if r.status_code == 429:
         ra = r.headers.get("retry-after")
-        pace_add(slot(model, k), cool=min(int(float(ra)) if ra and ra.replace(".", "").isdigit() else 30, 3600))
+        if "per day" in body.lower() or "perday" in body.lower():   # the project's daily allowance: rest until midnight
+            pace_add(slot(model, k), cool=seconds_to_pt_midnight())
+        else:
+            pace_add(slot(model, k), cool=min(int(float(ra)) if ra and ra.replace(".", "").isdigit() else 30, 3600))
         raise ModelFailed("429")
+    if r.status_code in (500, 503, 504):   # the model is overloaded everywhere: skip it for a while, on every key
+        for kk in range(len(keys_for("google" if "gem" in model else "groq"))):
+            pace_add(slot(model, kk), cool=45)
     if r.status_code >= 400:
         raise ModelFailed(f"{r.status_code}: {r.text[:300]}")
 
@@ -450,6 +465,11 @@ def run_with_fallback(db, order, system, user, image=None, temperature=0.2, max_
             text, tokens, limits = call(model, m, system, user, image, temperature, mt,
                                         on_text and (lambda t: on_text(t, model)), on_thought, key=k)
         except (ModelFailed, httpx.HTTPError) as e:
+            # a refused request still counts against the provider's daily request allowance
+            try:
+                record_model(db, model, 0, None, k)
+            except Exception:   # noqa: BLE001
+                pass
             report(failed=model, key=k + 1, why=str(e)[:3] if str(e)[:3].isdigit() else "error")
             if len(tried) >= len(order):
                 raise Exhausted()

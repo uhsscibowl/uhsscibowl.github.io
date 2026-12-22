@@ -1,11 +1,12 @@
 // The packet editor (spec §5): top bar, question rail, question card, saving and the AI check.
 import { api, cache, fetchFile, imageBlob, imageURL, stream } from "./api.js";
 import { directory, setLeaveGuard, state } from "./app.js";
+import { combo, tagEditor } from "./dom.js";
 import { ask, btn, clear, closePop, confirm, copyText, debounce, demoRefused, dialog, download, errText, fail, h, hint, hints, icon, picker, placePop, popover, seg, shake, sortable, toast, toggle, offIcon } from "./dom.js";
 import { uploadImage } from "./images.js";
 import {
   CHECK_FIELDS, LETTERS, SHORT, SUBJECTS, canon, composeAnswer, convertText, dismiss, emptyPart, emptyQuestion, get, hasContent, isDismissed, label, lint,
-  newId, numbers, orderProblems, previewHTML, readPartial, renderText, set, sortQuestions, statedCount,
+  newId, numbers, orderProblems, previewHTML, readPartial, renderText, set, sortQuestions, statedCount, subjectFor,
 } from "./text.js";
 
 const DIFFS = ["RR", "Early DE", "Mid DE", "Late DE"];
@@ -151,6 +152,8 @@ export class Editor {
   q() { return this.qs.find((q) => q.id === this.cur); }
   stale(q) { return !q.check || q._checked === null || canon(q, CHECK_FIELDS) !== q._checked; }
   get editable() { return this.p.can_edit && !cache.stale; }   // read-only while the site is still loading
+  /** Lints, question statuses and AI feedback: hidden on a published packet except from its school's captains. */
+  get advice() { return !this.p.published_at || (state.me.person?.role === "captain" && state.me.person.school_id === this.p.school_id); }
   locked(q) { return !this.editable || q._locked || !!this.streams[q.id]; }
 
   // ------------------------------------------------------------------ layout
@@ -220,7 +223,7 @@ export class Editor {
     const st = me.review;
     const title = running ? "Packet review" : st === "site" ? "Reviews resume at midnight" : st === "mine" ? "AI budget resets at midnight" : "Packet review";
     const b = btn("btn icon", running ? null : "list-check", running ? null : st ? null : String(me.reviews_left ?? ""),
-      running ? "Leave anytime" : st ? title : `${me.reviews_left ?? 0} Gemini 4 Hydrogen calls left today`, () => this.reviewDialog(),
+      running ? "Leave anytime" : st ? title : `${me.reviews_left ?? 0} advanced AI calls left today`, () => this.reviewDialog(),
       { "aria-disabled": String(!!st || running), disabled: !!st || running });
     if (running) b.append(h("span.pulse.ai"));   // AI at work: a pulsing purple dot
     return hint(b, "review");
@@ -232,7 +235,7 @@ export class Editor {
 
   status() {
     const d = this.dirty();
-    if (this.saveBtn) this.saveBtn.disabled = !d;
+    if (this.saveBtn) this.saveBtn.disabled = this.saveBtn._want = !d;
     if (this.unsaved) this.unsaved.hidden = !d;
     if (this.discardBtn) this.discardBtn.hidden = !d;
   }
@@ -350,7 +353,7 @@ export class Editor {
     const auto = new Set((this.rv()?.result.applied || []).map((a) => a.qid));
     if (!this.qs.length) { clear(this.rail, h("li.empty-rail", { style: { display: "block" } }, "No questions yet")); return; }
     clear(this.rail, this.qs.map((q, i) => {
-      const badge = this.badge(q);
+      const badge = this.advice ? this.badge(q) : h("span");
       // unsaved changes: an amber dot inside the status circle
       if (this.isDirty(q) && !(q._conflict || q._locked)) { badge.classList.add("dirty"); if (badge.textContent) badge.classList.add("marked"); badge.append(h("span.dot")); badge.title = "Unsaved"; }
       return h("li" + (q.type === "BONUS" ? ".bonus" : "") + (q.id === this.cur ? ".on" : "") + (this.sel.has(q.id) ? ".sel" : "") ,
@@ -594,15 +597,17 @@ export class Editor {
       q.type, (v) => { q.type = v; this.changed(true); });
     const custom = !SUBJECTS.includes(q.subject);
     const customInp = h("input.box.custom.sm", { value: custom ? q.subject : "", placeholder: "✎", title: "Custom subject",
-      oninput: (e) => { if (e.target.value.trim()) { q.subject = e.target.value.trim(); this.changed(); } } });
-    const subjects = h("div.row.subjects",
-      seg(SUBJECTS.map((s) => ({ value: s, label: SHORT[s], title: s })), custom ? null : q.subject, (v) => { q.subject = v; customInp.value = ""; this.changed(true); }, "sm"),
-      customInp);
-    const listId = "subcats-" + q.id;
-    const subcats = (state.me.subcategories || {})[q.subject] || [];
-    const subcat = h("span", h("input.box", { value: q.subcategory, list: listId, placeholder: "Subcategory", size: 18,
-      oninput: (e) => { q.subcategory = e.target.value; this.changed(); } }), h("datalist", { id: listId }, subcats.map((s) => h("option", { value: s }))));
+      oninput: (e) => { if (e.target.value.trim()) { q.subject = e.target.value.trim(); this.changed(); } },
+      onchange: (e) => {   // a name of one of the six subjects ("m", "Maths", "nrg"): that subject's pill, and the box empties
+        const known = subjectFor(e.target.value);
+        if (known) { e.target.value = ""; q.subject = known; subjSeg.set(known); this.changed(true); }
+      } });
+    const subjSeg = seg(SUBJECTS.map((s) => ({ value: s, label: SHORT[s], title: s })), custom ? null : q.subject, (v) => { q.subject = v; customInp.value = ""; this.changed(true); }, "sm");
+    const subjects = h("div.row.subjects", subjSeg, customInp);
+    const subcat = combo(h("input.box", { value: q.subcategory, placeholder: "Subcategory", size: 18,
+      oninput: (e) => { q.subcategory = e.target.value; this.changed(); } }), () => (state.me.subcategories || {})[q.subject] || []);
     const kinds = seg([...KIND_OPTS, { value: "VISUAL", icon: "image", label: "Visual", title: "Visual bonus", disabled: q.type !== "BONUS" }], q.kind, (v) => this.switchKind(q, v));
+    this.kindSeg = kinds;
 
     const ex = this.extras(q, [], true);
     [
@@ -793,8 +798,13 @@ export class Editor {
     const draw = () => {
       const name = "mc-" + this.cur + base.join("-") + "-" + Math.random().toString(36).slice(2, 6);
       const pillEl = h("button.pill.wrap", { type: "button", title: "Edit answer text (if autocapitalization fails)", onclick: async () => {
-        const v = await ask(null, composeAnswer(x), x.answer_text);
-        if (v !== null) { x.answer_text = convertText(v).text.trim(); this.changed(); pillEl.replaceChildren(icon("check"), h("span", { html: renderText(composeAnswer(x) || "–") })); }
+        const bare = (t) => (t || "").replace(/^\s*[WXYZ][).]\s*/i, "");
+        const v = await ask(null, bare(composeAnswer({ ...x, answer_text: "" })) || "–", bare(x.answer_text));
+        if (v !== null) {
+          const t = bare(convertText(v).text.trim());
+          x.answer_text = t && x.answer ? `${x.answer}) ${t}` : t;
+          this.changed(); pillEl.replaceChildren(icon("check"), h("span", { html: renderText(composeAnswer(x) || "–") }));
+        }
       } }, icon("check"), h("span", { html: renderText(composeAnswer(x) || "–") }));
       const rows = LETTERS.map((L, i) => h("div.item", { "data-i": i },
         h("span.handle", { title: "Drag" }, icon("grip-vertical")), h("span.lab", L),
@@ -1074,41 +1084,49 @@ export class Editor {
       withDelete && this.editable ? item("trash", "Delete", () => this.deleteSelected()) : null));
   }
 
-  /** Move to: before or after a question of this packet (an unsaved reorder, like dragging) or of another packet
-   *  (moved at once; saved questions only), or into a packet without order (Dump, Deleted). */
+  /** Move to: a place in this packet (an unsaved reorder, like dragging) or in another packet (moved at once; saved
+   *  questions only), or into the Dump.  The place is the start, the end, or (Middle) any gap between two questions. */
   async moveDialog(ids) {
     const moving = this.qs.filter((q) => ids.includes(q.id));
     if (!moving.length) return;
     let targets = [];
-    try { targets = await this.targets(); } catch (e) { fail(e); }
-    const packets = [{ id: this.p.id, name: this.p.name, kind: this.p.kind, school_name: this.p.school_name, here: true }, ...targets];
-    let target = packets[0], where = "after", anchor = null, theirs = null;
+    try { targets = (await this.targets()).filter((t) => t.kind !== "deleted"); } catch (e) { fail(e); }
+    const here = { id: this.p.id, name: this.p.name, kind: this.p.kind, school_name: this.p.school_name, here: true };
+    const packets = [here, ...targets.filter((t) => t.kind === "dump"), ...targets.filter((t) => t.kind !== "dump")];
+    let target = here, where = "end", gap = null, theirs = [];
+    const nums = numbers(this.qs);
+    const listBox = h("div.pklist");
     const posBox = h("div.col");
-    const sel = h("select.box", { title: "Packet", style: { width: "100%" }, onchange: async () => { target = packets[Number(sel.value)]; await drawPos(); } },
-      packets.map((t, i) => h("option", { value: i }, t.here ? t.name : `${t.name} (${t.school_name})`)));
+    const drawList = () => clear(listBox, packets.map((t) => h("button.pkrow" + (t === target ? ".on" : ""), { type: "button",
+      onclick: async () => { target = t; drawList(); await drawPos(); } },
+      t.kind === "dump" ? h("span", { title: "Unused questions" }, icon("box-archive")) : icon(t.here ? "file-pen" : "layer-group"),
+      h("b", t.name), h("span.soft", `(${t.school_name})`))));
+    const qsOf = () => (target.here ? this.qs.filter((q) => !ids.includes(q.id)) : theirs);
     const drawPos = async () => {
-      anchor = null;
-      if (target.kind === "dump" || target.kind === "deleted") { clear(posBox); return; }
-      let qs;
-      if (target.here) qs = this.qs.filter((q) => !ids.includes(q.id));
-      else {
+      gap = null;
+      if (target.kind === "dump") { clear(posBox); return; }
+      if (!target.here) {
         clear(posBox, h("span.bigspin.sm", h("i.fa-solid.fa-spinner")));
         try { theirs = (await api.get(`/api/packets/${target.id}`)).questions; } catch (e) { fail(e); theirs = []; }
-        qs = theirs;
       }
+      const qs = qsOf();
       if (!qs.length) { clear(posBox); return; }
-      const nums = numbers(qs);
-      anchor = qs[qs.length - 1].id;
-      const qsel = h("select.box", { title: "Question", style: { width: "100%" }, onchange: (e) => (anchor = e.target.value) },
-        qs.map((q, i) => h("option", { value: q.id, selected: q.id === anchor },
-          `${q.type === "TOSS-UP" ? "TU" : "B"}${nums[i]} ${SHORT[q.subject] || q.subject}  ${(q.stem || "").replace(/\$[^$]*\$/g, "…").slice(0, 50)}`)));
-      clear(posBox, seg([{ value: "before", label: "Before" }, { value: "after", label: "After" }], where, (v) => (where = v), "sm"), qsel);
+      const n2 = numbers(qs);
+      const between = h("ol.gaps", { hidden: where !== "middle" });
+      const drawGaps = () => clear(between, qs.flatMap((q, i) => [
+        h("li.gap" + (gap === i ? ".on" : ""), { onclick: () => { gap = i; drawGaps(); } }, h("span")),
+        h("li.gq", h("span.pill.sm." + (q.type === "TOSS-UP" ? "tu" : "b"), label(q, n2[i])),
+          h("span.snip", (q.stem || "").replace(/\$[^$]*\$/g, "…")))]).concat(h("li.gap" + (gap === qs.length ? ".on" : ""), { onclick: () => { gap = qs.length; drawGaps(); } }, h("span"))));
+      drawGaps();
+      clear(posBox, seg([{ value: "start", label: "Start" }, { value: "middle", label: "Middle" }, { value: "end", label: "End" }], where,
+        (v) => { where = v; between.hidden = v !== "middle"; }, "sm"), between);
     };
     const go = btn("btn solid", "arrow-right-to-bracket", "Move", null, async () => {
+      const qs = target.kind === "dump" ? [] : qsOf();
+      const at = where === "start" ? 0 : where === "end" || gap == null ? qs.length : gap;
+      if (where === "middle" && gap == null && qs.length) { shake(go, posBox.querySelector(".gaps")); return; }
       if (target.here) {
-        if (!anchor) { d.close(); return; }
-        const rest = this.qs.filter((q) => !ids.includes(q.id));
-        const at = rest.findIndex((q) => q.id === anchor) + (where === "after" ? 1 : 0);
+        const rest = [...qs];
         rest.splice(at, 0, ...moving);
         this.qs = rest;
         d.close();
@@ -1116,8 +1134,9 @@ export class Editor {
         return;
       }
       if (moving.some((q) => this.isDirty(q))) { shake(go); toast("Save first", "warn"); return; }
+      const place = !qs.length ? {} : at < qs.length ? { before: qs[at].id } : { after: qs[qs.length - 1].id };
       try {
-        await api.post("/api/questions/move", { ids, packet_id: target.id, ...(anchor ? { [where]: anchor } : {}) });
+        await api.post("/api/questions/move", { ids, packet_id: target.id, ...place });
         d.close();
         this.qs = this.qs.filter((q) => !ids.includes(q.id));
         this.loadedOrder = this.qs.filter((q) => q.version != null).map((q) => q.id).join(",");
@@ -1127,11 +1146,11 @@ export class Editor {
         this.drawRail(); this.drawCard(); this.status();
       } catch (e) { fail(e); }
     });
-    const nums = numbers(this.qs);
-    const d = dialog(h("h2", icon("arrow-right-to-bracket"), " Move to"),
-      h("div.row", moving.slice(0, 12).map((q) => h("span.pill.sm", `${q.type === "TOSS-UP" ? "TU" : "B"}${nums[this.qs.indexOf(q)]}`)), moving.length > 12 ? h("span.pill.sm", `+${moving.length - 12}`) : null),
-      h("div.col.movedlg", sel, posBox),
+    const d = dialog({ class: "roomy" }, h("h2", icon("arrow-right-to-bracket"), " Move to"),
+      h("div.row.movepills", moving.map((q) => h("span.pill.sm." + (q.type === "TOSS-UP" ? "tu" : "b"), label(q, nums[this.qs.indexOf(q)])))),
+      h("div.col.movedlg", listBox, posBox),
       h("div.actions", h("span.grow"), btn("btn icon", "xmark", null, "Cancel", () => d.close()), go));
+    drawList();
     await drawPos();
   }
 
@@ -1183,7 +1202,15 @@ export class Editor {
       if (!ok) { if (redraw) redraw(); else this.drawCard(); return; }
     }
     const from = x.kind;
+    (x._kinds ||= {})[from] = { options: [...x.options], answer: x.answer, answer_text: x.answer_text };
     x.kind = kind;
+    const back = x._kinds[kind];
+    if (back && kind !== "VISUAL" && from !== "VISUAL") {
+      Object.assign(x, structuredClone(back));
+      this.changed(true);
+      if (redraw) redraw(); else this.drawCard();
+      return;
+    }
     if (kind === "SA") { x.options = []; x.answer = ""; x.answer_text = ""; }
     else if (kind === "MC") { x.options = [...x.options.slice(0, 4)]; while (x.options.length < 4) x.options.push(""); x.answer = ""; x.answer_text = ""; }
     else if (kind === "IDENTIFY" || kind === "ORDER") {
@@ -1211,16 +1238,18 @@ export class Editor {
   refresh() {
     const q = this.q();
     if (!q) return;
+    document.querySelectorAll(".lintmark").forEach((m) => m.remove());
     for (const [x, follow] of this.listFollow || []) if (x === q || q.parts?.includes(x)) follow(); else this.listFollow.delete(x);
     this.status();
     const row = this.rail.querySelector(`li[data-id="${q.id}"]`);
     if (row) { this.drawRail(); }
-    if (this.lintBox && state.me.prefs?.lint !== false) {
+    if (this.lintBox && state.me.prefs?.lint !== false && this.advice) {
       const items = lint(q);
       const ro = !this.editable || q._locked;
       const pill = (it) => {
         const act = it.fix || it.apply || it.guide !== undefined;
-        const p = h("span.pill.warn" + (act ? ".fixpill" : ""), { onclick: () => this.applyLint(q, it), title: act ? "Fix" : null },
+        const p = h("span.pill.warn" + (act ? ".fixpill" : ""), { onclick: () => this.applyLint(q, it), title: act ? "Fix" : null,
+          onmouseenter: () => this.markLint(it, true), onmouseleave: () => this.markLint(it, false) },
           act ? icon("bolt") : null, it.text,
           ro ? null : h("button.btn.flat.sm", { type: "button", title: "Dismiss", onclick: (e) => { e.stopPropagation(); dismiss(q, it.k, it.s); this.changed(true); } }, "×"));
         return it.fix || it.apply ? hint(p, "bolt") : p;
@@ -1233,8 +1262,36 @@ export class Editor {
         items.filter((it) => !(it.path[0] === "parts" && partBoxes.length)).map(pill));
     } else if (this.lintBox) clear(this.lintBox, this.removedFlag.has(q.id) ? h("span.pill.warn", "Unsupported character removed") : null);
     if (this.preview && this.previewBox) this.previewBox.innerHTML = previewHTML(q);
+    if (this.kindSeg?.isConnected) {
+      const mc = q.kind === "SA" && /(^|\n)\s*[WXYZ][.)]\s/.test(q.stem), list = q.kind === "SA" && /(^|\n)\s*[1-9][.)]\s/.test(q.stem);
+      this.kindSeg.querySelectorAll("button").forEach((b, i) => b.classList.toggle("hint", (KIND_OPTS[i]?.value === "MC" && mc) || (KIND_OPTS[i]?.value === "IDENTIFY" && list)));
+    }
     if (this.checkBtn) this.updateCheckButton(q);
     if (this.aiBox) this.aiBox.firstChild?.classList.toggle("stale", this.stale(q) && !this.streams[q.id]);
+  }
+
+  /** Highlight a lint's text in its field (a copy of the field behind it, with the range marked). */
+  markLint(it, on) {
+    document.querySelectorAll(".lintmark").forEach((m) => m.remove());
+    if (!on) return;
+    const el = this.cardEl?.querySelector(`[data-path='${JSON.stringify(it.path)}']`);
+    if (!el || el.tagName !== "TEXTAREA" && el.tagName !== "INPUT") return;
+    const v = el.value;
+    let [a, b] = it.at || [0, 0];
+    if (!it.at || a === b) {   // no range (or a point): the whole field, or the word at the point
+      if (it.at && a === b) { a = Math.max(0, v.lastIndexOf(" ", a - 2) + 1); } else { a = 0; b = v.length; }
+    }
+    if (b <= a) return;
+    const cs = getComputedStyle(el);
+    const m = h("div.lintmark");
+    for (const k of ["font", "letterSpacing", "lineHeight", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "borderTopWidth",
+      "borderRightWidth", "borderBottomWidth", "borderLeftWidth", "textAlign", "boxSizing", "wordSpacing", "tabSize"]) m.style[k] = cs[k];
+    const r = el.getBoundingClientRect(), pr = el.offsetParent?.getBoundingClientRect() || { left: 0, top: 0 };
+    Object.assign(m.style, { left: `${r.left - pr.left}px`, top: `${r.top - pr.top}px`, width: `${r.width}px`, height: `${r.height}px`,
+      whiteSpace: el.tagName === "TEXTAREA" ? "pre-wrap" : "pre", borderStyle: "solid", borderColor: "transparent" });
+    m.append(document.createTextNode(v.slice(0, a)), h("mark", v.slice(a, b)), document.createTextNode(v.slice(b)));
+    el.offsetParent?.append(m);
+    m.scrollTop = el.scrollTop; m.scrollLeft = el.scrollLeft;
   }
 
   applyLint(q, it) {
@@ -1388,7 +1445,7 @@ export class Editor {
       if (!dirty.length) { clear(rows, h("div.row", h("span.pill.sm", icon("arrow-down-1-9")))); return; }
       clear(rows, dirty.map((q) => h("div.row.nw",
         h("span.pill.sm" + (q.type === "BONUS" ? ".b" : ".tu"), label(q, nums[this.qs.indexOf(q)])),
-        h("span.snip", (q.stem || "").replace(/\$[^$]*\$/g, "…").slice(0, 70)), h("span.grow"),
+        h("span.snip", (q.stem || "").replace(/\$[^$]*\$/g, "…")), h("span.grow"),
         btn("btn sm icon", "rotate-left", null, "Discard", () => { this.discardOne(q); draw(); }))));
     };
     const d = dialog({ class: "wide" }, h("h2", "Discard changes?"), rows,
@@ -1499,6 +1556,7 @@ export class Editor {
 
   drawAI(q) {
     if (!this.aiBox) return;
+    if (!this.advice) { clear(this.aiBox); return; }
     const live = q._live ? readPartial(q._live.text || "") : null;
     const c = live ? { verdict: live.verdict, feedback: live.feedback || "", also_accept: live.complete ? live.also_accept || [] : [],
       model: q._live.model, thoughts: q._live.thoughts || "" } : q.check;
@@ -1636,7 +1694,7 @@ export class Editor {
   /** The review's pending suggestions for this question, each with a before/after view, and the changes it made. */
   reviewPills(q) {
     const r = this.rv();
-    if (!r) return null;
+    if (!r || !this.advice) return null;
     const mine = r.result.suggestions.filter((x) => x.qid === q.id && x.status === "pending");
     const done = r.result.applied.filter((x) => x.qid === q.id);
     if (!mine.length && !done.length) return null;
@@ -1790,58 +1848,67 @@ export class Editor {
    *  `incoming`/`onApply`: the merge window uses the same choices for a packet with an offline packet's questions in it. */
   sortDialog({ list = null, onApply = null } = {}) {
     const saved = JSON.parse(localStorage.getItem("share.sort") || "null") || {};
-    const s = { seq: saved.seq || [...SUBJECTS], random: !!saved.random, fill: !!saved.fill, drop: !!saved.drop, shuffle: !!saved.shuffle, pairs: "" };
+    const old = saved.fill;   // one "Fill gaps with blanks" before December 2026: now two switches, both on by default
+    const s = { seq: saved.seq || [...SUBJECTS], random: !!saved.random, complete: saved.complete ?? old ?? true, gaps: saved.gaps ?? old ?? true,
+      drop: !!saved.drop, shuffle: !!saved.shuffle, keepPairs: !!saved.keepPairs, pairs: "" };
     const source = list || this.qs;
+    const havePairs = source.filter((q) => q.type === "TOSS-UP").length;
     const blank = (type, subject) => { const q = emptyQuestion(type, subject); q._orig = null; q._checked = null; q.contributors = []; return q; };
     let result = [];
     const compute = () => {
-      let qs = [...source];
-      if (s.shuffle) for (let i = qs.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [qs[i], qs[j]] = [qs[j], qs[i]]; }
-      const seq = s.random ? [...SUBJECTS] : s.seq;
-      qs = sortQuestions(qs, { ...s, seq }, blank);
-      // up to the number of pairs asked for: blank pairs that carry on the sequence (or draw at random)
+      let qs = sortQuestions([...source], { ...s }, blank);
+      // up to the number of pairs asked for: blank pairs that carry on the sequence (in random places when random)
       const want = Math.min(200, Number(s.pairs) || 0);
       let have = qs.filter((q) => q.type === "TOSS-UP").length;
       while (have < want) {
-        const subj = s.random ? seq[Math.floor(Math.random() * seq.length)] : seq[have % seq.length];
-        qs.push(blank("TOSS-UP", subj), blank("BONUS", subj));
+        const subj = s.seq[have % s.seq.length] || SUBJECTS[0];
+        const pair = [blank("TOSS-UP", subj), blank("BONUS", subj)];
+        if (s.random) { const at = Math.floor(Math.random() * (qs.length / 2 + 1)) * 2; qs.splice(Math.min(at, qs.length), 0, ...pair); } else qs.push(...pair);
         have++;
       }
+      pairsBox.classList.toggle("bad", !!want && want < havePairs);   // fewer than the packet already has
       result = qs;
       drawPreview();
     };
     const preview = h("ol.preview");
     const summary = h("div.row");
+    const blanks = (qs) => { const by = {}; for (const q of qs) { const b = (by[q.subject] ||= { n: 0, blank: 0 }); b.n++; if (!hasContent(q)) b.blank++; } return by; };
+    const before = blanks(source);
     const drawPreview = () => {
       const nums = numbers(result);
       clear(preview, result.map((q, i) => h("li" + (q.type === "BONUS" ? ".bonus" : ""),
         h("span.pill.sm." + (q.type === "TOSS-UP" ? "tu" : "b"), { title: q.subject }, q.type === "TOSS-UP" ? "TU" : q.kind === "VISUAL" ? "VB" : "B"),
         h("span.num", nums[i]),
         h("span.subj.soft", SHORT[q.subject] || q.subject),
-        hasContent(q) ? h("span.snip", q.stem.replace(/\$([A-Za-z])\$/g, "$1").replace(/\$[^$]*\$/g, "…").slice(0, 60)) : h("span.snip.empty"))));
-      // per subject: how many questions, and how many of them are blank
-      const by = {};
-      for (const q of result) { const b = (by[q.subject] ||= { n: 0, blank: 0 }); b.n++; if (!hasContent(q)) b.blank++; }
-      clear(summary, Object.entries(by).map(([subj, b]) => h("span.pill.sm", { title: `${b.n} questions` }, SHORT[subj] || subj, " ", h("b", b.n),
-        b.blank ? h("span.soft", { title: `${b.blank} blank` }, " ", icon("square", "regular"), " ", b.blank) : null)));
+        hasContent(q) ? h("span.snip", q.stem.replace(/\$([A-Za-z])\$/g, "$1").replace(/\$[^$]*\$/g, "…")) : h("span.snip.empty"))));
+      // per subject: how many questions, how many blank, and how many blanks this sort makes (+) or removes (−)
+      const by = blanks(result);
+      clear(summary, Object.entries(by).map(([subj, b]) => {
+        const d = b.blank - (before[subj]?.blank || 0);
+        return h("span.pill.sm", { title: `${b.n} questions` }, SHORT[subj] || subj, " ", h("b", b.n),
+          b.blank ? h("span.soft", { title: `${b.blank} blank` }, " ", icon("square", "regular"), " ", b.blank) : null,
+          d ? h("span" + (d > 0 ? ".up" : ".down"), { title: d > 0 ? `Created ${d}` : `Removed ${-d}` }, ` (${d > 0 ? "+" : "−"}${Math.abs(d)})`) : null);
+      }));
     };
     const strip = subjectStrip(s.seq, (v) => { s.seq = v; compute(); });
-    strip.hidden = s.random;
     const dice = btn("btn icon sm", "dice", null, "Shuffle again", () => compute());
-    const showDice = () => (dice.hidden = !(s.random || s.shuffle));
-    const pairsIn = h("label.row", h("input.box.mono", { type: "number", min: 0, value: s.pairs, title: "Pairs", style: { width: "6em" },
-      oninput: (e) => { s.pairs = e.target.value; compute(); } }), h("span.soft", "Pairs"));
+    const showDice = () => { dice.hidden = !(s.random || s.shuffle); keep.hidden = !s.shuffle; };
+    const keep = toggle(null, "link", s.keepPairs, (v) => { s.keepPairs = v; compute(); }, "Keep pairs");
+    const pairsBox = h("input.box.mono", { type: "number", min: 0, value: s.pairs, style: { width: "6em" }, oninput: (e) => { s.pairs = e.target.value; compute(); } });
     const d = dialog({ class: "roomy" }, h("h2", icon("arrow-down-wide-short")),
       h("div.col",
         h("div.row", seg([{ value: false, icon: "arrow-right-long", title: "Sequence" }, { value: true, icon: "shuffle", title: "Random" }], s.random,
-          (v) => { s.random = v; strip.hidden = v; showDice(); compute(); }, "sm"),
-        toggle(null, "dice", s.shuffle, (v) => { s.shuffle = v; showDice(); compute(); }, "Shuffle"), dice),
+          (v) => { s.random = v; showDice(); compute(); }, "sm"),
+        toggle(null, "dice", s.shuffle, (v) => { s.shuffle = v; showDice(); compute(); }, "Shuffle"), keep, dice),
         strip,
-        h("div.row", toggle(null, "square-plus", s.fill, (v) => { s.fill = v; compute(); }, "Fill gaps with blanks"),
-          toggle(null, "eraser", s.drop, (v) => { s.drop = v; compute(); }, "Delete blank questions"), pairsIn),
+        h("div.row", toggle(null, "puzzle-piece", s.complete, (v) => { s.complete = v; compute(); }, "Complete pairs with blank questions"),
+          toggle(null, "square-plus", s.gaps, (v) => { s.gaps = v; compute(); }, "Fill gaps with blank pairs"),
+          toggle(null, "eraser", s.drop, (v) => { s.drop = v; compute(); }, "Delete blank questions")),
+        h("label.row", pairsBox, h("span.soft", "Pairs")),
         summary, preview),
       h("div.actions", btn("btn icon", "xmark", null, "Cancel", () => d.close()),
-        btn("btn solid icon", "check", null, "Sort", () => {
+        btn("btn solid icon", "check", null, "Sort", (e) => {
+          if (pairsBox.classList.contains("bad")) { shake(e.currentTarget, pairsBox); return; }
           localStorage.setItem("share.sort", JSON.stringify({ ...s, pairs: "" }));
           d.close();
           if (onApply) { onApply(result); return; }
@@ -1859,18 +1926,10 @@ export class Editor {
   async tagsPop(anchor) {
     const { tags } = await api.get("/api/tags");
     const cur = [...this.p.tags];
-    const list = h("div.row");
     const save = async () => { try { await api.put(`/api/packets/${this.p.id}/tags`, { tags: cur }); this.p.tags = [...cur]; this.topbarRefresh(); } catch (e) { fail(e); } };
-    const draw = () => clear(list, cur.map((t, i) => h("span.pill.sm.tint", "#" + t, h("button.btn.flat.sm", { type: "button", title: "Remove", onclick: () => { cur.splice(i, 1); draw(); save(); } }, "×"))));
-    const pk = picker("#", () => {
-      const inp = pk.querySelector("input").value.trim().replace(/^#/, "");
-      const opts = tags.filter((t) => !cur.includes(t)).map((t) => ({ key: t, label: t, icon: "hashtag" }));
-      if (inp && !tags.some((t) => t.toLowerCase() === inp.toLowerCase())) opts.unshift({ key: inp, label: inp, icon: "plus" });
-      return opts;
-    }, (o) => { if (!cur.includes(o.key)) { cur.push(o.key); draw(); save(); } });
-    draw();
-    popover(anchor, h("div.col", list, pk));
-    setTimeout(() => pk.querySelector("input").focus(), 0);
+    const ed = tagEditor(cur, () => tags, { onAdd: save, onRemove: save });
+    popover(anchor, ed);
+    setTimeout(() => ed.focus(), 0);
   }
 
   /** Schools and people as pills with a remove button, plus a picker to add more.  `onPill(entry, school)`, if
@@ -1878,19 +1937,31 @@ export class Editor {
   async entryPicker(entries, onChange, onPill = null) {
     const dir = await directory();
     const list = h("div.row");
-    const name = (e) => e.name || (e.school_id ? dir.schools.find((s) => s.id === e.school_id)?.name : dir.people.find((p) => p.id === e.person_id)?.username) || "?";
+    const name = (e) => e.name || (e.group_id ? (dir.groups || []).find((g) => g.id === e.group_id)?.name : e.school_id ? dir.schools.find((s) => s.id === e.school_id)?.name : dir.people.find((p) => p.id === e.person_id)?.username) || "?";
     const schoolOf = (e) => e.school_id || dir.people.find((p) => p.id === e.person_id)?.school_id || null;
     const draw = () => clear(list, entries.map((e, i) => {
       const sid = schoolOf(e), click = onPill && sid && sid !== this.p.school_id && e.saved;
       return h((click ? "button" : "span") + ".pill.sm.entry" + (e.school_id ? ".b" : "") + (click ? ".click" : ""),
         { type: click ? "button" : undefined, title: click ? "Transfer ownership" : null, onclick: click ? () => onPill(e, sid) : null },
-        icon(e.school_id ? "school" : "user"), name(e),
+        icon(e.group_id ? "users" : e.school_id ? "school" : "user"), name(e),
         h("span.x", { role: "button", tabindex: 0, title: "Remove", onclick: (ev) => { ev.stopPropagation(); entries.splice(i, 1); draw(); onChange(); } }, icon("xmark")));
     }));
+    const mine = state.me.person?.school_id;
+    const has = (e) => entries.some((x) => (e.school_id && x.school_id === e.school_id) || (e.person_id && x.person_id === e.person_id) || (e.group_id && x.group_id === e.group_id));
+    const by = (k) => (a, b) => String(a[k]).localeCompare(String(b[k]));
+    const block = (s, own) => {
+      const groups = (dir.groups || []).filter((g) => g.school_id === s.id && (own || g.kind === "captains")).sort(by("name"));
+      const ppl = dir.people.filter((p) => p.school_id === s.id).sort(by("username"));
+      return [{ key: "s" + s.id, label: s.name, icon: "school", e: { school_id: s.id, name: s.name } },
+        ...groups.map((g) => ({ key: "g" + g.id, label: `${g.name} (${s.name})`, icon: g.kind === "captains" ? "star" : "users", e: { group_id: g.id, name: `${g.name} (${s.name})` } })),
+        ...ppl.filter((p) => p.role === "captain").map((p) => ({ key: "p" + p.id, label: p.username, icon: "star", e: { person_id: p.id, name: p.username } })),
+        ...ppl.filter((p) => p.role !== "captain").map((p) => ({ key: "p" + p.id, label: p.username, icon: "user", e: { person_id: p.id, name: p.username } }))];
+    };
     const opts = () => [
-      ...dir.schools.filter((s) => !entries.some((e) => e.school_id === s.id)).map((s) => ({ key: "s" + s.id, label: s.name, icon: "school", e: { school_id: s.id, name: s.name } })),
-      ...dir.people.filter((p) => !entries.some((e) => e.person_id === p.id)).map((p) => ({ key: "p" + p.id, label: p.username, icon: p.role === "captain" ? "star" : "user", e: { person_id: p.id, name: p.username } })),
-    ];
+      ...dir.schools.filter((s) => s.id === mine).flatMap((s) => block(s, true)),
+      ...[...dir.schools].filter((s) => s.id !== mine).sort(by("name")).flatMap((s) => block(s, false)),
+      ...dir.people.filter((p) => !p.school_id).sort(by("username")).map((p) => ({ key: "p" + p.id, label: p.username, icon: "user", e: { person_id: p.id, name: p.username } })),
+    ].filter((o) => !has(o.e));
     draw();
     return h("div.col", list, picker("+", opts, (o) => { entries.push(o.e); draw(); onChange(); }));
   }
@@ -1929,7 +2000,8 @@ export class Editor {
     const problems = h("div.col");
     let pub;
     const d = dialog(h("h2", icon("bullhorn")),
-      seg([{ value: "everyone", icon: "globe", label: "Everyone" }, { value: "chosen", icon: "user-check", label: "Chosen" }], audience, (v) => { audience = v; box.hidden = v !== "chosen"; }),
+      seg([{ value: "everyone", icon: "globe", label: "Everyone" }, { value: "captains", icon: "star", label: "Captains" },
+        { value: "chosen", icon: "user-check", label: "Chosen" }], audience, (v) => { audience = v; box.hidden = v !== "chosen"; }),
       h("div", { style: { marginTop: "10px" } }, box),
       this.p.published_at ? null : problems,
       h("div.actions",
@@ -1963,9 +2035,11 @@ export class Editor {
 
   async deletePacket() {
     const hasAny = this.qs.some((q) => q.version != null && hasContent(q));
-    const extra = hasAny ? h("div.col", h("p", "Export first?"), h("div.row",
-      btn("btn", "file-csv", "CSV", "CSV", () => this.exportPacket("csv")), btn("btn", "file-zipper", "ZIP", "ZIP", () => this.exportPacket("zip")))) : null;
-    if (!(await confirm(this.p.name, extra, "purple"))) return;
+    const fmt = (f, ic, lab, title) => btn("btn sm", ic, lab, title, async () => (await import("./exportdlg.js")).exportDialog([this.p], this.dirty(), { format: f }));
+    const extra = hasAny ? h("div.col.exportfirst", h("span.soft", "Export first?"), h("div.row",
+      fmt("pdf", "file-pdf", "PDF", "PDF"), fmt("zip", "file-zipper", "ZIP", "ZIP (Overleaf)"), fmt("csv", "file-csv", "CSV", "CSV"),
+      fmt("plaintex", "file-lines", "TeX", "Plain TeX"), fmt("md", "paragraph", "MD", "Markdown"))) : null;
+    if (!(await confirm([icon("trash"), " ", this.p.name], extra, "purple"))) return;
     try { await api.del(`/api/packets/${this.p.id}`); this.qs = []; this.loadedOrder = ""; location.hash = "#/packets"; } catch (e) { fail(e); }
   }
 

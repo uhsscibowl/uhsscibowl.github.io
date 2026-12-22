@@ -563,3 +563,40 @@ li.sortable-fallback .snip .fa-bolt { color: var(--purple); margin-right: .35em;
 .aiorder { gap: 4px; }
 .aitable { font-size: .82rem; }
 .aitable td.mono { white-space: nowrap; }
+/* round 17: shelf groups, tag editor */
+hr.shelfrule { border: 0; border-top: 3px solid var(--ink); margin: 14px 0 4px; }
+.season.sub { font-size: .95rem; opacity: .8; }
+.tageditor { gap: 6px; min-width: 14em; }
+.codebox.copyable { cursor: pointer; border: 0; font: inherit; }
+td.groups .tageditor { min-width: 10em; flex-direction: row; flex-wrap: wrap; align-items: center; }
+td.groups .picker { width: 7em; }
+td.groups .picker input { padding: .15em .4em; font-size: .85rem; }
+.newyear label.check { gap: .4rem; align-items: center; cursor: pointer; }
+.newyear .indent { margin-left: 1.6rem; }
+table.board tr.schoolbreak td { border-top: 3px solid var(--ink); }
+ol.preview li { grid-template-columns: 2.7em 1.9em 4.2em 1fr; }
+ol.preview .subj { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pill .up { color: var(--green); font-weight: 700; }
+.pill .down { color: var(--red); font-weight: 700; }
+input.bad, .box.bad { outline: 2px solid var(--red); }
+.combo { position: relative; display: inline-block; }
+.combo .combolist { position: absolute; left: 0; top: calc(100% + 2px); z-index: 30; min-width: 100%; max-height: 16em; overflow: auto; }
+/* lint hover: the text a pill is about, marked in a copy of its field behind it */
+.lintmark { position: absolute; pointer-events: none; color: transparent; overflow: hidden; z-index: 2; word-wrap: break-word; overflow-wrap: break-word; }
+.lintmark mark { background: rgba(230, 145, 56, .35); color: transparent; border-radius: 3px; }
+/* Move to */
+.movepills { flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
+.movedlg { gap: 10px; margin-top: 6px; }
+.pklist { display: flex; flex-direction: column; gap: 2px; max-height: 30vh; overflow: auto; border: var(--line); border-radius: var(--r); padding: 4px; }
+.pkrow { display: flex; gap: .45rem; align-items: center; border: 2px solid transparent; background: none; border-radius: 10px; padding: .3em .5em; text-align: left; cursor: pointer; font: inherit; }
+.pkrow:hover { background: var(--white); }
+.pkrow.on { border-color: var(--ink); background: var(--white); }
+ol.gaps { list-style: none; margin: 0; padding: 4px; max-height: 34vh; overflow: auto; border: var(--line); border-radius: var(--r); }
+ol.gaps li.gq { display: grid; grid-template-columns: 6.5em 1fr; gap: .4rem; align-items: center; font-size: .85rem; padding: 1px .3em; }
+ol.gaps li.gq .snip { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+ol.gaps li.gap { height: 9px; cursor: pointer; display: flex; align-items: center; }
+ol.gaps li.gap span { flex: 1; height: 2px; border-radius: 2px; background: transparent; }
+ol.gaps li.gap:hover span { background: var(--blue-tint); height: 4px; }
+ol.gaps li.gap.on span { background: var(--purple); height: 4px; }
+.exportfirst { gap: 6px; margin-bottom: 0; }
+ol.gaps li.gq .pill { justify-self: start; }

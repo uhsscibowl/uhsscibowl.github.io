@@ -8,7 +8,7 @@ const CORE = [
   "js/importer.js", "js/exportdlg.js", "js/settings.js", "js/search.js", "js/leaderboard.js", "js/people.js", "js/images.js",
   "js/markdown.js", "js/tutorial.js", "js/demo.js", "js/admin.js",
   "vendor/katex/katex.min.css", "vendor/katex/katex.min.js", "vendor/katex/mhchem.min.js", "vendor/Sortable.min.js", "vendor/marked.min.js",
-  "vendor/fontawesome/css/fontawesome.min.css", "vendor/fontawesome/css/solid.min.css", "vendor/fontawesome/css/regular.min.css",
+  "vendor/fontawesome/css/fontawesome.min.css", "vendor/fontawesome/css/solid.min.css", "vendor/fontawesome/css/regular.min.css", "vendor/fontawesome/css/brands.min.css", "vendor/fontawesome/webfonts/fa-brands-400.woff2",
   "vendor/fontawesome/webfonts/fa-solid-900.woff2", "vendor/fontawesome/webfonts/fa-regular-400.woff2",
   "fonts/bricolage.woff2", "fonts/jetbrains.woff2",
 ];

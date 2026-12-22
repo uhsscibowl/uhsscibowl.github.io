@@ -49,7 +49,7 @@ export async function busy(el, promise, level = pausers) {
   sync();
   try { return await promise; } finally {
     jobs.delete(job);
-    if (el) { el.classList.remove("busy"); el.disabled = false; }
+    if (el) { el.classList.remove("busy"); el.disabled = !!el._want; }   // _want: disabled on purpose meanwhile (e.g. Save with nothing left to save)
     sync();
   }
 }
@@ -147,6 +147,36 @@ export function message(text, { kind = "tint", detail = null, extra = null, ms =
   return d;
 }
 export function toast(text, kind = "", ms) { message(text, { kind: kind || "tint", ms }); }
+/** "Saved" for pages where several things are edited in a row: each change is saved at once, but the popup waits until
+ *  nothing has changed for 5 seconds (every save restarts the wait), so editing a whole page is never interrupted. */
+let savedTimer = null;
+export function savedLater() {
+  clearTimeout(savedTimer);
+  savedTimer = setTimeout(() => { savedTimer = null; toast("Saved", "ok", 1000); }, 5000);
+}
+/** Pills with × plus a type-to-find box that adds an existing item or a new one (Enter): packet tags, groups.
+ *  `cur`: the chosen names (changed in place); `all()`: every existing name; onAdd(name) and onRemove(name) save. */
+export function tagEditor(cur, all, { prefix = "#", ic = "hashtag", onAdd, onRemove, readOnly = false } = {}) {
+  const list = h("div.row.tagchips");
+  const draw = () => clear(list, cur.map((t) => h("span.pill.sm.tint", prefix + t,
+    readOnly ? null : h("button.btn.flat.sm", { type: "button", title: "Remove", onclick: async () => {
+      const i = cur.indexOf(t); if (i >= 0) cur.splice(i, 1); draw(); await onRemove?.(t);
+    } }, "×"))));
+  draw();
+  if (readOnly) return list;
+  const pk = picker(prefix || "+", () => {
+    const inp = pk.querySelector("input").value.trim().replace(/^#/, "");
+    const names = all();
+    const opts = names.filter((t) => !cur.includes(t)).map((t) => ({ key: t, label: t, icon: ic }));
+    if (inp && !names.some((t) => t.toLowerCase() === inp.toLowerCase()) && !cur.some((t) => t.toLowerCase() === inp.toLowerCase()))
+      opts.unshift({ key: inp, label: inp, icon: "plus" });
+    return opts;
+  }, async (o) => { if (!cur.includes(o.key)) { cur.push(o.key); draw(); await onAdd?.(o.key); } });
+  const box = h("div.col.tageditor", list, pk);
+  box.focus = () => pk.querySelector("input").focus();
+  box.redraw = draw;
+  return box;
+}
 let contact = "";   // the admin's Discord (admin settings), for errors that need a person
 export function setContact(c) { contact = c || ""; }
 
@@ -160,7 +190,7 @@ const MESSAGES = {
   budget: "AI budget resets at midnight", minute: (e) => (e?.detail?.wait ? `Wait ${e.detail.wait}s` : "Wait"), visual: "Not available for visual bonuses",
   exhausted: "AI unavailable", review_mine: (e) => (e?.detail?.daily ? `${e.detail.daily} reviews per day` : "Limit reached"), review_site: "Reviews resume at midnight",
   running: "Already running", gone: "Question gone", self: "Not yourself", not_empty: "Not empty", not_deleted: "Delete first",
-  has_people: "Has members", no_school: "No school", conflict: "Already exists", offline: "Offline", empty: "Empty question", unfinished: "Unfinished", bad_initials: "Invalid initials",
+  has_people: "Has members", no_school: "No school", conflict: "Already exists", offline: "Offline", empty: "Empty question", unfinished: "Unfinished", no_group: "Not found", bad_initials: "Invalid initials",
   community: "Community packet", demo: "", bad_question: "Invalid question", db_error: "Server error", nothing: "Nothing selected",
   dump: "Dump packet", stale: "Changed since", loading: "Still loading",
 };
@@ -288,6 +318,33 @@ export function closePop() {
 /** SortableJS with the site's drag style: no browser drag image or move cursor; items slide in place. */
 export function sortable(el, opts) {
   return window.Sortable && window.Sortable.create(el, { animation: 150, forceFallback: true, fallbackOnBody: true, fallbackTolerance: 3, ...opts });
+}
+
+/** An input with the site's own suggestion list (instead of the browser's datalist): matching options show under it
+ *  while it has focus; a click (or Enter on the highlighted one) puts the option in the box. */
+export function combo(inp, getOptions) {
+  const list = h("div.list.combolist", { hidden: true });
+  let hi = -1, shown = [];
+  const render = () => {
+    const q = inp.value.trim().toLowerCase();
+    shown = getOptions().filter((o) => !q || o.toLowerCase().includes(q)).slice(0, 30);
+    if (shown.length === 1 && shown[0].toLowerCase() === q) shown = [];
+    hi = Math.min(hi, shown.length - 1);
+    clear(list, shown.map((o, i) => h("button" + (i === hi ? ".hi" : ""), { type: "button", onmousedown: (e) => { e.preventDefault(); take(o); } }, o)));
+    list.hidden = !shown.length || document.activeElement !== inp;
+  };
+  const take = (o) => { inp.value = o; inp.dispatchEvent(new Event("input", { bubbles: true })); list.hidden = true; };
+  inp.addEventListener("input", render);
+  inp.addEventListener("focus", render);
+  inp.addEventListener("blur", () => setTimeout(() => (list.hidden = true), 100));
+  inp.addEventListener("keydown", (e) => {
+    if (list.hidden) return;
+    if (e.key === "ArrowDown") { hi = Math.min(hi + 1, shown.length - 1); render(); e.preventDefault(); }
+    else if (e.key === "ArrowUp") { hi = Math.max(hi - 1, 0); render(); e.preventDefault(); }
+    else if (e.key === "Enter" && shown[hi]) { take(shown[hi]); e.preventDefault(); }
+    else if (e.key === "Escape") { list.hidden = true; e.stopPropagation(); }
+  });
+  return h("span.combo", inp, list);
 }
 
 /** Type-to-search picker.  options: [{key, label, icon}] ; onPick(option). */

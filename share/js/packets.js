@@ -1,7 +1,7 @@
 // The shelf of packet cards (spec §5.1) and the create-packet dialog (§5.9, §6.1).
 import { api } from "./api.js";
 import { go, state } from "./app.js";
-import { ask, btn, busy, clear, closePop, confirm, dialog, download, fail, h, icon, popover, seg, shake, toggle, offIcon } from "./dom.js";
+import { ask, btn, busy, clear, closePop, confirm, dialog, download, fail, h, icon, popover, seg, shake, tagEditor, toggle, offIcon } from "./dom.js";
 import { cache, fetchFile } from "./api.js";
 import { offline } from "./offlinestore.js";
 const offlineStore = () => offline;
@@ -23,6 +23,8 @@ export async function packetsScreen(panel) {
   let tab = localStorage.getItem(tabKey) || (me.person.school_id ? "own" : "shared");
   const picked = new Set();
   const filters = { tag: null, level: null };
+  // the shelf's order: last edited by anyone, last edited by you, or last opened by you
+  let order = localStorage.getItem("share.shelfOrder") || "edited";
 
   const bulkBar = h("div.row");
   // a picked packet hidden by a filter is left out of what the buttons do, and comes back when the filter goes
@@ -56,22 +58,21 @@ export async function packetsScreen(panel) {
       btn("btn icon flat", "xmark", null, "Clear", () => { picked.clear(); draw(); drawBulk(); }),
     ] : visible.size ? btn("btn icon flat", "check-double", null, "Select all (Ctrl+A)", selectAll) : null);
   };
-  // tags of several packets at once: each tag one of them has (× takes it off all), and a box to add one to all
+  // tags of several packets at once: each tag one of them has (× takes it off all), and the same box as a packet's own
   const tagPop = async (anchor, ps) => {
     let all = [];
     try { all = (await api.get("/api/tags")).tags; } catch { /* offline: no suggestions */ }
     const have = [...new Set(ps.flatMap((p) => p.tags))].sort();
-    const list = h("datalist", { id: "bulktags" }, all.map((t) => h("option", { value: t })));
-    const inp = h("input.box.sm", { placeholder: "#", list: "bulktags", style: { width: "10em" }, onkeydown: (e) => {
-      if (e.key !== "Enter") return;
-      const t = e.target.value.trim().replace(/^#/, "");
-      if (t) { closePop(); bulk("tag", { tag: t }); }
-    } });
-    popover(anchor, h("div.col", { style: { gap: "8px" } },
-      have.length ? h("div.row", have.map((t) => h("span.pill.sm.tint.entry", "#" + t, " ", h("span.x", { role: "button", tabindex: 0, title: "Remove",
-        onclick: () => { closePop(); bulk("untag", { tag: t }); } }, icon("xmark"))))) : null,
-      h("div.row", inp, list)));
-    setTimeout(() => inp.focus(), 0);
+    const send = async (action, tag) => {
+      try {
+        await api.post("/api/packets/bulk", { ids: ps.map((p) => p.id), action, tag });
+        for (const p of ps) p.tags = action === "tag" ? [...new Set([...p.tags, tag])].sort() : p.tags.filter((t) => t !== tag);
+        draw();
+      } catch (e) { fail(e); }
+    };
+    const ed = tagEditor(have, () => all, { onAdd: (t) => send("tag", t), onRemove: (t) => send("untag", t) });
+    popover(anchor, ed);
+    setTimeout(() => ed.focus(), 0);
   };
   const shelf = h("div");
   const chips = h("div.row");
@@ -87,18 +88,32 @@ export async function packetsScreen(panel) {
       tags.map((t) => h("button.pill.sm" + (filters.tag === t ? ".b" : ""), { type: "button", onclick: () => { filters.tag = filters.tag === t ? null : t; draw(); } }, "#" + t)));
     const cards = (ps) => ps.map((p) => card(p, tab === "published"));
     let body;
+    orderSeg.hidden = tab === "published";
     if (tab === "published") {
+      // by season, and in each season the packets for everyone, then the private ones (captains, chosen people)
       const seasons = [...new Set(list.map((p) => p.season))].sort().reverse();
-      body = seasons.map((s) => [h("div.season", s.replace("-", "–")), h("div.shelf", cards(list.filter((p) => p.season === s)
-        .sort((a, b) => (b.published_at || "").localeCompare(a.published_at || ""))))]);
+      const newest = (a, b) => (b.published_at || "").localeCompare(a.published_at || "");
+      body = seasons.map((s) => {
+        const of = list.filter((p) => p.season === s), open = of.filter((p) => p.audience === "everyone"), priv = of.filter((p) => p.audience !== "everyone");
+        return [h("div.season", s.replace("-", "–")), open.length ? h("div.shelf", cards(open.sort(newest))) : null,
+          priv.length ? [h("div.season.sub", icon("lock"), " Private"), h("div.shelf", cards(priv.sort(newest)))] : null];
+      });
     } else {
-      // the school's Dump packet comes first
-      const rank = (p) => (p.kind === "dump" ? 2 : p.kind === "deleted" ? 1 : 0);   // the Dump, then the Deleted packet, come first
-      const sorted = list.sort((a, b) => rank(b) - rank(a) || (b.updated_at || "").localeCompare(a.updated_at || ""));
-      // offline packets (this browser only) sit on the first tab, for everyone
+      // first the things that are always there: new packet, import, offline packets, the Dump and Deleted packets
       const first = tab === (me.person.school_id ? "own" : "shared");
-      // everyone in a school makes packets; captains also import whole files as one packet per round
-      body = h("div.shelf", tab === "own" ? [addCard(), captain ? importCard() : null] : null, first ? offlineCards() : null, cards(sorted));
+      const heaps = list.filter((p) => p.kind === "dump" || p.kind === "deleted").sort((a, b) => (a.kind === "dump" ? -1 : 1));
+      const rest = list.filter((p) => !p.kind);
+      const special = [tab === "own" ? [addCard(), captain ? importCard() : null] : null, first ? offlineCards() : null, cards(heaps)].flat(3).filter(Boolean);
+      const when = (p) => (order === "viewed" ? p.viewed_at : order === "mine" ? p.edited_at : p.updated_at) || null;
+      rest.sort((a, b) => (when(b) || "").localeCompare(when(a) || "") || (b.updated_at || "").localeCompare(a.updated_at || ""));
+      const groups = [];
+      for (const p of rest) {
+        const g = timeGroup(when(p));
+        if (!groups.length || groups[groups.length - 1].label !== g) groups.push({ label: g, ps: [] });
+        groups[groups.length - 1].ps.push(p);
+      }
+      body = [special.length ? h("div.shelf", special) : null, special.length && rest.length ? h("hr.shelfrule") : null,
+        groups.map((g) => [h("div.season", g.label), h("div.shelf", cards(g.ps))])];
     }
     clear(shelf, body);
   };
@@ -140,7 +155,11 @@ export async function packetsScreen(panel) {
     { value: "published", icon: "bullhorn", label: "Published" },
   ].filter(Boolean), tab, (v) => { tab = v; filters.tag = null; draw(); });
 
-  clear(panel, h("div.toolbar", tabs, chips, h("span.grow"), bulkBar), shelf);
+  const orderSeg = seg([{ value: "edited", icon: "clock-rotate-left", title: "Most recently edited" },
+    { value: "mine", icon: "user-pen", title: "Most recently edited by you" },
+    { value: "viewed", icon: "eye", title: "Most recently viewed by you" }], order,
+  (v) => { order = v; localStorage.setItem("share.shelfOrder", v); draw(); }, "sm");
+  clear(panel, h("div.toolbar", tabs, chips, h("span.grow"), bulkBar, orderSeg), shelf);
   draw();
   // Ctrl+A picks every packet shown (not while typing)
   const keys = (e) => {
@@ -150,6 +169,20 @@ export async function packetsScreen(panel) {
     }
   };
   document.addEventListener("keydown", keys);
+}
+
+/** Today, This week, This month, This year, then the school year ("2024–25"); never: "–". */
+function timeGroup(iso) {
+  if (!iso) return "–";
+  const d = new Date(iso), n = new Date();
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate());
+  const days = (day(n) - day(d)) / 86400000;
+  if (days < 1) return "Today";
+  if (days <= n.getDay()) return "This week";   // since Sunday
+  if (d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth()) return "This month";
+  if (d.getFullYear() === n.getFullYear()) return "This year";
+  const y = d.getMonth() >= 6 ? d.getFullYear() : d.getFullYear() - 1;
+  return `${y}–${String(y + 1).slice(2)}`;
 }
 
 async function exportNow(ps, format) {
@@ -176,19 +209,10 @@ export function createDialog({ from = null, offline = false } = {}) {
     drawRows();
     rowBox.querySelectorAll("input")[rows.length - 1]?.focus();
   });
-  // tags: existing ones are offered as you type; Enter adds a new one
-  const tagBox = h("div.row");
-  const tagList = h("datalist", { id: "newtags" });
-  api.get("/api/tags").then((r) => clear(tagList, (r.tags || []).map((t) => h("option", { value: t.name || t })))).catch(() => {});
-  const tagIn = h("input.box.sm", { placeholder: "#", list: "newtags", style: { width: "9em" }, onkeydown: (e) => {
-    if (e.key !== "Enter" && e.key !== ",") return;
-    e.preventDefault();
-    const t = e.target.value.trim().replace(/^#/, "");
-    if (t && !s.tags.some((x) => x.toLowerCase() === t.toLowerCase())) s.tags.push(t);
-    e.target.value = ""; drawTags();
-  } });
-  const drawTags = () => clear(tagBox, s.tags.map((t, i) => h("span.pill.sm.tint", "#" + t,
-    h("button.btn.flat.sm", { type: "button", title: "Remove", onclick: () => { s.tags.splice(i, 1); drawTags(); } }, icon("xmark")))), tagIn, tagList);
+  // tags: the same box as a packet's own (existing ones offered as you type, Enter adds a new one)
+  let allTags = [];
+  api.get("/api/tags").then((r) => { allTags = (r.tags || []).map((t) => t.name || t); }).catch(() => {});
+  const tagBox = tagEditor(s.tags, () => allTags);
   const seqBox = h("div.row");
   const drawSeq = () => {
     pairs.hidden = s.mode === "copy";
@@ -233,7 +257,7 @@ export function createDialog({ from = null, offline = false } = {}) {
       h("div.row", { style: { marginTop: ".5rem" } }, pairs, seg(modes, s.mode, (v) => { s.mode = v; drawSeq(); })),
       seqBox),
     h("div.actions", btn("btn icon", "xmark", null, "Cancel", () => d.close()), create));
-  drawRows(); drawTags(); drawSeq();
+  drawRows(); drawSeq();
   setTimeout(() => rowBox.querySelector("input")?.focus(), 0);
   return d;
 }

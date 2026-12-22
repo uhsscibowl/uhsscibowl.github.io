@@ -1,25 +1,51 @@
 // People (spec §2): the school roster; captains add students and manage them.
 import { api } from "./api.js";
 import { directory, state } from "./app.js";
-import { ask, btn, clear, confirm, copyText, dialog, download, errText, fail, h, icon, shake, showCode, toast } from "./dom.js";
+import { ask, btn, clear, confirm, copyText, dialog, download, fail, h, icon, savedLater, shake, showCode, tagEditor, toast } from "./dom.js";
 import { GRADES, myGrade } from "./settings.js";
 
 export async function peopleScreen(panel) {
   const me = state.me;
   const cap = me.person.role === "captain";
-  const r = await api.get("/api/school");
+  const [r, gr] = await Promise.all([api.get("/api/school"), api.get("/api/school/groups").catch(() => ({ groups: [] }))]);
   const reload = () => peopleScreen(panel);
   const picked = new Set();
+  // several edits in a row: each saves at once, and one "Saved" comes 5 s after the last (dom.savedLater)
   const gradeSel = (p) => p.id === me.person.id ? myGrade(me) : h("select.box", { disabled: !cap || p.role !== "student", title: "Grade", onchange: async (e) => {
-    try { await api.patch(`/api/people/${p.id}`, { grade: e.target.value || null }); toast("Saved", "ok", 900); } catch (er) { fail(er); }
+    try { await api.patch(`/api/people/${p.id}`, { grade: e.target.value || null }); p.grade = e.target.value || null; savedLater(); } catch (er) { fail(er); }
   } }, GRADES.map((g) => h("option", { value: g, selected: (p.grade || "") === g }, g || "–")));
   // initials (printed in PDFs when chosen): captains set them for everyone in the school; "NA" until set
   const initialsBox = (p) => cap ? h("input.box.mono.initials", { value: p.initials || "", placeholder: "NA", maxlength: 3, title: "Initials", size: 3,
+    // letters only: spaces, periods and anything else never get in
+    onbeforeinput: (e) => { if (e.data && /[^\p{L}]/u.test(e.data)) e.preventDefault(); },
+    oninput: (e) => { const v = e.target.value.replace(/[^\p{L}]/gu, ""); if (v !== e.target.value) e.target.value = v; },
     onchange: async (e) => {
-      const v = e.target.value.replace(/\./g, "").trim();
-      try { await api.patch(`/api/people/${p.id}`, { initials: v }); p.initials = v || null; e.target.value = v; toast("Saved", "ok", 900); }
+      const v = e.target.value.trim();
+      if (v === (p.initials || "")) return;   // nothing changed: nothing to save
+      try { await api.patch(`/api/people/${p.id}`, { initials: v }); p.initials = v || null; savedLater(); }
       catch (er) { shake(null, e.target); fail(er); e.target.value = p.initials || ""; }
     } }) : h("span.mono.soft", { title: "Initials" }, p.initials || "NA");
+  // groups, like tags: a person can be in several; captains add (or make) and remove them
+  const custom = gr.groups.filter((g) => g.kind === "custom");
+  const groupBox = (p) => {
+    const mine = custom.filter((g) => g.members.includes(p.id)).map((g) => g.name);
+    const ed = tagEditor(mine, () => custom.map((g) => g.name), { prefix: "", ic: "users", readOnly: !cap,
+      onAdd: async (name) => {
+        try {
+          const g = custom.find((x) => x.name === name);
+          const res = await api.post(`/api/people/${p.id}/groups`, g ? { group_id: g.id } : { name });
+          const have = custom.find((x) => x.id === res.group_id);
+          if (have) have.members.push(p.id); else custom.push({ id: res.group_id, name, kind: "custom", members: [p.id] });
+          savedLater();
+        } catch (er) { fail(er); }
+      },
+      onRemove: async (name) => {
+        const g = custom.find((x) => x.name === name);
+        if (!g) return;
+        try { await api.del(`/api/people/${p.id}/groups/${g.id}`); g.members = g.members.filter((x) => x !== p.id); savedLater(); } catch (er) { fail(er); }
+      } });
+    return ed;
+  };
   const ib = (ic, title, fn) => btn("btn flat sm icon fw", ic, null, title, fn);
   const students = r.people.filter((p) => cap && p.role === "student");
 
@@ -73,52 +99,86 @@ export async function peopleScreen(panel) {
   } });
 
   const table = h("table.grid.people",
-    cap && students.length ? h("thead", h("tr", h("th", allBox), h("th", { colspan: 5 }, bulk))) : null,
+    cap && students.length ? h("thead", h("tr", h("th", allBox), h("th", { colspan: 6 }, bulk))) : null,
     h("tbody", r.people.map((p) => h("tr" + (p.id === me.person.id ? ".me" : ""),
       cap && students.length ? h("td", p.role === "student" ? h("input.pick", { type: "checkbox", onchange: (e) => { e.target.checked ? picked.add(p.id) : picked.delete(p.id); drawBulk(); } }) : null) : null,
       h("td", p.role === "captain" ? h("span", { title: "Captain" }, icon("star"), " ") : null, h("b", p.username)),
       h("td", initialsBox(p)),
-      h("td", p.discord ? h("span.mono.soft", icon("comment"), " ", p.discord) : null),
+      h("td.groups", groupBox(p)),
+      h("td", p.discord ? h("span.mono.soft", { title: "Discord" }, icon("discord", "brands"), " ", p.discord) : null),
       h("td", gradeSel(p)), h("td.n", actions(p))))));
 
-  let addBox = null, deleted = null;
-  if (cap) {
-    const ta = h("textarea.box", { rows: 4, placeholder: "Usernames", style: { width: "100%" } });
-    const grade = h("select.box", { title: "Grade" }, GRADES.map((g) => h("option", { value: g }, g || "–")));
-    const err = h("div.row");
-    addBox = h("section.section", h("h3", icon("user-plus")), ta, h("div.row", grade, h("span.grow"),
-      btn("btn solid", "plus", null, "Add", async () => {
-        const usernames = ta.value.split(/[\s,;]+/).map((u) => u.trim().toLowerCase()).filter(Boolean);
-        if (!usernames.length) return;
-        try {
-          const res = await api.post("/api/school/people", { usernames, grade: grade.value || null });
-          codesDialog(res.people);
-          ta.value = "";
-          directory(true);
-          reload();
-        } catch (e) {
-          if (e.code === "usernames" && e.detail) {
-            clear(err, ...[["bad", "Invalid username"], ["taken", "Username taken"], ["duplicate", "Duplicate"]].flatMap(([k, t]) =>
-              (e.detail[k] || []).map((u) => h("span.pill.sm.bad", `${t}: ${u}`))));
-          } else toast(errText(e), "bad");
-        }
-      })), err,
-      h("div.row", btn("btn icon", "person-cane", null, "Remove unc(s)", async () => {
-        if (!(await confirm("Remove unc(s)?"))) return;
-        try { const x = await api.post("/api/school/remove-unc"); toast(`−${x.removed}`, "ok"); reload(); } catch (e) { fail(e); }
-      })));
-    if (r.deleted?.length) deleted = h("section.section", h("h3", icon("user-slash")), h("div.row", r.deleted.map((p) =>
-      h("span.pill", p.username, btn("btn flat sm icon", "rotate-left", null, "Undelete", async () => {
-        try { showCode((await api.post(`/api/people/${p.id}/undelete`)).code, p.username); reload(); } catch (e) { fail(e); }
-      }), p.role === "student" ? btn("btn flat sm icon", "eraser", null, "Erase", async () => {
-        if (!(await confirm(`Erase ${p.username}?`, null, "purple"))) return;
-        try { await api.post(`/api/people/${p.id}/erase`); reload(); } catch (e) { fail(e); }
-      }) : null))));
-  }
+  let deleted = null;
+  if (cap && r.deleted?.length) deleted = h("section.section", h("h3", icon("user-slash")), h("div.row", r.deleted.map((p) =>
+    h("span.pill", p.username, btn("btn flat sm icon", "rotate-left", null, "Undelete", async () => {
+      try { showCode((await api.post(`/api/people/${p.id}/undelete`)).code, p.username); reload(); } catch (e) { fail(e); }
+    }), p.role === "student" ? btn("btn flat sm icon", "eraser", null, "Erase", async () => {
+      if (!(await confirm(`Erase ${p.username}?`, null, "purple"))) return;
+      try { await api.post(`/api/people/${p.id}/erase`); reload(); } catch (e) { fail(e); }
+    }) : null))));
+  // new people join with the school's join code (the captain never sees their codes)
   const join = cap && r.school?.join_code ? (await import("./admin.js")).joinCode(r.school.join_code, () => api.post("/api/school/join-code")) : null;
+  const year = cap ? btn("btn icon", "sun", null, "New school year", () => newYearDialog(r, reload)) : null;
+  if (year && me.new_year_due) year.classList.add("hint");
   clear(panel, h("div.toolbar", h("span.pill", icon("school"), r.school?.name || ""), h("span.pill.sm", { title: `${r.people.length} members` }, icon("users"), String(r.people.length)),
-    join ? h("span.grow") : null, join),
-    h("div.editor", { style: { gridTemplateColumns: cap ? "1fr minmax(260px, 340px)" : "1fr" } }, h("div", { style: { overflowX: "auto" } }, table), cap ? h("div.col", addBox, deleted) : null));
+    h("span.grow"), join, year),
+    h("div", { style: { overflowX: "auto" } }, table), deleted);
+}
+
+/** The new school year, started by a captain (not by the calendar): each part is chosen here. */
+function newYearDialog(r, reload) {
+  const me = state.me;
+  const st = { grades: true, dump: new Set(), delete_empty: false, join_code: false, hand: false, successor: null, discord: "" };
+  const graduating = me.person.grade === "12";
+  const students = r.people.filter((p) => p.role === "student");
+  const box = h("div.col.newyear");
+  const check = (key, ic, label, extra = null) => h("label.row.check", h("input", { type: "checkbox", checked: !!st[key], onchange: (e) => { st[key] = e.target.checked; draw(); } }), icon(ic), " ", label, extra);
+  let packets = [];
+  const draw = () => clear(box,
+    check("grades", "arrow-up", "Grades +1"),
+    graduating ? check("hand", "star", "Pass captaincy") : null,
+    graduating && st.hand ? h("div.row.indent",
+      h("select.box", { title: "Captain", onchange: (e) => (st.successor = Number(e.target.value) || null) },
+        h("option", { value: "" }, "–"), students.map((p) => h("option", { value: p.id, selected: st.successor === p.id }, p.username))),
+      h("input.box.mono", { placeholder: "Discord", value: st.discord, oninput: (e) => (st.discord = e.target.value.trim()) })) : null,
+    packets.length ? h("div.col", h("span.soft", icon("box-archive"), " Move to Dump"),
+      h("div.row.indent", packets.map((p) => h("button.pill.sm" + (st.dump.has(p.id) ? ".b" : ".ghost"), { type: "button",
+        onclick: () => { st.dump.has(p.id) ? st.dump.delete(p.id) : st.dump.add(p.id); draw(); } }, p.name)))) : null,
+    check("delete_empty", "trash", "Empty packets"),
+    check("join_code", "arrows-rotate", "Join code"));
+  api.get("/api/packets").then(({ packets: ps }) => {
+    packets = ps.filter((p) => p.own && !p.kind && !p.published_at && p.can_manage && p.filled);
+    draw();
+  }).catch(() => {});
+  const go = btn("btn solid", "sun", null, "New school year", async (e) => {
+    if (st.hand && (!st.successor || !st.discord)) { shake(e.currentTarget, box.querySelectorAll(".indent select, .indent input")); return; }
+    let unc = "keep";
+    if (st.grades) {   // what happens to those who graduate (12 -> unc)
+      const n = r.people.filter((p) => p.grade === "12" && p.role === "student").length;
+      if (n) unc = (await choose(h("span", icon("graduation-cap"), " ", `${n} unc`), [["keep", "user-check", "Keep"], ["remove", "door-open", "Remove from school"]])) || "keep";
+    }
+    try {
+      const res = await api.post("/api/school/new-year", { grades: st.grades, unc, dump: [...st.dump], delete_empty: st.delete_empty,
+        join_code: st.join_code, successor: st.hand ? { id: st.successor, discord: st.discord } : null });
+      d.close();
+      state.me.new_year_due = false;
+      document.querySelector('.tab[href="#/people"]')?.classList.remove("hint");
+      if (res.successor) { location.reload(); return; }
+      toast("Saved", "ok", 1200);
+      reload();
+    } catch (er) { fail(er); }
+  });
+  const d = dialog(h("h2", icon("sun"), " ", r.school?.name || ""), box, h("div.actions", btn("btn icon", "xmark", null, "Cancel", () => d.close()), go));
+  draw();
+}
+
+/** A small choice window: resolves to the chosen value, or null. */
+function choose(title, options) {
+  return new Promise((resolve) => {
+    let v = null;
+    const d = dialog(h("h2", title), h("div.row", options.map(([value, ic, label]) => btn("btn", ic, label, null, () => { v = value; d.close(); }))));
+    d.addEventListener("close", () => resolve(v));
+  });
 }
 
 /** New codes: "username [code]" per line, plus CSV and copy. */

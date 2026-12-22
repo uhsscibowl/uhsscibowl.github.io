@@ -151,14 +151,18 @@ DEFAULT_SETTINGS = {
                                   reasoning=""),
         "gemini-4-hydrogen": dict(provider="google", rpm=5, tpm=250000, rpd=20, tpd=0, vision=True,
                                   reasoning="high"),
+        # same free limits as Hydrogen (December 2026): reviews and imports use whichever is free
+        "gemini-helium": dict(provider="google", rpm=5, tpm=250000, rpd=20, tpd=0, vision=True, reasoning="high"),
+        "gemini-decision-2": dict(provider="google", rpm=200, tpm=50000, rpd=10000, tpd=0, vision=False,
+                                  reasoning=""),
     },
     # Groq first: it answers in about a second and streams; Gemma on the Gemini API thinks
     # silently for about a minute before its first word (measured December 2026).
     "ai_order_check": ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b", "gemma-4-31b-it", "gemma-4-26b-a4b-it"],
     "ai_order_visual": ["qwen/qwen3.8-27b", "gemma-4-31b-it", "gemma-4-26b-a4b-it"],
     # Classification and packet review also try their models in order (older settings hold one name).
-    "ai_model_classify": ["gemini-decision-1"],
-    "ai_model_review": ["gemini-4-hydrogen"],
+    "ai_model_classify": ["gemini-decision-1", "gemini-decision-2"],
+    "ai_model_review": ["gemini-4-hydrogen", "gemini-helium"],
     # Allowances (free tiers, checked December 2026) and the fraction at which each guard trips.
     "allowances": {
         "turso_storage_bytes": 5_000_000_000,

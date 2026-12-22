@@ -3,6 +3,16 @@
 
 export const SUBJECTS = ["Biology", "Chemistry", "Earth and Space", "Physics", "Mathematics", "Energy"];
 export const SHORT = { Biology: "Bio", Chemistry: "Chem", "Earth and Space": "ESS", Physics: "Phys", Mathematics: "Math", Energy: "Energy" };
+/** One of the six subjects from what someone typed ("m", "Maths", "nrg", any capitalization), or null.  No guessing
+ *  beyond these spellings. */
+const SUBJECT_WORDS = { Mathematics: ["m", "math", "maths", "mathematics"], Biology: ["b", "bio", "biology"],
+  Chemistry: ["c", "chem", "chemistry"], Physics: ["p", "phys", "physics"],
+  "Earth and Space": ["e", "es", "ess", "earth", "earth and space", "earth & space", "earth and space science"],
+  Energy: ["en", "nrg", "energy"] };
+export function subjectFor(v) {
+  const t = String(v || "").trim().toLowerCase().replace(/\s+/g, " ");
+  return Object.keys(SUBJECT_WORDS).find((k) => SUBJECT_WORDS[k].includes(t)) || null;
+}
 export const UPPER_SHORT = { Biology: "BIO", Chemistry: "CHEM", "Earth and Space": "ESS", Physics: "PHYS", Mathematics: "MATH", Energy: "ENERGY" };
 export const LETTERS = ["W", "X", "Y", "Z"];
 export const KINDS = ["SA", "MC", "IDENTIFY", "ORDER", "VISUAL"];
@@ -64,7 +74,7 @@ export function numbers(qs) {
   return qs.map((q) => { if (q.type === "TOSS-UP") n++; return Math.max(n, 1); });
 }
 const subj = (s) => UPPER_SHORT[s] || (s || "").toUpperCase();
-export const label = (q, n) => `${q.type} ${n} ${subj(q.subject)}`;
+export const label = (q, n) => `${q.type === "TOSS-UP" ? "TU" : "B"}${n} ${subj(q.subject)}`;   // "TU1 PHYS"
 
 /** Warnings shown as amber lines between rail rows: {index of the lower row: text}. */
 export function railWarnings(qs) {
@@ -367,6 +377,10 @@ export function lint(q) {
       // fewer items than the question says: the bolt adds the missing (empty) ones
       if (said && said !== n) out.push({ text: "Number of items doesn't match question text", path: [...base, "stem"],
         ...(said > n ? { apply: (y) => { while (y.options.length < said) y.options.push(""); } } : {}) });
+      // "Identify all of the following types of ..." with no number: the bolt puts the item count after "following"
+      const fol = (x.stem || "").match(/\bfollowing\b/i);
+      if (!said && fol && n > 1 && COUNT[n]) out.push({ text: "Missing count", path: [...base, "stem"], at: [fol.index, fol.index + fol[0].length],
+        fix: (v) => v.replace(/\bfollowing\b/i, (w) => `${w} ${COUNT[n]}`) });
       if (!x.answer) out.push({ text: "No answer", path: [...base, "answer"] });
       if (x.kind === "ORDER" && x.answer && new Set(x.answer.split("")).size !== n) out.push({ text: "Missing item", path: [...base, "answer"] });
     }
@@ -466,25 +480,43 @@ export function readPartial(text) {
  * unless `fill` makes a blank one with blank(type, subject); `drop` removes blank questions first.  Questions of
  * subjects outside the sequence go at the end.
  */
-export function sortQuestions(qs, { seq = SUBJECTS, random = false, fill = false, drop = false } = {}, blank = null) {
+/** Questions in subject order (the sequence, repeating).  complete: a toss-up or bonus without its partner gets a blank
+ *  one; gaps: a subject that has run out while others haven't gets a blank pair, so the order is kept; random: the pairs
+ *  (blank ones included) in random order; shuffle: questions in random order within each subject; keepPairs: a toss-up
+ *  and its bonus (same subject, next to each other) stay together; drop: blank questions go. */
+export function sortQuestions(qs, { seq = SUBJECTS, random = false, complete = false, gaps = false, drop = false, shuffle = false,
+  keepPairs = false, fill = undefined } = {}, blank = null) {
+  if (fill !== undefined && !complete && !gaps) complete = gaps = fill;   // older settings: one "fill" for both
   const list = drop ? qs.filter((q) => hasContent(q)) : [...qs];
-  const subjects = [...new Set(seq.length ? seq : SUBJECTS)];
   const order = seq.length ? seq : SUBJECTS;
-  const pools = Object.fromEntries(subjects.map((s) => [s, { tu: [], b: [] }]));
+  const subjects = [...new Set(order)];
+  const pools = Object.fromEntries(subjects.map((s) => [s, { tu: [], b: [], pairs: [] }]));
   const rest = [];
-  for (const q of list) { const p = pools[q.subject]; if (p) (q.type === "TOSS-UP" ? p.tu : p.b).push(q); else rest.push(q); }
-  const has = (s) => pools[s].tu.length || pools[s].b.length;
-  const out = [];
-  for (let i = 0, guard = 0; subjects.some(has) && guard < 100000; i++, guard++) {
-    const live = subjects.filter(has);
-    const s = random ? live[Math.floor(Math.random() * live.length)] : order[i % order.length];
-    if (!has(s)) continue;
-    const tu = pools[s].tu.shift() || (fill && blank ? blank("TOSS-UP", s) : null);
-    const b = pools[s].b.shift() || (fill && blank ? blank("BONUS", s) : null);
-    if (tu) out.push(tu);
-    if (b) out.push(b);
+  for (let i = 0; i < list.length; i++) {
+    const q = list[i], p = pools[q.subject], nx = list[i + 1];
+    if (!p) { rest.push(q); continue; }
+    if (keepPairs && q.type === "TOSS-UP" && nx && nx.type === "BONUS" && nx.subject === q.subject) { p.pairs.push([q, nx]); i++; continue; }
+    (q.type === "TOSS-UP" ? p.tu : p.b).push(q);
   }
-  return [...out, ...rest];
+  const mix = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  if (shuffle) for (const p of Object.values(pools)) { mix(p.tu); mix(p.b); mix(p.pairs); }
+  const has = (s) => pools[s].tu.length || pools[s].b.length || pools[s].pairs.length;
+  const units = [];
+  for (let i = 0, guard = 0; subjects.some(has) && guard < 100000; i++, guard++) {
+    const s = order[i % order.length];
+    if (!has(s)) {
+      if (gaps && blank) units.push([blank("TOSS-UP", s), blank("BONUS", s)]);
+      continue;
+    }
+    const p = pools[s];
+    // a pair kept together, or a toss-up and a bonus drawn separately (missing partners blank when completing)
+    if (p.pairs.length && (!p.tu.length || !shuffle || Math.random() < p.pairs.length / (p.pairs.length + p.tu.length))) { units.push(p.pairs.shift()); continue; }
+    const tu = p.tu.shift() || (complete && blank ? blank("TOSS-UP", s) : null);
+    const b = p.b.shift() || (complete && blank ? blank("BONUS", s) : null);
+    units.push([tu, b].filter(Boolean));
+  }
+  if (random) mix(units);
+  return [...units.flat(), ...rest];
 }
 
 export function emptyQuestion(type, subject) {

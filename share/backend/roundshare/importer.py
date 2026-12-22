@@ -396,6 +396,10 @@ def _raw(raw, typ="TOSS-UP"):
     return {"q": q, "flags": ["couldnt_parse"], "raw": raw, "needs_ai": True}
 
 
+def raw_row(text):
+    return _raw(text)
+
+
 def ai_result(got):
     """The customizable parse prompt's object -> {rows, changes, applied, cannot}; changes and applied point at rows."""
     items = [x for x in got.get("questions") or [] if isinstance(x, dict)]
@@ -412,9 +416,61 @@ def ai_result(got):
             "cannot": [str(c.get("note") or "")[:500] for c in got.get("cannot") or [] if isinstance(c, dict)]}
 
 
+_KEYS = {"question": "stem", "text": "stem", "prompt": "stem", "body": "stem", "choices": "options", "items": "options",
+         "answers": "answer", "correct": "answer", "key": "answer", "category": "subject", "format": "kind",
+         "accepts": "accept", "also_accept": "accept", "rejects": "reject", "note": "notes", "subject_area": "subject"}
+_SUBJECTS = {"math": "Mathematics", "maths": "Mathematics", "mathematics": "Mathematics", "bio": "Biology", "biology": "Biology",
+             "chem": "Chemistry", "chemistry": "Chemistry", "phys": "Physics", "physics": "Physics", "energy": "Energy",
+             "ess": "Earth and Space", "earth and space": "Earth and Space", "earth & space": "Earth and Space",
+             "earth and space science": "Earth and Space", "earth science": "Earth and Space", "astronomy": "Earth and Space"}
+
+
+def normalize_item(a):
+    """An AI chat's question object, forgiven its usual slips: other key names ("question", "choices"), "Toss-up" or "TU",
+    "Multiple Choice", choices as an object or with their letters, an MC answer written "W) TEXT", list answers "1, 3",
+    subjects like "Math", and stray spaces."""
+    a = {(_KEYS.get(str(k).strip().lower(), str(k).strip().lower())): v for k, v in a.items()}
+    t = re.sub(r"[^a-z]", "", str(a.get("type") or "").lower())
+    a["type"] = "BONUS" if t.startswith("b") or t == "vb" or "visual" in t else "TOSS-UP"
+    k = re.sub(r"[^a-z]", "", str(a.get("kind") or "").lower())
+    a["kind"] = {"mc": "MC", "multiplechoice": "MC", "sa": "SA", "shortanswer": "SA", "identify": "IDENTIFY", "order": "ORDER",
+                 "ordering": "ORDER", "visual": "VISUAL", "visualbonus": "VISUAL"}.get(k, "SA")
+    subj = str(a.get("subject") or "").strip()
+    a["subject"] = _SUBJECTS.get(subj.lower(), subj)
+    opts = a.get("options")
+    if isinstance(opts, dict):
+        opts = [opts[x] for x in sorted(opts)]
+    if isinstance(opts, list):
+        lab = re.compile(r"^\s*(?:[WXYZ]|[1-9])\s*[.):]\s+")
+        if a["kind"] == "MC" or all(isinstance(o, str) and lab.match(o) for o in opts if o):
+            opts = [lab.sub("", o, 1) if isinstance(o, str) else o for o in opts]
+        a["options"] = [o.strip() if isinstance(o, str) else o for o in opts]
+    ans = a.get("answer")
+    if isinstance(ans, list):
+        ans = "".join(str(x) for x in ans) if a["kind"] in ("IDENTIFY", "ORDER") else ", ".join(str(x) for x in ans)
+    ans = str(ans if ans is not None else "").strip()
+    if a["kind"] == "MC":
+        m = re.match(r"^\(?([WXYZ])\)?(?:[.):\s]\s*(.*))?$", ans, re.S | re.I)
+        if m:
+            ans = m.group(1).upper()
+            if m.group(2) and not a.get("answer_text"):
+                a["answer_text"] = ""   # the site writes the choice itself
+    elif a["kind"] in ("IDENTIFY", "ORDER") and re.fullmatch(r"[\d,\s;and]+", ans):
+        ans = re.sub(r"\D", "", ans)
+    a["answer"] = ans
+    for f in ("stem", "notes", "subcategory"):
+        if isinstance(a.get(f), str):
+            a[f] = a[f].strip()
+    for f in ("accept", "reject"):
+        if isinstance(a.get(f), str):
+            a[f] = [x.strip() for x in re.split(r";|\n", a[f]) if x.strip()]
+    return a
+
+
 def ai_rows(items):
     """The paste-parsing prompt's JSON objects -> staged rows."""
     out = []
+    items = [normalize_item(a) if isinstance(a, dict) and ("stem" in a or "question" in a or "text" in a) else a for a in items]
     for a in items:
         if "raw" in a and "type" not in a:
             out.append(_raw(a["raw"]))

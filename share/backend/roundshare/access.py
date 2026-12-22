@@ -28,14 +28,16 @@ class Perms:
     def _load(self, where="", args=()):
         """Packets matching `where`, plus their access lists and the owning schools' captains."""
         sub = f"SELECT id FROM packets p {where}" if where else "SELECT id FROM packets"
-        pk, eds, aud, caps = self.db.many([
+        pk, eds, aud, caps, allc = self.db.many([
             (PACKET_SQL + (" " + where if where else ""), args),
-            (f"SELECT packet_id, school_id, person_id FROM packet_editors WHERE packet_id IN ({sub})", args),
-            (f"SELECT packet_id, school_id, person_id FROM packet_audience WHERE packet_id IN ({sub})", args),
+            (f"SELECT packet_id, school_id, person_id, group_id FROM packet_editors WHERE packet_id IN ({sub})", args),
+            (f"SELECT packet_id, school_id, person_id, group_id FROM packet_audience WHERE packet_id IN ({sub})", args),
             (f"SELECT id, school_id FROM people WHERE role = 'captain' AND deleted_at IS NULL AND school_id IN "
              f"(SELECT school_id FROM packets p {where})" if where else
              "SELECT id, school_id FROM people WHERE role = 'captain' AND deleted_at IS NULL", args),
+            ("SELECT id FROM people_groups WHERE kind = 'allcaptains'", ()),
         ])
+        self.allcaps = allc[0]["id"] if allc else None
         for r in eds:
             self.ed.setdefault(r["packet_id"], []).append(r)
         for r in aud:
@@ -44,10 +46,11 @@ class Perms:
             self.caps.setdefault(r["school_id"], []).append(r["id"])
         return pk
 
-    @staticmethod
-    def _hit(rows, person_id, school_id):
+    def _hit(self, rows, person_id, school_id):
+        groups = self.me.p.get("groups") or set() if person_id == self.me.id else set()
         return any((r["person_id"] is not None and r["person_id"] == person_id) or
-                   (r["school_id"] is not None and school_id is not None and r["school_id"] == school_id) for r in rows)
+                   (r["school_id"] is not None and school_id is not None and r["school_id"] == school_id) or
+                   (r.get("group_id") is not None and r["group_id"] in groups) for r in rows)
 
     def managers(self, pkt):
         caps = self.caps.get(pkt["school_id"], [])
@@ -68,12 +71,17 @@ class Perms:
             if me.admin:
                 view = True              # the admin sees every packet (read-only), for troubleshooting
             elif p["published_at"]:
-                view = manage or p["audience"] == "everyone" or self._hit(aud, me.id, me.school_id)
+                # "captains": every captain of every school, including captains added later
+                view = (manage or p["audience"] == "everyone" or (p["audience"] == "captains" and me.captain)
+                        or self._hit(aud, me.id, me.school_id))
             else:
                 view = editor or manage
             if p.get("kind") == "deleted":   # a school's deleted questions: its captains only (the admin can look)
                 mine = me.captain and me.school_id == p["school_id"]
                 view, editor, manage = me.admin or mine, mine, False
+            # published to every captain: the audience is just the all-captains group
+            if p["audience"] == "chosen" and aud and all(r.get("group_id") == self.allcaps for r in aud):
+                p["audience"] = "captains"
             p.update(community=community, can_view=bool(view), can_edit=bool(editor and not p["published_at"] and not me.admin),
                      can_manage=bool(manage), is_editor=bool(editor))
         return pkts

@@ -572,3 +572,50 @@ def test_pdf_settings_authors_subcategories(tmp_path):
     assert exporter.clean_settings({"authors": "junk"})["authors"] == "none"
     back = SB.tex_to_rows(plain)
     assert back[0]["subcategory"] == "Mechanics"
+
+
+def test_round17(client):
+    from roundshare import lenient
+    from roundshare.util import all_settings
+    c = client
+    sid = c.post("/api/admin/schools", json={"name": "Sev"}, headers=H(c.admin)).json()["id"]
+    sid2 = c.post("/api/admin/schools", json={"name": "Other"}, headers=H(c.admin)).json()["id"]
+    cap = c.post("/api/admin/captains", json={"school_id": sid, "username": "sevcap", "discord": "sv"}, headers=H(c.admin)).json()["code"]
+    cap2 = c.post("/api/admin/captains", json={"school_id": sid2, "username": "othcap", "discord": "ot"}, headers=H(c.admin)).json()["code"]
+    st = c.post("/api/school/people", json={"usernames": ["sevstu"]}, headers=H(cap)).json()["people"][0]
+    # groups: made by name, like tags; on an edit list they give their members access
+    g = c.post(f"/api/people/{st['id']}/groups", json={"name": "Varsity"}, headers=H(cap)).json()["group_id"]
+    groups = c.get("/api/school/groups", headers=H(cap)).json()["groups"]
+    assert {x["name"] for x in groups} == {"Captains", "Varsity"} and next(x for x in groups if x["name"] == "Varsity")["members"] == [st["id"]]
+    pid = c.post("/api/packets", json={"name": "Grp", "preload": {"n": 1, "subjects": ["Physics"]}}, headers=H(cap)).json()["id"]
+    assert c.put(f"/api/packets/{pid}/access", json={"entries": [{"school_id": sid}, {"group_id": g}]}, headers=H(cap)).status_code == 200
+    eds = c.get(f"/api/packets/{pid}", headers=H(cap)).json()["editors"]
+    assert {"group_id": g, "name": "Varsity (Sev)"} in eds
+    dirx = c.get("/api/directory", headers=H(cap2)).json()
+    assert not any(x["name"] == "Varsity" for x in dirx["groups"]) and sum(x["kind"] == "captains" for x in dirx["groups"]) == 2
+    # published to "captains": every school's captains see it, students don't
+    c.put(f"/api/packets/{pid}/publish", json={"audience": "captains"}, headers=H(cap))
+    assert c.get(f"/api/packets/{pid}", headers=H(cap2)).status_code == 200
+    assert c.get(f"/api/packets/{pid}", headers=H(st["code"])).status_code in (403, 404)
+    # the new school year: grades up, graduates removed, a new join code
+    c.patch(f"/api/people/{st['id']}", json={"grade": "12"}, headers=H(cap))
+    old = c.get("/api/school", headers=H(cap)).json()["school"]["join_code"]
+    r = c.post("/api/school/new-year", json={"grades": True, "unc": "remove", "join_code": True}, headers=H(cap)).json()
+    assert r["removed"] == 1 and r["join_code"] != old
+    assert all(p["username"] != "sevstu" for p in c.get("/api/school", headers=H(cap)).json()["people"])
+    assert c.get("/api/me", headers=H(cap)).json()["new_year_due"] is False
+    # joining with initials
+    jc = c.get("/api/school", headers=H(cap)).json()["school"]["join_code"]
+    c.post("/api/join", json={"code": jc, "username": "joiner", "initials": "JÖ"})
+    assert next(p for p in c.get("/api/school", headers=H(cap)).json()["people"] if p["username"] == "joiner")["initials"] == "JÖ"
+    # settings come from the code: only the admin's Discord is stored from the dashboard
+    c.put("/api/admin/settings", json={"warm_hours": "1-2", "admin_discord": "someone"}, headers=H(c.admin))
+    s = all_settings(__import__("roundshare.db", fromlist=["get_db"]).get_db())
+    assert s["admin_discord"] in ("someone", "timothyc.") and s["ai_model_review"] == ["gemini-4-hydrogen", "gemini-helium"]
+    # lenient JSON: AI slips read anyway; what still fails says where
+    assert lenient.loads('[{"stem": "a", "answer": "B",},]') == [{"stem": "a", "answer": "B"}]
+    assert lenient.loads('[{"stem": "one"}, {"stem": "tw') == [{"stem": "one"}]
+    assert lenient.explain('[{"stem": "a" : }]')["line"] == 1
+    # order problems count every slot: a written toss-up before an empty bonus is a pair
+    w = pairing_warnings([dict(type="TOSS-UP", subject="Physics", stem="x", check=None), dict(type="BONUS", subject="Physics", stem="", check=None)])
+    assert not any(x["code"] in ("tu_tu", "b_b") for x in w) and any(x["code"] == "empty" for x in w)

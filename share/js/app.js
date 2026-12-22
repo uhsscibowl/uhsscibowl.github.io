@@ -153,14 +153,19 @@ function signinScreen(err) {
     h("div.cells", cells), msg, wait)));
   /** Joining a school: a username and grade, then the personal code (shown once) signs you in. */
   function joinForm(join, school) {
-    const user = h("input.box", { placeholder: "Username", autocomplete: "off", maxlength: 10 });
+    // what a username may be, in its tooltip; anything else never gets typed
+    const user = h("input.box", { placeholder: "Username", autocomplete: "off", maxlength: 10, title: "3–10 lowercase letters",
+      oninput: (e) => { const v = e.target.value.toLowerCase().replace(/[^a-z]/g, ""); if (v !== e.target.value) e.target.value = v; } });
+    // initials (printed in PDFs when chosen): set once here; later only a captain changes them
+    const initials = h("input.box.mono.initials", { placeholder: "Initials", maxlength: 3, size: 3, title: "1–3 letters",
+      oninput: (e) => { const v = e.target.value.replace(/[^\p{L}]/gu, ""); if (v !== e.target.value) e.target.value = v; } });
     const grade = h("select.box", { title: "Grade" }, ["", "6", "7", "8", "9", "10", "11", "12"].map((g) => h("option", { value: g }, g || "Grade")));
     const err = h("span.pill.bad", { hidden: true });
     const go = btn("btn solid icon", "check", null, "Join", async (e) => {
       const u = user.value.trim().toLowerCase();
       if (!/^[a-z]{3,10}$/.test(u)) { shake(e.currentTarget, user); return; }
       try {
-        const r = await api.post("/api/join", { code: join, username: u, grade: grade.value || null });
+        const r = await api.post("/api/join", { code: join, username: u, grade: grade.value || null, initials: initials.value.trim() || null });
         const d = showCode(r.code, r.username);
         d.addEventListener("close", async () => {
           code.set(r.code);
@@ -169,7 +174,7 @@ function signinScreen(err) {
       } catch (er) { err.hidden = false; err.textContent = er.code === "taken" ? "Username taken" : errText(er); shake(go, user); }
     });
     clear(root, h("div.signin", h("form.col", { style: { alignItems: "center" }, onsubmit: (e) => { e.preventDefault(); go.click(); } },
-      h("span.pill", icon("school"), school), h("div.row", user, grade, go), err,
+      h("span.pill", icon("school"), school), h("div.row", user, initials, grade, go), err,
       btn("btn flat sm icon", "arrow-left", null, "Back", () => signinScreen()))));
     setTimeout(() => user.focus(), 0);
   }
@@ -183,7 +188,11 @@ function shell(active) {
   const tabs = me.admin
     ? [tab("admin", "gauge-high", "Admin"), tab("all", "layer-group", "Packets"), tab("ai", "wand-magic-sparkles", "AI")]
     : [tab("packets", "layer-group", "Packets"), tab("search", "magnifying-glass", "Search"), tab("board", "trophy", "Leaderboard"),
-      me.person.school_id ? tab("people", "users", "People") : null, tab("settings", "sliders", "Settings")];
+      me.person.school_id ? (() => {
+        const t = tab("people", "users", "People");
+        if (me.new_year_due && active !== "people") t.classList.add("hint");   // a captain hasn't started the new school year
+        return t;
+      })() : null, tab("settings", "sliders", "Settings")];
   const who = me.admin ? h("span.pill", icon("user-shield"), "admin")
     : h("span.pill", me.person.role === "captain" ? icon("star") : icon("user"), me.person.username,
       me.person.school_name ? h("span.soft", `(${me.person.school_name})`) : null);

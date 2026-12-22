@@ -37,11 +37,17 @@ def identify(db, code, ip):
     since = iso(now() - FAIL_WINDOW)
     ok = bool(code) and len(code) == 10 and code.isalnum() and code.isascii()
     h = code_hash(code) if ok else "-"
-    fails, admin, person = db.many([
+    fails, admin, person, groups = db.many([
         ("SELECT COUNT(*) AS n FROM signin_failures WHERE ip_hash = ? AND at > ?", (iph, since)),
         ("SELECT value FROM settings WHERE key = 'admin_code_hash'", ()),
-        ("SELECT p.*, s.active AS school_active, s.name AS school_name, s.level AS school_level FROM people p "
-         "LEFT JOIN schools s ON s.id = p.school_id WHERE p.code_hash = ? AND p.deleted_at IS NULL", (h,)),
+        ("SELECT p.*, s.active AS school_active, s.name AS school_name, s.level AS school_level, s.new_year AS school_new_year "
+         "FROM people p LEFT JOIN schools s ON s.id = p.school_id WHERE p.code_hash = ? AND p.deleted_at IS NULL", (h,)),
+        # the person's groups: those they were added to, and their school's Captains group if they are a captain
+        ("SELECT m.group_id AS g FROM group_members m JOIN people p ON p.id = m.person_id WHERE p.code_hash = ? "
+         "UNION SELECT g.id FROM people_groups g JOIN people p ON p.school_id = g.school_id AND p.role = 'captain' "
+         "WHERE g.kind = 'captains' AND p.code_hash = ? "
+         "UNION SELECT g.id FROM people_groups g JOIN people p ON p.role = 'captain' AND p.school_id IS NOT NULL "
+         "WHERE g.kind = 'allcaptains' AND p.code_hash = ?", (h, h, h)),
     ])
     if fails[0]["n"] >= FAIL_LIMIT:
         raise ApiError(429, "throttled")
@@ -49,7 +55,7 @@ def identify(db, code, ip):
         return Me(admin=True)
     if not person:
         _fail(db, iph)
-    return Me(person[0])
+    return Me({**person[0], "groups": {r["g"] for r in groups}})
 
 
 def _fail(db, iph):

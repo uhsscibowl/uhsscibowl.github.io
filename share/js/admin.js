@@ -1,6 +1,6 @@
 // Admin dashboard (spec §12): schools, captains, people, community packets, limits, meters, AI settings.
 import { api } from "./api.js";
-import { ask, btn, clear, confirm, copyText, dialog, fail, h, icon, seg, shake, showCode, sortable, toast } from "./dom.js";
+import { ask, btn, clear, confirm, copyText, dialog, fail, h, icon, savedLater, seg, shake, showCode, sortable, toast } from "./dom.js";
 
 const GIB = 1024 ** 3;
 
@@ -34,7 +34,8 @@ export async function allPacketsScreen(panel) {
       label, h("span.arrow" + (by === k ? "" : ".off"), icon(by === k && desc ? "caret-down" : "caret-up")));
     clear(list, shown.length ? h("div.scrollx", h("table.grid.board", h("thead", h("tr", th("status", icon("lock"), "Status"), th("name", "Packet"), th("school", "School"),
       th("level", "Level"), th("count", icon("layer-group"), "Questions (written/total)"), th("updated", icon("clock"), "Last edited"), h("th"))),
-    h("tbody", shown.map((p) => h("tr",
+    // a thick line where the school changes, so each school's packets read as one block
+    h("tbody", shown.map((p, i) => h("tr" + (i && shown[i - 1].school_id !== p.school_id ? ".schoolbreak" : ""),
       h("td", p.published_at ? h("span", { title: "Published" }, icon("lock")) : p.community ? h("span", { title: "Community" }, icon("people-group")) : null),
       h("td", h("a", { href: `#/p/${p.id}` }, p.kind === "dump" ? h("span", { title: "Unused questions" }, icon("box-archive")) : null, p.kind === "dump" ? " " : null, h("b", p.name))),
       h("td.soft", p.school_name), h("td", h("span.pill.sm." + (p.level === "HS" ? "b" : "tu"), p.level)),
@@ -57,7 +58,7 @@ export async function adminScreen(panel) {
   const schoolName = (id) => s.schools.find((x) => x.id === id)?.name || "–";
   const GRADES = ["", "6", "7", "8", "9", "10", "11", "12", "unc"];
   const gradeSel = (p) => h("select.box", { title: "Grade", onchange: async (e) => {
-    try { await api.patch(`/api/people/${p.id}`, { grade: e.target.value || null }); toast("Saved", "ok", 900); } catch (er) { fail(er); }
+    try { await api.patch(`/api/people/${p.id}`, { grade: e.target.value || null }); savedLater(); } catch (er) { fail(er); }
   } }, GRADES.map((g) => h("option", { value: g, selected: (p.grade || "") === g }, g || "–")));
   const newGrade = () => h("select.box", { title: "Grade" }, GRADES.map((g) => h("option", { value: g }, g || "–")));
   const ib = (ic, title, fn) => btn("btn flat sm icon fw", ic, null, title, fn);   // fixed-width icon buttons
@@ -160,30 +161,19 @@ export async function adminScreen(panel) {
     try { await api.put("/api/admin/settings", body); Object.assign(set, body); el?.classList.remove("unsaved"); toast("Saved", "ok", 1000); return true; }
     catch (er) { fail(er); return false; }
   };
-  const num = (label, key, path = null) => {
-    const val = path ? set[key][path] : set[key];
-    return h("label.row", h("span", { style: { minWidth: "13em" } }, label), h("input.box.mono", { type: "number", step: "any", value: val, style: { width: "12em" },
-      oninput: (e) => e.target.classList.add("unsaved"),
-      onchange: (e) => {
-        const v = Number(e.target.value);
-        saveSetting(path ? { [key]: { ...set[key], [path]: v } } : { [key]: v }, e.target);
-      } }));
-  };
+
+  // read-only: allowances and guards come from the code (asked for in chat), so the dashboard can't drift from it
+  const kv = (label, value) => h("div.kv", h("span.soft", label), h("b.mono", value));
   const limits = h("section.section", h("h3", icon("shield-halved"), "Limits"),
-    num("Turso bytes", "allowances", "turso_storage_bytes"), num("Rows read", "allowances", "turso_rows_read"),
-    num("Rows written", "allowances", "turso_rows_written"), num("Modal dollars", "allowances", "modal_credit_usd"),
-    num("Volume GiB", "allowances", "volume_gib"),
-    Object.keys(set.guards).map((k) => num(`Guard ${k}`, "guards", k)));
+    kv("Turso bytes", gb(set.allowances.turso_storage_bytes)), kv("Rows read", set.allowances.turso_rows_read.toLocaleString()),
+    kv("Rows written", set.allowances.turso_rows_written.toLocaleString()), kv("Modal dollars", "$" + set.allowances.modal_credit_usd),
+    kv("Volume GiB", String(set.allowances.volume_gib)),
+    Object.entries(set.guards).map(([k, v]) => kv(`Guard ${k}`, `${Math.round(v * 100)}%`)));
   // shown with errors and in the tutorial: who to contact about bugs
   const contact = h("section.section", h("h3", icon("comment"), "Admin Discord"),
     h("input.box.mono", { value: set.admin_discord || "", placeholder: "Discord", onchange: async (e) => { await saveSetting({ admin_discord: e.target.value.trim() }, e.target); } }));
-  // Pacific hours when one web container stays up (no wait for the first visit); empty turns it off
-  const warm = h("section.section", h("h3", icon("fire"), "Warm hours"),
-    h("input.box.mono", { value: set.warm_hours || "", placeholder: "15-1", title: "Pacific time", onchange: async (e) => {
-      const v = e.target.value.trim();
-      if (v && !/^\d{1,2}-\d{1,2}$/.test(v)) { shake(e.target, e.target); return; }
-      await saveSetting({ warm_hours: v }, e.target);
-    } }));
+  // Pacific hours when one web container stays up (no wait for the first visit), from the code
+  const warm = h("section.section", h("h3", icon("fire"), "Warm hours"), h("b.mono", { title: "Pacific time" }, set.warm_hours || "–"));
   const code = h("section.section", h("h3", icon("key"), "Admin code"),
     btn("btn", "rotate", null, "Rotate", async () => { if (await confirm("The old code stops working")) { try { showCode((await api.post("/api/admin/code")).code); } catch (e) { fail(e); } } }));
 
@@ -237,9 +227,9 @@ export async function aiScreen(panel) {
 
 /** A school's join code (anyone who types it at sign-in makes their own student account), with copy and reset. */
 export function joinCode(code, reset) {
-  const box = h("span.codebox.sm", { title: "Join code" }, code);
+  // a click on the code copies it
+  const box = h("button.codebox.sm.copyable", { type: "button", title: "Copy", onclick: () => copyText(box.textContent) }, code);
   return h("span.row.nw", box,
-    btn("btn flat sm icon", "copy", null, "Copy", () => copyText(box.textContent)),
     btn("btn flat sm icon", "arrows-rotate", null, "New code", async () => {
       if (!(await confirm("The old code stops working"))) return;
       try { box.textContent = (await reset()).join_code; } catch (e) { fail(e); }

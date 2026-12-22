@@ -83,7 +83,7 @@ def rollover(db):
 
 def nightly(db):
     out = {}
-    for name, fn in (("rollover", rollover), ("backup", backup), ("images", clean_images)):
+    for name, fn in (("backup", backup), ("images", clean_images)):
         try:
             out[name] = fn(db)
         except Exception as e:

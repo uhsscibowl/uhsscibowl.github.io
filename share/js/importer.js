@@ -3,7 +3,7 @@
 // -> Import, then optionally a packet review with the captain's choices.
 import { api } from "./api.js";
 import { state } from "./app.js";
-import { btn, clear, dialog, errText, fail, h, hint, icon, message, seg, shake, sortable, toast, toggle } from "./dom.js";
+import { btn, clear, combo, dialog, errText, fail, h, hint, icon, message, seg, shake, sortable, toast, toggle } from "./dom.js";
 import { Editor, reviewControls, reviewSettings, subjectStrip } from "./editor.js";
 import { SUBJECTS, canon, emptyQuestion, label, leadIn, newId, numbers, sortQuestions } from "./text.js";
 
@@ -76,7 +76,7 @@ function sourceStep(body, { packetId, perRound }, next, discard) {
   const me = state.me.person;
   const captain = me.role === "captain" && !!me.school_id;
   const st = { dest: packetId ? "existing" : captain ? "new" : "existing", packet: packetId, after: null, name: "", difficulty: null,
-    sort: false, seq: [...SUBJECTS], random: false, fill: false, drop: false, ai: false };
+    sort: false, seq: [...SUBJECTS], random: false, complete: true, gaps: true, drop: false, ai: false };
   if (perRound && captain) st.dest = "round";
   const initial = JSON.stringify(st);
   // {kind: "file"|"paste", file?, ta?, skip, foreign, count}: skip = "Skip AI parsing?" (Yes: the site reads it as it is);
@@ -108,7 +108,8 @@ function sourceStep(body, { packetId, perRound }, next, discard) {
             if (v && src.foreign) toast("Doesn't seem to follow website format (AI parsing needed)", "warn");
             src.skip = v; src.chose = true; refreshDiscard(); drawSources();
           }, "sm"),
-        src.skip && src.count != null ? h("span.pill.sm", { title: `${src.count} questions` }, icon("layer-group"), " ", src.count) : null) : null;
+        src.skip && src.count != null && !src.jsonError ? h("span.pill.sm", { title: `${src.count} questions` }, icon("layer-group"), " ", src.count) : null,
+        src.jsonError ? jsonErrorPill(src.jsonError) : null) : null;
       const skipSeg = switchRow?.querySelector(".seg");
       // the site can read it (and AI parsing is chosen): Yes pulses, since the site's parser keeps it verbatim
       if (skipSeg && !src.skip && !src.foreign && src.count) skipSeg.querySelector("button")?.classList.add("hint");
@@ -128,7 +129,9 @@ function sourceStep(body, { packetId, perRound }, next, discard) {
     try {
       const fd = new FormData();
       fd.append("kind", "auto"); fd.append("text", text.slice(0, 200000));
-      const rows = (await api.post("/api/import/parse", fd)).rows;
+      const res = await api.post("/api/import/parse", fd);
+      const rows = res.rows;
+      src.jsonError = res.json_error || null;   // meant as JSON (an AI chat's reply) but unreadable: where and why
       src.foreign = !rows.length || rows.every((r) => r.needs_ai || (r.flags || []).includes("couldnt_parse"));
       src.count = rows.filter((r) => !r.needs_ai && !(r.flags || []).includes("couldnt_parse")).length;
     } catch { src.foreign = false; src.count = null; }
@@ -201,9 +204,10 @@ function sourceStep(body, { packetId, perRound }, next, discard) {
   // order (random order draws from every subject, so the sequence is hidden)
   const strip = subjectStrip(st.seq, (v) => (st.seq = v));
   const orderBox = h("div.col", { hidden: !st.sort },
-    seg([{ value: false, icon: "arrow-right-long", title: "Sequence" }, { value: true, icon: "shuffle", title: "Random" }], st.random, (v) => { st.random = v; strip.hidden = v; }, "sm"),
+    seg([{ value: false, icon: "arrow-right-long", title: "Sequence" }, { value: true, icon: "shuffle", title: "Random" }], st.random, (v) => { st.random = v; }, "sm"),
     strip,
-    h("div.row", toggle(null, "square-plus", st.fill, (v) => (st.fill = v), "Fill gaps with blanks")));
+    h("div.row", toggle(null, "puzzle-piece", st.complete, (v) => (st.complete = v), "Complete pairs with blank questions"),
+      toggle(null, "square-plus", st.gaps, (v) => (st.gaps = v), "Fill gaps with blank pairs")));
   const order = h("div.row",
     toggle(null, "arrow-down-wide-short", st.sort, (v) => { st.sort = v; orderBox.hidden = !v; refreshDiscard(); }, "Automatically reorder questions"),
     toggle(null, "eraser", st.drop, (v) => { st.drop = v; refreshDiscard(); }, "Delete blank questions"));
@@ -247,7 +251,7 @@ function sourceStep(body, { packetId, perRound }, next, discard) {
     aiRow, reviewBox,
     h("div.actions",
       discardBtn,
-      captain && left != null ? h("span.pill.sm", { title: `${left} Gemini 4 Hydrogen calls left today` }, icon("list-check"), " ", left) : null,
+      captain && left != null ? h("span.pill.sm", { title: `${left} advanced AI calls left today` }, icon("list-check"), " ", left) : null,
       h("span.grow"), go)));
 }
 
@@ -311,6 +315,7 @@ async function parseAll(used, st, captain) {
     fd.append("kind", "auto");
     if (text != null) fd.append("text", text); else { fd.append("text", ""); fd.append("file", s.file, s.file.name); }
     const r = await api.post("/api/import/parse", fd);
+    if (r.json_error) message("Couldn't parse", { kind: "bad", extra: jsonErrorBox(r.json_error) });
     const base = out.rows.length;
     out.rows.push(...r.rows);
     for (const c of r.changes || []) out.changes.push({ ...c, row: c.row + base });
@@ -319,6 +324,14 @@ async function parseAll(used, st, captain) {
   }
   await flush();
   return out;
+}
+
+/** An AI chat's JSON that can't be read: line and column, the parser's reason, and the text there. */
+function jsonErrorPill(e) {
+  return h("span.pill.sm.bad", { title: `${e.why}: ${e.near}` }, icon("triangle-exclamation"), ` JSON ${e.line}:${e.col}`);
+}
+function jsonErrorBox(e) {
+  return h("div.col", h("span", h("b", `JSON ${e.line}:${e.col}`), " ", e.why), h("pre.raw", e.near));
 }
 
 const FLAG = { couldnt_parse: "Couldn't parse", removed_chars: "Unsupported character removed", unknown_subject: "Unknown subject", altered: "Text changed" };
@@ -354,7 +367,7 @@ class StagingEditor extends Editor {
     if (st.drop) qs = qs.filter((q) => q.stem.trim() || q.answer.trim());
     if (st.sort) {
       const blank = (type, subject) => { const q = emptyQuestion(type, subject); q._flags = []; q._raw = ""; q._row = {}; q._orig = canon(q); q._checked = null; q.contributors = []; return q; };
-      qs = sortQuestions(qs, { seq: st.random ? [...SUBJECTS] : st.seq, random: st.random, fill: st.fill, drop: false }, blank);
+      qs = sortQuestions(qs, { seq: st.seq, random: st.random, complete: st.complete, gaps: st.gaps, drop: false }, blank);
     }
     this.qs = qs;
     this.cur = this.qs[0]?.id || null;
@@ -472,15 +485,16 @@ class StagingEditor extends Editor {
     if (!unknown.length) return found;
     let dir = { people: [] };
     try { dir = await (await import("./app.js")).directory(); } catch { /* no suggestions */ }
-    const list = h("datalist", { id: "authorpeople" }, (dir.people || []).map((p) => h("option", { value: p.username })));
+    const usernames = (dir.people || []).map((p) => p.username);
     const choice = Object.fromEntries(unknown.map((n) => [n, { mode: "new", name: n.toLowerCase().replace(/[^a-z]/g, "").slice(0, 10) }]));
     const rows = unknown.map((n) => {
       const c = choice[n];
-      const inp = h("input.box.mono", { value: c.name, list: "authorpeople", style: { width: "11em" }, oninput: (e) => (c.name = e.target.value.trim().toLowerCase()) });
+      const inp = h("input.box.mono", { value: c.name, style: { width: "11em" }, oninput: (e) => (c.name = e.target.value.trim().toLowerCase()) });
       c.inp = inp;
+      const box = combo(inp, () => (c.mode === "existing" ? usernames : []));
       return h("div.row.nw", h("span.pill.sm", icon("pen-nib"), n),
         seg([{ value: "existing", icon: "user-check", title: "Existing person" }, { value: "new", icon: "user-plus", title: "New person" },
-          { value: "none", icon: "xmark", title: "Discard" }], c.mode, (v) => { c.mode = v; inp.hidden = v === "none"; }, "sm"), inp);
+          { value: "none", icon: "xmark", title: "Discard" }], c.mode, (v) => { c.mode = v; box.hidden = v === "none"; }, "sm"), box);
     });
     return new Promise((res) => {
       let done = false;
@@ -506,7 +520,7 @@ class StagingEditor extends Editor {
           if (made.length) (await import("./people.js")).codesDialog(made);
         } catch (e) { fail(e); }
       });
-      const d = dialog({ class: "roomy" }, h("h2", icon("user-pen")), h("div.col", rows, list),
+      const d = dialog({ class: "roomy" }, h("h2", icon("user-pen")), h("div.col", rows),
         h("div.actions", btn("btn icon", "xmark", null, "Cancel", () => d.close()), ok));
       d.addEventListener("close", () => { if (!done) res(null); });
     });

@@ -8,11 +8,13 @@ import { DEFAULTS, settingsControls } from "./settings.js";
 // long lists) are separate pills with tooltips.
 const ORDER = new Set(["tu_tu", "b_b", "subject"]);
 const COUNTS = {
-  unchecked: { title: "Unchecked", body: (w) => [h("span.badge"), ` ${w.count}`] },
-  major: { title: "Major Issues", body: (w) => [h("span.badge.major", "!!"), ` ${w.count}`] },
-  empty: { title: "Empty questions", body: (w) => [icon("file"), ` ${w.count}`] },
-  many_items: { title: "Long lists", body: (w) => [icon("list-ol"), ` ${w.count}`] },
+  unchecked: { body: (w) => [h("span.badge"), ` ${w.count} unchecked`] },
+  major: { body: (w) => [h("span.badge.major", "!!"), ` ${w.count} Major Issues`] },
+  empty: { body: (w) => [icon("file"), ` ${w.count} empty ${w.count === 1 ? "question" : "questions"}`] },
+  many_items: { body: (w) => [icon("list-ol"), ` ${w.count} long ${w.count === 1 ? "list" : "lists"}`] },
 };
+// what each packet-order pill means (its tooltip)
+const ORDER_TIP = { tu_tu: "No bonus", b_b: "No toss-up", subject: "Subjects differ" };
 
 export async function exportDialog(packets, unsaved = false, opts = {}) {
   let format = opts.format || localStorage.getItem("share.exportFormat") || "pdf";
@@ -90,8 +92,8 @@ export async function fillProblems(box, packets) {
       return h("div.warnset",
         packets.length > 1 ? h("b", pw.name) : null,
         order.length ? h("div.col", h("span.label", "Invalid packet order"),
-          h("div.row", order.map((w) => h("span.pill.sm.warn", w.labels.join(" → "))))) : null,
-        counts.length ? h("div.row", counts.map((w) => h("span.pill.sm", { title: COUNTS[w.code].title }, ...COUNTS[w.code].body(w)))) : null);
+          h("div.row", order.map((w) => h("span.pill.sm.warn", { title: ORDER_TIP[w.code] }, w.labels.join(" → "))))) : null,
+        counts.length ? h("div.row", counts.map((w) => h("span.pill.sm", ...COUNTS[w.code].body(w)))) : null);
     }).filter(Boolean);
     clear(box, rows);
     return rows.length;

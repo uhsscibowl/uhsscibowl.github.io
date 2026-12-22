@@ -1,7 +1,7 @@
 // Settings (spec §10.4): export defaults and the Lint toggle; captains also set their Discord name.
 import { api, imageURL } from "./api.js";
 import { state } from "./app.js";
-import { btn, clear, fail, h, icon, seg, toast, toggle } from "./dom.js";
+import { btn, clear, fail, h, icon, savedLater, seg, toast, toggle } from "./dom.js";
 import { uploadImage } from "./images.js";
 
 export const FONTS = [
@@ -80,7 +80,7 @@ export const GRADES = ["", "6", "7", "8", "9", "10", "11", "12", "unc"];
 /** Your own grade (anyone can set it). */
 export function myGrade(me, onSaved) {
   return h("select.box", { title: "Grade", onchange: async (e) => {
-    try { const r = await api.put("/api/me/grade", { grade: e.target.value || null }); me.person.grade = r.grade; toast("Saved", "ok", 1000); onSaved?.(r.grade); }
+    try { const r = await api.put("/api/me/grade", { grade: e.target.value || null }); me.person.grade = r.grade; savedLater(); onSaved?.(r.grade); }
     catch (er) { fail(er); e.target.value = me.person.grade || ""; }
   } }, GRADES.map((g) => h("option", { value: g, selected: (me.person.grade || "") === g }, g || "–")));
 }
@@ -89,7 +89,7 @@ export async function settingsScreen(panel) {
   const me = state.me;
   const prefs = { discord: true, size: 11, font: "serif1", paper: "white", lint: true, ...me.prefs };
   const save = async () => {
-    try { const r = await api.put("/api/me/prefs", { prefs }); me.prefs = r.prefs; toast("Saved", "ok", 1200); } catch (e) { fail(e); }
+    try { const r = await api.put("/api/me/prefs", { prefs }); me.prefs = r.prefs; savedLater(); } catch (e) { fail(e); }
   };
   const cap = me.person.role === "captain" && me.person.school_id;
   const reset = btn("btn icon flat", "arrow-rotate-left", null, "Reset to default", async () => {
@@ -103,6 +103,6 @@ export async function settingsScreen(panel) {
     h("section.section", h("h3", icon("graduation-cap"), "Grade"), h("div.row", myGrade(me))),
     cap ? h("section.section", h("h3", icon("comment"), "Discord"),
       h("input.box.mono", { value: me.person.discord || "", placeholder: "Discord", onchange: async (e) => {
-        try { const r = await api.put("/api/me/discord", { discord: e.target.value }); me.person.discord = r.discord; toast("Saved", "ok", 1200); } catch (er) { fail(er); }
+        try { const r = await api.put("/api/me/discord", { discord: e.target.value }); me.person.discord = r.discord; savedLater(); } catch (er) { fail(er); }
       } })) : null));
 }

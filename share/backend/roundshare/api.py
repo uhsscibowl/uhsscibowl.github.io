@@ -137,8 +137,9 @@ def join(request: Request, data: dict = Body(default={})):
     u = check_username(str(data.get("username") or "").strip().lower())
     if db.one("SELECT 1 FROM people WHERE username = ?", u):
         raise ApiError(409, "taken")
-    pid = db.run("INSERT INTO people (school_id, username, role, grade, created_at) VALUES (?, ?, 'student', ?, ?)",
-                 s["id"], u, grade_of(data.get("grade")), iso()).rowid
+    initials = check_initials(data.get("initials"))
+    pid = db.run("INSERT INTO people (school_id, username, role, grade, initials, created_at) VALUES (?, ?, 'student', ?, ?, ?)",
+                 s["id"], u, grade_of(data.get("grade")), initials, iso()).rowid
     return {"code": auth.issue_code(db, pid), "username": u}
 
 
@@ -178,6 +179,7 @@ def me_payload(me):
                        "school_active": p.get("school_active"), "school_level": p.get("school_level")},
                prefs=jload(p["prefs"], {}), budget=st["budget"], review=st["review"], reviews_left=st["reviews_left"],
                reviews_daily=st["reviews_daily"],
+               new_year_due=bool(me.captain and new_year_due(p)),
                subcategories=prompts.get().subcategories, subjects=SUBJECTS,
                banner=me.captain and guards.banner(db), season=season_of(now()))
     return out
@@ -218,11 +220,16 @@ def put_grade(request: Request, data: dict = Body(default={})):
 
 @app.get("/api/directory")
 def directory(request: Request):
-    me_of(request)
     db = get_db()
-    return {"schools": db.all("SELECT id, name FROM schools WHERE active = 1 ORDER BY name"),
-            "people": db.all("SELECT p.id, p.username, p.school_id, p.role FROM people p LEFT JOIN schools s ON s.id = p.school_id "
-                             "WHERE p.deleted_at IS NULL AND (p.school_id IS NULL OR s.active = 1) ORDER BY p.username")}
+    me = me_of(request)
+    schools, people, groups = db.many([
+        ("SELECT id, name FROM schools WHERE active = 1 ORDER BY name", ()),
+        ("SELECT p.id, p.username, p.school_id, p.role FROM people p LEFT JOIN schools s ON s.id = p.school_id "
+         "WHERE p.deleted_at IS NULL AND (p.school_id IS NULL OR s.active = 1) ORDER BY p.username", ()),
+        ("SELECT g.id, g.school_id, g.name, g.kind FROM people_groups g JOIN schools s ON s.id = g.school_id "
+         "WHERE s.active = 1 AND (g.kind = 'captains' OR g.school_id = ?) ORDER BY g.name", (me.school_id or 0,)),
+    ])
+    return {"schools": schools, "people": people, "groups": groups}
 
 
 @app.get("/api/tags")
@@ -237,14 +244,19 @@ def packet_summary(db, pkts, me):
         return []
     ids = [p["id"] for p in pkts]
     marks = ",".join("?" * len(ids))
-    crows, trows, krows = db.many([
+    crows, trows, krows, vrows, erows = db.many([
         (f"SELECT packet_id, COUNT(*) AS n, SUM(CASE WHEN stem != '' THEN 1 ELSE 0 END) AS filled "
          f"FROM questions WHERE packet_id IN ({marks}) GROUP BY packet_id", ids),
         (f"SELECT pt.packet_id, t.name FROM packet_tags pt JOIN tags t ON t.id = pt.tag_id "
          f"WHERE pt.packet_id IN ({marks}) ORDER BY t.name", ids),
         ("SELECT school_id, discord FROM people WHERE role = 'captain' AND deleted_at IS NULL AND discord IS NOT NULL "
          "ORDER BY username", ()),
+        (f"SELECT packet_id, at FROM packet_views WHERE person_id = ? AND packet_id IN ({marks})", [me.id or 0] + ids),
+        (f"SELECT packet_id, MAX(updated_at) AS at FROM questions WHERE updated_by = ? AND packet_id IN ({marks}) "
+         "GROUP BY packet_id", [me.id or 0] + ids),
     ])
+    viewed = {r["packet_id"]: r["at"] for r in vrows}
+    edited = {r["packet_id"]: r["at"] for r in erows}
     counts = {r["packet_id"]: r for r in crows}
     tg, caps = {}, {}
     for r in trows:
@@ -263,7 +275,8 @@ def packet_summary(db, pkts, me):
                     "can_edit": p["can_edit"], "can_manage": p["can_manage"], "is_editor": p["is_editor"],
                     "community": p["community"], "contacts": caps.get(p["school_id"], []) if p["published_at"] else [],
                     "updated_at": p["updated_at"], "own": me.school_id == p["school_id"], "kind": p.get("kind"),
-                    "snapshot": bool(p.get("snapshot"))})
+                    "snapshot": bool(p.get("snapshot")), "viewed_at": viewed.get(p["id"]), "edited_at": edited.get(p["id"]),
+                    "created_at": p.get("created_at")})
     return out
 
 
@@ -385,10 +398,11 @@ def packet_detail(db, perms, p):
     lists = perms.lists(p["id"])
     sids = sorted({e["school_id"] for e in lists["ed"] + lists["aud"] if e["school_id"]})
     pids = sorted({e["person_id"] for e in lists["ed"] + lists["aud"] if e["person_id"]})
+    gids = sorted({e["group_id"] for e in lists["ed"] + lists["aud"] if e.get("group_id")})
     asids = sorted({p["school_id"]} | {e["school_id"] for e in lists["ed"] if e["school_id"]})
     apids = sorted({e["person_id"] for e in lists["ed"] if e["person_id"]})
     mk = lambda xs: ",".join("?" * len(xs)) or "NULL"
-    rows, crows, rv, snames, pnames, authors = db.many([
+    rows, crows, rv, snames, pnames, authors, gnames, _v = db.many([
         ("SELECT q.*, a.username AS author_name, u.username AS updated_name FROM questions q "
          "LEFT JOIN people a ON a.id = q.author_id LEFT JOIN people u ON u.id = q.updated_by "
          "WHERE q.packet_id = ? ORDER BY q.position", (p["id"],)),
@@ -399,6 +413,10 @@ def packet_detail(db, perms, p):
         (f"SELECT id, username FROM people WHERE id IN ({mk(pids)})", pids),
         (f"SELECT id, username FROM people WHERE deleted_at IS NULL AND (school_id IN ({mk(asids)}) OR id IN ({mk(apids)})) "
          "ORDER BY username", asids + apids),
+        (f"SELECT g.id, g.name, s.name AS school FROM people_groups g LEFT JOIN schools s ON s.id = g.school_id WHERE g.id IN ({mk(gids)})", gids),
+        # "most recently viewed by you" on the packets page
+        ("INSERT OR REPLACE INTO packet_views (person_id, packet_id, at) SELECT ?, ?, ? WHERE ? IS NOT NULL",
+         (me.id, p["id"], iso(), me.id)),
     ])
     contrib = {}
     for r in crows:
@@ -414,6 +432,7 @@ def packet_detail(db, perms, p):
     out = packet_summary(db, [p], me)[0]
     names = {("s", r["id"]): r["name"] for r in snames}
     names.update({("p", r["id"]): r["username"] for r in pnames})
+    names.update({("g", r["id"]): f"{r['name']} ({r['school']})" if r["school"] else r["name"] for r in gnames})
     if p["can_manage"] or p["is_editor"]:
         out["editors"] = [entry(e, names) for e in lists["ed"]]
     if p["can_manage"]:
@@ -433,7 +452,12 @@ def packet_detail(db, perms, p):
 def name_lookup(db, entries):
     sids = {e["school_id"] for e in entries if e["school_id"]}
     pids = {e["person_id"] for e in entries if e["person_id"]}
+    gids = {e.get("group_id") for e in entries if e.get("group_id")}
     out = {}
+    if gids:
+        for r in db.all(f"SELECT g.id, g.name, s.name AS school FROM people_groups g LEFT JOIN schools s ON s.id = g.school_id "
+                        f"WHERE g.id IN ({','.join('?' * len(gids))})", *gids):
+            out[("g", r["id"])] = f"{r['name']} ({r['school']})" if r["school"] else r["name"]
     if sids:
         for r in db.all(f"SELECT id, name FROM schools WHERE id IN ({','.join('?' * len(sids))})", *sids):
             out[("s", r["id"])] = r["name"]
@@ -444,6 +468,8 @@ def name_lookup(db, entries):
 
 
 def entry(e, names):
+    if e.get("group_id"):
+        return {"group_id": e["group_id"], "name": names.get(("g", e["group_id"]), "?")}
     if e["school_id"]:
         return {"school_id": e["school_id"], "name": names.get(("s", e["school_id"]), "?")}
     return {"person_id": e["person_id"], "name": names.get(("p", e["person_id"]), "?")}
@@ -550,7 +576,7 @@ def template(pid: int, request: Request, data: dict = Body(default={})):
         new = tx.run("INSERT INTO packets (school_id, name, level, difficulty, print_difficulty, created_by, created_at, "
                      "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", p["school_id"], name, p["level"], diff,
                      p["print_difficulty"], me.id, t, t).rowid
-        tx.run("INSERT INTO packet_editors (packet_id, school_id, person_id) SELECT ?, school_id, person_id "
+        tx.run("INSERT INTO packet_editors (packet_id, school_id, person_id, group_id) SELECT ?, school_id, person_id, group_id "
                "FROM packet_editors WHERE packet_id = ?", new, pid)
         tx.run("INSERT INTO packet_tags (packet_id, tag_id) SELECT ?, tag_id FROM packet_tags WHERE packet_id = ?", new, pid)
         tx.many([("INSERT INTO questions (id, packet_id, position, type, subject, kind, created_at, updated_at) "
@@ -559,15 +585,20 @@ def template(pid: int, request: Request, data: dict = Body(default={})):
     return {"id": new}
 
 
-def clean_entries(db, entries):
+def clean_entries(db, entries, me=None):
+    """[(school_id, person_id, group_id)] of the entries that exist (a group: one's own school's, or a Captains group)."""
     out = []
     for e in entries or []:
-        if e.get("school_id"):
+        if e.get("group_id"):
+            g = db.one("SELECT school_id, kind FROM people_groups WHERE id = ?", int(e["group_id"]))
+            if g and (g["kind"] == "captains" or (me and g["school_id"] == me.school_id)):
+                out.append((None, None, int(e["group_id"])))
+        elif e.get("school_id"):
             if db.one("SELECT 1 FROM schools WHERE id = ? AND active = 1", int(e["school_id"])):
-                out.append((int(e["school_id"]), None))
+                out.append((int(e["school_id"]), None, None))
         elif e.get("person_id"):
             if db.one("SELECT 1 FROM people WHERE id = ? AND deleted_at IS NULL", int(e["person_id"])):
-                out.append((None, int(e["person_id"])))
+                out.append((None, int(e["person_id"]), None))
     return list(dict.fromkeys(out))
 
 
@@ -579,15 +610,16 @@ def put_access(pid: int, request: Request, data: dict = Body(default={})):
     if p["community"]:
         raise ApiError(409, "community")
     not_dump(p)
-    entries = clean_entries(db, data.get("entries"))
+    entries = clean_entries(db, data.get("entries"), me)
     caps = [r["id"] for r in db.all("SELECT id FROM people WHERE school_id = ? AND role = 'captain' AND deleted_at IS NULL",
                                     p["school_id"])]
-    if caps and not any(s == p["school_id"] or pid_ in caps for s, pid_ in entries):
+    own_caps = db.one("SELECT id FROM people_groups WHERE school_id = ? AND kind = 'captains'", p["school_id"])
+    if caps and not any(s == p["school_id"] or pid_ in caps or (own_caps and g == own_caps["id"]) for s, pid_, g in entries):
         raise ApiError(409, "need_captain")
     with db.tx() as tx:
         tx.many([("DELETE FROM packet_editors WHERE packet_id = ?", (pid,))] +
-                [("INSERT INTO packet_editors (packet_id, school_id, person_id) VALUES (?, ?, ?)", (pid, sc, person))
-                 for sc, person in entries] + [("UPDATE packets SET updated_at = ? WHERE id = ?", (iso(), pid))])
+                [("INSERT INTO packet_editors (packet_id, school_id, person_id, group_id) VALUES (?, ?, ?, ?)", (pid, sc, person, g))
+                 for sc, person, g in entries] + [("UPDATE packets SET updated_at = ? WHERE id = ?", (iso(), pid))])
     return {"ok": True}
 
 
@@ -597,15 +629,18 @@ def publish(pid: int, request: Request, data: dict = Body(default={})):
     db = get_db()
     p = Perms(db, me).packet(pid, "manage")
     not_dump(p)
-    audience = "chosen" if data.get("audience") == "chosen" else "everyone"
-    viewers = clean_entries(db, data.get("viewers")) if audience == "chosen" else []
+    audience = data.get("audience") if data.get("audience") in ("chosen", "captains") else "everyone"
+    viewers = clean_entries(db, data.get("viewers"), me) if audience == "chosen" else []
+    if audience == "captains":   # stored as the all-captains group, so captains added later see it too
+        allc = db.one("SELECT id FROM people_groups WHERE kind = 'allcaptains'")
+        audience, viewers = "chosen", [(None, None, allc["id"])] if allc else []
     t = iso()
     with db.tx() as tx:
         tx.many([("UPDATE packets SET audience = ?, published_at = COALESCE(published_at, ?), "
                   "first_published_at = COALESCE(first_published_at, ?), updated_at = ? WHERE id = ?", (audience, t, t, t, pid)),
                  ("DELETE FROM packet_audience WHERE packet_id = ?", (pid,))] +
-                [("INSERT INTO packet_audience (packet_id, school_id, person_id) VALUES (?, ?, ?)", (pid, sc, person))
-                 for sc, person in viewers])
+                [("INSERT INTO packet_audience (packet_id, school_id, person_id, group_id) VALUES (?, ?, ?, ?)", (pid, sc, person, g))
+                 for sc, person, g in viewers])
     if not p["published_at"]:
         try:
             jobs["precompile"](pid, me.id if not me.admin else None)
@@ -1376,8 +1411,10 @@ def import_parse(request: Request, kind: str = Form("text"), text: str = Form(""
             return {"source": "json", **importer.ai_result(got)}
         if isinstance(got, dict) and "stem" in got:
             got = [got]
-        if isinstance(got, list) and got and all(isinstance(x, dict) and "stem" in x for x in got):
+        if isinstance(got, list) and got and all(isinstance(x, dict) and ("stem" in x or "question" in x) for x in got):
             return {"rows": importer.ai_rows(got), "source": "json"}
+        if got is None and head[:1] in "[{":   # meant as JSON but unreadable: say where, instead of guessing at it as text
+            return {"rows": [importer.raw_row(content)], "source": "json", "json_error": lenient.explain(content)}
     if name.endswith(".csv") or kind == "csv":
         return {"rows": importer.rows_to_staged(importer.read_csv_text(content)), "source": "csv"}
     if name.endswith(".tex") or kind == "tex" or re.search(r"\\(TossUp|Bonus)(MC|Visual)?\s*[\[{]", content):
@@ -1826,6 +1863,122 @@ def patch_person(pid: int, request: Request, data: dict = Body(default={})):
     return {"ok": True}
 
 
+# ================================================================ groups (per school, like tags)
+def group_of(db, me, gid):
+    g = db.one("SELECT * FROM people_groups WHERE id = ?", gid)
+    if not g or g["school_id"] != me.school_id or g["kind"] != "custom":
+        raise ApiError(404, "no_group")
+    return g
+
+
+@app.get("/api/school/groups")
+def school_groups(request: Request):
+    me = me_of(request)
+    require_person(me)
+    db = get_db()
+    gs, ms = db.many([
+        ("SELECT id, name, kind FROM people_groups WHERE school_id = ? ORDER BY kind DESC, name", (me.school_id or 0,)),
+        ("SELECT m.group_id, m.person_id FROM group_members m JOIN people_groups g ON g.id = m.group_id WHERE g.school_id = ?",
+         (me.school_id or 0,)),
+    ])
+    return {"groups": [{**g, "members": [m["person_id"] for m in ms if m["group_id"] == g["id"]]} for g in gs]}
+
+
+@app.post("/api/people/{pid}/groups")
+def add_to_group(pid: int, request: Request, data: dict = Body(default={})):
+    """Put a person in a group of their school, by id or by a new name (made on the spot)."""
+    me = me_of(request)
+    require_captain(me)
+    db = get_db()
+    person = db.one("SELECT * FROM people WHERE id = ? AND deleted_at IS NULL", pid)
+    if not person or person["school_id"] != me.school_id:
+        raise ApiError(404, "no_person")
+    if data.get("group_id"):
+        gid = group_of(db, me, int(data["group_id"]))["id"]
+    else:
+        name = " ".join(str(data.get("name") or "").split())[:30]
+        if not name or name.lower() == "captains":
+            raise ApiError(400, "bad_name")
+        r = db.one("SELECT id, kind FROM people_groups WHERE school_id = ? AND name = ?", me.school_id, name)
+        gid = r["id"] if r and r["kind"] == "custom" else db.run(
+            "INSERT INTO people_groups (school_id, name, kind, created_at) VALUES (?, ?, 'custom', ?)", me.school_id, name, iso()).rowid
+    db.run("INSERT OR IGNORE INTO group_members (group_id, person_id) VALUES (?, ?)", gid, pid)
+    return {"group_id": gid}
+
+
+@app.delete("/api/people/{pid}/groups/{gid}")
+def remove_from_group(pid: int, gid: int, request: Request):
+    """Take a person out of a group; a group left empty (and on no list) goes away."""
+    me = me_of(request)
+    require_captain(me)
+    db = get_db()
+    group_of(db, me, gid)
+    db.run("DELETE FROM group_members WHERE group_id = ? AND person_id = ?", gid, pid)
+    if not db.one("SELECT 1 FROM group_members WHERE group_id = ?", gid) and not db.one(
+            "SELECT 1 FROM packet_editors WHERE group_id = ? UNION SELECT 1 FROM packet_audience WHERE group_id = ?", gid, gid):
+        db.run("DELETE FROM people_groups WHERE id = ?", gid)
+    return {"ok": True}
+
+
+# ================================================================ the new school year (started by a captain)
+def new_year_due(p):
+    """From July 1 (Pacific), until a captain of the school has started this calendar year's new school year."""
+    from .util import PT
+    t = now().astimezone(PT)
+    return t.month >= 7 and (p.get("school_new_year") or 0) < t.year
+
+
+@app.post("/api/school/new-year")
+def new_school_year(request: Request, data: dict = Body(default={})):
+    """Everything a school does once a year, each part chosen in the window: grades up one (graduates: unc, then kept or
+    removed from the school), a graduating captain hands over to a student, packets' questions to the Dump, empty packets
+    deleted, a new join code."""
+    me = me_of(request)
+    require_captain(me)
+    db = get_db()
+    guards.require_writes(db)
+    sid, out = me.school_id, {}
+    from .util import PT
+    if data.get("grades"):
+        db.run("UPDATE people SET grade = CASE grade WHEN '12' THEN 'unc' WHEN 'unc' THEN 'unc' "
+               "ELSE CAST(CAST(grade AS INTEGER) + 1 AS TEXT) END WHERE grade IS NOT NULL AND school_id = ? AND deleted_at IS NULL", sid)
+    if data.get("unc") == "remove":   # graduates leave the school (their questions stay); captains are kept
+        out["removed"] = db.run("UPDATE people SET school_id = NULL WHERE school_id = ? AND grade = 'unc' AND role = 'student' "
+                                "AND deleted_at IS NULL", sid).changes
+    pids = [int(x) for x in data.get("dump") or []]
+    if pids:
+        dump = ensure_dump(db, sid)
+        for pk in Perms(db, me).packets(pids):
+            if pk["school_id"] != sid or pk["published_at"] or pk.get("kind") or not pk["can_manage"]:
+                continue
+            top = db.one("SELECT MAX(position) AS m FROM questions WHERE packet_id = ?", dump)["m"] or 0
+            rows = db.all("SELECT id FROM questions WHERE packet_id = ? AND (trim(stem) != '' OR trim(answer) != '' OR image_id IS NOT NULL) "
+                          "ORDER BY position", pk["id"])
+            db.many([("UPDATE questions SET packet_id = ?, position = ?, version = version + 1, updated_at = ? WHERE id = ?",
+                      (dump, top + i * 1024, iso(), r["id"])) for i, r in enumerate(rows, 1)])
+            out["dumped"] = out.get("dumped", 0) + len(rows)
+    if data.get("delete_empty"):
+        empty = [r["id"] for r in db.all("SELECT p.id FROM packets p WHERE p.school_id = ? AND p.kind IS NULL AND p.published_at IS NULL "
+                                         "AND NOT EXISTS (SELECT 1 FROM questions q WHERE q.packet_id = p.id AND "
+                                         "(trim(q.stem) != '' OR trim(q.answer) != '' OR q.image_id IS NOT NULL))", sid)]
+        if empty:
+            delete_packets(db, me, empty)
+        out["deleted"] = len(empty)
+    if data.get("join_code"):
+        out["join_code"] = join_code(db, sid, reset=True)
+    succ = data.get("successor") or {}
+    if succ.get("id"):   # a graduating captain hands over: the student becomes a captain, the captain a student
+        s2 = db.one("SELECT * FROM people WHERE id = ? AND school_id = ? AND role = 'student' AND deleted_at IS NULL", int(succ["id"]), sid)
+        if not s2:
+            raise ApiError(404, "no_person")
+        d = check_discord(succ.get("discord"))
+        db.many([("UPDATE people SET role = 'captain', discord = ? WHERE id = ?", (d, s2["id"])),
+                 ("UPDATE people SET role = 'student', discord = NULL WHERE id = ?", (me.id,))])
+        out["successor"] = s2["username"]
+    db.run("UPDATE schools SET new_year = ? WHERE id = ?", now().astimezone(PT).year, sid)
+    return out
+
+
 @app.post("/api/people/{pid}/code")
 def regen_code(pid: int, request: Request):
     me = me_of(request)
@@ -1993,6 +2146,7 @@ def add_school(request: Request, data: dict = Body(default={})):
         slug, k = f"{slugify(name, 27)}-{k}", k + 1
     sid = db.run("INSERT INTO schools (name, slug, level, created_at) VALUES (?, ?, ?, ?)", name, slug, level, iso()).rowid
     ensure_dump(db, sid)
+    db.run("INSERT OR IGNORE INTO people_groups (school_id, name, kind, created_at) VALUES (?, 'Captains', 'captains', ?)", sid, iso())
     return {"id": sid}
 
 
@@ -2092,7 +2246,7 @@ def put_settings(request: Request, data: dict = Body(default={})):
         if k in data and (not isinstance(data[k], list) or not data[k] or any(x not in models for x in data[k])):
             raise ApiError(400, "bad_setting")
     for k, v in data.items():
-        if k in ADMIN_SETTINGS:
+        if k == "admin_discord":   # everything else comes from the code, so it can't drift
             set_setting(db, k, v)
     return {"ok": True}
 

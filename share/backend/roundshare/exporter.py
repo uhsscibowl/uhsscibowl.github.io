@@ -128,7 +128,7 @@ def build_rows(pkts):
 def warnings_for(pkts):
     out = []
     for p in pkts:
-        w = pairing_warnings(p["questions"])
+        w = pairing_warnings(p["questions"], jload(p.get("ignored"), []) if isinstance(p.get("ignored"), str) else p.get("ignored") or [])
         if p.get("kind") == "dump":     # a Dump packet has no order
             w = [x for x in w if x["code"] not in ("tu_tu", "b_b", "subject")]
         many = sum(1 for q in p["questions"] if q["kind"] in ("IDENTIFY", "ORDER") and len(q["options"]) > 9)

@@ -240,23 +240,27 @@ def short_subject(s):
 
 
 def label(q, num):
-    return f"{q['type']} {num} {short_subject(q['subject'])}"
+    """"TU1 PHYS", "B1 PHYS": as in the editor."""
+    return f"{'TU' if q['type'] == 'TOSS-UP' else 'B'}{num} {short_subject(q['subject'])}"
 
 
-def pairing_warnings(qs):
-    """§6.3 warnings, as [{"code", "labels": [...]}].  Empty questions are skipped first."""
+def pairing_warnings(qs, ignored=()):
+    """§6.3 warnings, as [{"code", "labels": [...]}], over every slot (written or not, like the editor's red stars), less
+    what the packet ignores ("subject", or "subject:<question id>")."""
     out = []
+    ignored = set(ignored or ())
     empty = [q for q in qs if not q["stem"].strip()]
     live = [q for q in qs if q["stem"].strip()]
-    nums = numbers(live)
-    for i, q in enumerate(live):
+    nums = numbers(qs)
+    skip = lambda code, qid: code in ignored or f"{code}:{qid}" in ignored
+    for i, q in enumerate(qs):
         lab = label(q, nums[i])
-        nxt = live[i + 1] if i + 1 < len(live) else None
-        if q["type"] == "TOSS-UP" and (nxt is None or nxt["type"] == "TOSS-UP"):
+        nxt = qs[i + 1] if i + 1 < len(qs) else None
+        if q["type"] == "TOSS-UP" and (nxt is None or nxt["type"] == "TOSS-UP") and not skip("no_bonus", q.get("id")):
             out.append({"code": "tu_tu", "labels": [lab] + ([label(nxt, nums[i + 1])] if nxt else [])})
-        if q["type"] == "BONUS" and (i == 0 or live[i - 1]["type"] == "BONUS"):
-            out.append({"code": "b_b", "labels": ([label(live[i - 1], nums[i - 1])] if i else []) + [lab]})
-        if q["type"] == "TOSS-UP" and nxt and nxt["type"] == "BONUS" and nxt["subject"] != q["subject"]:
+        if q["type"] == "BONUS" and (i == 0 or qs[i - 1]["type"] == "BONUS") and not skip("no_tossup", q.get("id")):
+            out.append({"code": "b_b", "labels": ([label(qs[i - 1], nums[i - 1])] if i else []) + [lab]})
+        if q["type"] == "TOSS-UP" and nxt and nxt["type"] == "BONUS" and nxt["subject"] != q["subject"] and not skip("subject", nxt.get("id")):
             out.append({"code": "subject", "labels": [lab, label(nxt, nums[i + 1])]})
     if empty:
         out.append({"code": "empty", "count": len(empty)})
