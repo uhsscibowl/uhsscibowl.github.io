@@ -99,7 +99,8 @@ share/
 * **Packet access:** each packet has an edit list (schools and people), starting with its own school.
   Managers are the owning school's captains on that list, or all its captains if none is. Managers share,
   publish, tag, rename and delete; at least one captain must stay on the list. A published packet is
-  read-only and visible to its audience (everyone, or chosen schools and people) plus its managers.
+  read-only and visible to its audience (everyone, or chosen schools and people) plus its managers; published to
+  "Captains" it is also visible to the publishing school's students (and never shows as Private to its own school).
 * Rosters are visible to all members of a school; the leaderboard has All / own school.
 
 ## Questions and packets
@@ -156,9 +157,13 @@ share/
   error event, often a 503 after a minute of thinking, or a stream that ends with no answer): that counts as the model
   failing (`ai._fail_status`), so the next model or key is tried, instead of an empty reply that "couldn't parse". A reply
   cut off before its closing brace is still read leniently. Retries wait 20 s (the 45 s overload rest outlasts shorter waits). The import window also counts the questions written so far
-  (`ai.counter`). Suggestions are shown against the question as it is now: fields already changed to what they suggest are
-  hidden, and a save drops them from the review (`ai.prune_review`); a click on a row leaves that field out of Accept (the
-  rest is rejected, `rejected_fields`); Accept sends the values it showed (`seen`) and fails as stale if they changed; each
+  (`ai.counter`). After a review, every question it read loses earlier checks' feedback; a finished one with nothing left to suggest
+  (its own applied changes included) and not unready or unusable becomes Verified. A field of a kind set to apply
+  (subcategory, subject, notes, accept/reject) is applied even when bundled with a suggested change (`FIELD_KIND`). The
+  rail's robot marks and "applied" pills show only while going through the suggestions, which turns on by itself after a
+  review. The steps window is a forward-only timeline (busy AIs, then finding, generating, parsing) and closes when done.
+  With several rows, each row has its own ✓ (the others stay pending, `keep_rest`). Suggestions are shown against the question as it is now: fields already changed to what they suggest are
+  hidden, and a save drops them from the review (`ai.prune_review`);  Accept sends the values it showed (`seen`) and fails as stale if they changed; each
   suggestion copies as text; math diffs word by word (a math span is one word) and a changed list item is marked whole.
   Twenty "advanced AI" (Hydrogen/Helium) uses per captain per day while testing (`review_daily_person`)
   (reviews + imports), site-wide 20 per Google key. The review keeps the model's reasoning (download) and a `not_ready`
@@ -183,7 +188,8 @@ share/
   blanks, a number of pairs to reach with blank pairs (red when fewer than the packet has); the summary shows each
   subject's change in blanks ("(+2)", "Created 2"); the result is computed in the browser and previewed (with
   a per-subject count and blanks) before it is applied; applying saves at once (blanks it removed are deleted on the
-  server, new blanks and the order are saved). Big reorders renumber positions (`Editor.positions`).
+  server, new blanks and the order are saved). Scatter (with Fill gaps) spreads each subject's questions over the rounds
+  instead of all first. The pairs box is red below the number of pairs the other choices make. Big reorders renumber positions (`Editor.positions`).
 * Lint fixes can be taken back with Ctrl+Z before typing again (`Editor.undo`); Delete deletes the selected questions;
   Escape clears the selection; right-click on the rail opens the question menu with Delete, for the whole selection when
   the question is in it (Copy CSV rows, a multi-question AI prompt; `/api/questions/snippet` and `/api/prompt` take
@@ -195,11 +201,23 @@ share/
   on the page to the window's bottom, less what the page has below it, so it never makes the page scroll and doesn't
   change while scrolling (recomputed on resize and when the panel above it changes). In the Dump the rail shows each
   question's subject in a wider column. Leaving with unsaved changes lists them and offers Save.
+* The rail shows each question's subject letter (B C E P M, Energy N, a custom subject's first letter in lowercase; tooltip
+  subject and subcategory). The drag-to-packet drawer opens inside the rail from its foot (layer icon), with Move to.
+  Touchscreens: a long press in the rail turns on select mode (taps pick, a hold drags; a bar with Done). Ctrl+Z/Ctrl+Y:
+  the page keeps the last 60 states of the packet's questions (fields and order) in the browser (`noteChange`, typing within
+  a second is one step); closing an AI check is a step that calls `/restore-ai` (the server keeps the erased check 30 min).
+  Statistics (chart icon): each subject's questions and blanks by subcategory, the top three authors, the creation date.
+  Import feedback (paste icon, captains): an AI chat's packet-review reply (the review window's copied prompt) pasted back
+  becomes a review with everything as a suggestion (`/api/packets/{id}/review/import`, not a daily review). Changing an
+  author makes the old author a contributor (and the new one stops being one); captains can remove contributors.
+  Read-only cards use readOnly text (scrollable), not disabled fields.
 * Published packets show lints, question statuses and AI feedback only to the owning school's captains (`Editor.advice`),
   and there lint pills are notes (no Fix). A question's ⋯ menu has Discard changes (its unsaved edits) and Clear question
   (empties it). Accept and Reject boxes are labelled at the left like Answer. An AI box with nothing to show is not drawn.
-* The shelf: new/import/offline/Dump/Deleted cards, a rule, then packets grouped Today, This week, This month, This year,
-  then by school year, ordered by last edit, your last edit (`edited_at`), or your last view (`packet_views`).
+* The shelf: new/import/offline/Dump/Deleted cards, then packets grouped Today, This week, This month, This year,
+  then by school year (empty groups left out), ordered by last edit, your last edit (`edited_at`), or your last view
+  (`packet_views`); the Published tab groups the same way by publishing date, with other schools' private packets under
+  "Private" in each group.
 * Editor details: a subject typed in the custom box ("m", "Maths", "nrg": `text.subjectFor`) selects that pill; "W)" lines
   in a short answer pulse MC ("1)" lines Identify); switching kinds and back restores the first kind's fields; the MC
   answer text is edited without its letter; hovering a lint marks its text (`Editor.markLint`); "Missing count" puts the
@@ -312,7 +330,8 @@ share/
 `Author initials` · `Invalid initials` · `Check gap` · `Captain reviews` · `{n} advanced AI calls left today` ·
 `New school year` · `Complete pairs with blank questions` · `Fill gaps with blank pairs` · `Created {n}` · `Removed {n}` ·
 `Most recently viewed by you` · `Most recently edited by you` · `Most recently edited` · `This week` · `This month` ·
-`This year` · `{n} empty questions` · `3–10 lowercase letters` (username tooltip) · `Groups ({n})`. Style: no articles, "e.g.,", Oxford commas.
+`This year` · `{n} empty questions` · `3–10 lowercase letters` (username tooltip) · `Groups ({n})` · `Import feedback` ·
+`Created {n} blanks` · `Removed {n} blanks` · `{n} retries left` (`1 retry left`). Style: no articles, "e.g.,", Oxford commas.
 
 ## Working on it
 

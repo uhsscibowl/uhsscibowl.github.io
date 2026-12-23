@@ -593,10 +593,12 @@ def test_round17(client):
     assert {"group_id": g, "name": "Varsity (Sev)"} in eds
     dirx = c.get("/api/directory", headers=H(cap2)).json()
     assert not any(x["name"] == "Varsity" for x in dirx["groups"]) and sum(x["kind"] == "captains" for x in dirx["groups"]) == 2
-    # published to "captains": every school's captains see it, students don't
+    # published to "captains": every school's captains see it, and the school's own students; other students don't
     c.put(f"/api/packets/{pid}/publish", json={"audience": "captains"}, headers=H(cap))
     assert c.get(f"/api/packets/{pid}", headers=H(cap2)).status_code == 200
-    assert c.get(f"/api/packets/{pid}", headers=H(st["code"])).status_code in (403, 404)
+    assert c.get(f"/api/packets/{pid}", headers=H(st["code"])).status_code == 200
+    st2 = c.post("/api/school/people", json={"usernames": ["othstu"]}, headers=H(cap2)).json()["people"][0]
+    assert c.get(f"/api/packets/{pid}", headers=H(st2["code"])).status_code in (403, 404)
     # the new school year: grades up, graduates removed, a new join code
     c.patch(f"/api/people/{st['id']}", json={"grade": "12"}, headers=H(cap))
     old = c.get("/api/school", headers=H(cap)).json()["school"]["join_code"]

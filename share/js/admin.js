@@ -197,7 +197,7 @@ export async function adminScreen(panel) {
       row("Volume GiB", String(set.allowances.volume_gib)),
       Object.entries(set.guards).map(([k, v]) => row(h("span", "Guard ", h("span.mono", k)), `${Math.round(v * 100)}%`)))));
   // shown with errors and in the tutorial: who to contact about bugs
-  const contact = h("section.section", h("h3", icon("comment"), "Admin Discord"),
+  const contact = h("section.section", h("h3", icon("discord"), "Admin Discord"),
     h("input.box.mono", { value: set.admin_discord || "", placeholder: "Discord", onchange: async (e) => { await saveSetting({ admin_discord: e.target.value.trim() }, e.target); } }));
   // Pacific hours when one web container stays up (no wait for the first visit), from the code
   const warm = h("section.section", h("h3", icon("fire"), "Warm hours"), h("b.mono", { title: "Pacific time" }, set.warm_hours || "–"));

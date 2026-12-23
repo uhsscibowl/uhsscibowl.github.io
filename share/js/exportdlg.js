@@ -44,10 +44,6 @@ export async function exportDialog(packets, unsaved = false, opts = {}) {
       d.close();
     } catch (e) { fail(e); }
   });
-  // the check prompt with every question, for pasting into any AI chat
-  const prompt = btn("btn icon", "robot", null, "AI prompt", async () => {
-    try { await copyText((await api.post("/api/prompt", { kind: "check", packet_ids: packets.map((p) => p.id) })).text); } catch (e) { fail(e); }
-  });
   const csvSeg = seg([{ value: "combined", icon: "file-csv", title: "One file" }, { value: "separate", icon: "copy", title: "Per packet" }], csvMode, (v) => (csvMode = v), "sm");
   csvSeg.hidden = format !== "csv" || packets.length < 2;
   const d = dialog(
@@ -60,7 +56,7 @@ export async function exportDialog(packets, unsaved = false, opts = {}) {
       csvSeg, h("span.grow")),
     warnBox,
     settingsBox,
-    h("div.actions", prompt, h("span.grow"), btn("btn icon", "xmark", null, "Cancel", () => d.close()), go));
+    h("div.actions", h("span.grow"), btn("btn icon", "xmark", null, "Cancel", () => d.close()), go));
   const gear = hint(btn("btn icon", "gear", null, "Settings", () => { settingsBox.hidden = !settingsBox.hidden; }), "export-settings");
   gear.hidden = format !== "pdf" && format !== "zip";
   d.querySelector(".row").append(gear);

@@ -47,7 +47,7 @@ export function settingsControls(s, onChange) {
         h("div.row",
           seg([{ value: 11, label: "11", title: "11 pt" }, { value: 12, label: "12", title: "12 pt" }], Number(s.size || 11), (v) => set("size", v), "sm"),
           paper,
-          toggle("Discord", "comment", s.discord !== false, (v) => set("discord", v), "Show Discord usernames of captains"),
+          toggle("Discord", "discord", s.discord !== false, (v) => set("discord", v), "Show Discord usernames of captains"),
           toggle("Color", "palette", !s.greyscale, (v) => { set("greyscale", !v); colors.classList.toggle("off", !v); }, "Show in color"),
           toggle("IDs", "hashtag", !!s.ids, (v) => set("ids", v), "Show question IDs"),
           toggle("Date", "calendar", !!s.date, (v) => set("date", v), "Show date published"),
@@ -101,7 +101,7 @@ export async function settingsScreen(panel) {
     h("section.section.wide", h("h3", icon("file-pdf"), "Customizations", h("span.grow"), reset), settingsControls(prefs, () => save())),
     h("section.section", h("h3", icon("pen"), "Editor"), h("div.row", toggle("Lint", "spell-check", prefs.lint !== false, (v) => { prefs.lint = v; save(); }))),
     h("section.section", h("h3", icon("graduation-cap"), "Grade"), h("div.row", myGrade(me))),
-    cap ? h("section.section", h("h3", icon("comment"), "Discord"),
+    cap ? h("section.section", h("h3", icon("discord"), "Discord"),
       h("input.box.mono", { value: me.person.discord || "", placeholder: "Discord", onchange: async (e) => {
         try { const r = await api.put("/api/me/discord", { discord: e.target.value }); me.person.discord = r.discord; savedLater(); } catch (er) { fail(er); }
       } })) : null));

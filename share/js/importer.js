@@ -76,7 +76,7 @@ function sourceStep(body, { packetId, perRound }, next, discard) {
   const me = state.me.person;
   const captain = me.role === "captain" && !!me.school_id;
   const st = { dest: packetId ? "existing" : captain ? "new" : "existing", packet: packetId, after: null, name: "", difficulty: null,
-    sort: false, seq: [...SUBJECTS], random: false, complete: true, gaps: true, drop: false, ai: false };
+    sort: false, seq: [...SUBJECTS], random: false, complete: true, gaps: true, scatter: false, drop: false, ai: false };
   if (perRound && captain) st.dest = "round";
   const initial = JSON.stringify(st);
   // {kind: "file"|"paste", file?, ta?, skip, foreign, count}: skip = "Skip AI parsing?" (Yes: the site reads it as it is);
@@ -119,6 +119,11 @@ function sourceStep(body, { packetId, perRound }, next, discard) {
           h("span.grow"),
           btn("btn flat sm icon", "xmark", null, "Remove", () => { sources.splice(i, 1); drawSources(); refreshDiscard(); })),
         src.kind === "paste" ? src.ta : null,
+        // on a phone, pasting into a box is fiddly: one big button pastes the clipboard (when the box is empty)
+        src.kind === "paste" && !src.ta.value.trim() && matchMedia("(max-width: 700px)").matches
+          ? h("button.btn.bigpaste", { type: "button", onclick: async () => {
+            try { src.ta.value = await navigator.clipboard.readText(); src.ta.dispatchEvent(new Event("input")); drawSources(); } catch { src.ta.focus(); }
+          } }, icon("paste"), " Paste") : null,
         switchRow);
     }));
     sortable(list, { handle: ".handle", onEnd: (ev) => { const [m] = sources.splice(ev.oldIndex, 1); sources.splice(ev.newIndex, 0, m); drawSources(); } });
@@ -203,11 +208,13 @@ function sourceStep(body, { packetId, perRound }, next, discard) {
 
   // order (random order draws from every subject, so the sequence is hidden)
   const strip = subjectStrip(st.seq, (v) => (st.seq = v));
+  const scatterT = toggle(null, "table-cells", !!st.scatter, (v) => (st.scatter = v), "Scatter");
+  scatterT.hidden = !st.gaps;
   const orderBox = h("div.col", { hidden: !st.sort },
     seg([{ value: false, icon: "arrow-right-long", title: "Sequence" }, { value: true, icon: "shuffle", title: "Random" }], st.random, (v) => { st.random = v; }, "sm"),
     strip,
     h("div.row", toggle(null, "puzzle-piece", st.complete, (v) => (st.complete = v), "Complete pairs with blank questions"),
-      toggle(null, "square-plus", st.gaps, (v) => (st.gaps = v), "Fill gaps with blank pairs")));
+      toggle(null, "square-plus", st.gaps, (v) => { st.gaps = v; scatterT.hidden = !v; }, "Fill gaps with blank pairs"), scatterT));
   const order = h("div.row",
     toggle(null, "arrow-down-wide-short", st.sort, (v) => { st.sort = v; orderBox.hidden = !v; refreshDiscard(); }, "Automatically reorder questions"),
     toggle(null, "eraser", st.drop, (v) => { st.drop = v; refreshDiscard(); }, "Delete blank questions"));
@@ -358,7 +365,7 @@ class StagingEditor extends Editor {
     if (st.drop) qs = qs.filter((q) => q.stem.trim() || q.answer.trim());
     if (st.sort) {
       const blank = (type, subject) => { const q = emptyQuestion(type, subject); q._flags = []; q._raw = ""; q._row = {}; q._orig = canon(q); q._checked = null; q.contributors = []; return q; };
-      qs = sortQuestions(qs, { seq: st.seq, random: st.random, complete: st.complete, gaps: st.gaps, drop: false }, blank);
+      qs = sortQuestions(qs, { seq: st.seq, random: st.random, complete: st.complete, gaps: st.gaps, scatter: !!st.scatter && st.gaps, drop: false }, blank);
     }
     this.qs = qs;
     this.cur = this.qs[0]?.id || null;

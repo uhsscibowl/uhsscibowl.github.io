@@ -215,7 +215,7 @@ def check_info(r):
         return None
     q = from_row(r)
     h = check_hash(q)
-    return dict(verdict=r["check_verdict"], feedback=r["check_feedback"] or "", type=r["check_type"],
+    return dict(verdict=r["check_verdict"], feedback=_scrub(r["check_feedback"] or ""), type=r["check_type"],
                 subject=r["check_subject"], subcategory=r["check_subcategory"],
                 also_accept=jload(r["check_also_accept"], []), neg_bait=r["check_neg_bait"],
                 difficulty=r["check_difficulty"], at=r["checked_at"], stale=r["check_hash"] != h,
@@ -346,3 +346,8 @@ def reindex(db, qid, q=None, fts=None):
 def reindex_all(db):
     for r in db.all("SELECT * FROM questions"):
         reindex(db, r["id"], from_row(r), True)
+
+
+def _scrub(fb):
+    from .ai import scrub_feedback   # older checks still carry remarks about the answer's bracketed copy
+    return scrub_feedback(fb) if "racket" in fb or "selected" in fb else fb

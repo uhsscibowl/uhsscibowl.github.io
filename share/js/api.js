@@ -48,7 +48,8 @@ async function req(method, path, body, opts = {}) {
   if (demo.on && demo.handle) {
     const v = await demo.handle(method, path, body);
     if (v !== undefined) return opts.raw ? new Response(JSON.stringify(v), { headers: { "content-type": "application/json" } }) : v;
-    if (!(method === "GET" && READS.some((re) => re.test(path)))) { demo.refuse?.(); throw new ApiErr(0, "demo"); }
+    // reads the demo doesn't answer (the real page behind the tutorial loading packets) fail quietly; only changes say why
+    if (!(method === "GET" && READS.some((re) => re.test(path)))) { if (method !== "GET") demo.refuse?.(); throw new ApiErr(0, "demo"); }
   }
   if (cache.stale && !opts.fresh) {   // still loading: cached reads, no changes
     if (method === "GET" && cache.get(path) !== undefined && !opts.raw) return structuredClone(cache.get(path));

@@ -486,7 +486,7 @@ export function readPartial(text) {
  *  (blank ones included) in random order; shuffle: questions in random order within each subject; keepPairs: a toss-up
  *  and its bonus (same subject, next to each other) stay together; drop: blank questions go. */
 export function sortQuestions(qs, { seq = SUBJECTS, random = false, complete = false, gaps = false, drop = false, shuffle = false,
-  keepPairs = false, fill = undefined } = {}, blank = null) {
+  keepPairs = false, scatter = false, fill = undefined } = {}, blank = null) {
   if (fill !== undefined && !complete && !gaps) complete = gaps = fill;   // older settings: one "fill" for both
   const list = drop ? qs.filter((q) => hasContent(q)) : [...qs];
   const order = seq.length ? seq : SUBJECTS;
@@ -503,18 +503,43 @@ export function sortQuestions(qs, { seq = SUBJECTS, random = false, complete = f
   if (shuffle) for (const p of Object.values(pools)) { mix(p.tu); mix(p.b); mix(p.pairs); }
   const has = (s) => pools[s].tu.length || pools[s].b.length || pools[s].pairs.length;
   const units = [];
+  // one subject's next pair: kept together, or a toss-up and a bonus drawn separately (missing partners blank when completing)
+  const take = (s) => {
+    const p = pools[s];
+    if (p.pairs.length && (!p.tu.length || !shuffle || Math.random() < p.pairs.length / (p.pairs.length + p.tu.length))) return p.pairs.shift();
+    const tu = p.tu.shift() || (complete && blank ? blank("TOSS-UP", s) : null);
+    const b = p.b.shift() || (complete && blank ? blank("BONUS", s) : null);
+    return [tu, b].filter(Boolean);
+  };
+  if (scatter) {
+    // each subject's questions spread evenly over all the rounds (blank pairs in between when filling gaps), instead of
+    // every written question first and a run of blanks at the end
+    const per = Object.fromEntries(subjects.map((s) => { const out = []; while (has(s)) out.push(take(s)); return [s, out]; }));
+    const occ = (s) => order.filter((x) => x === s).length;
+    const rounds = Math.max(0, ...subjects.map((s) => Math.ceil(per[s].length / occ(s))));
+    const slots = Object.fromEntries(subjects.map((s) => {
+      const n = per[s].length, m = rounds * occ(s), at = new Set();
+      for (let k = 0; k < n; k++) at.add(Math.min(m - 1, Math.floor((k * m) / n + (m / n - 1) / 2)));
+      return [s, { at, j: 0 }];
+    }));
+    for (let r = 0; r < rounds; r++) {
+      for (const s of order) {
+        const sl = slots[s], j = sl.j++;
+        if (sl.at.has(j) && per[s].length) units.push(per[s].shift());
+        else if (gaps && blank) units.push([blank("TOSS-UP", s), blank("BONUS", s)]);
+      }
+    }
+    for (const s of subjects) for (const u of per[s]) units.push(u);   // anything left over (never, but nothing is lost)
+    if (random) mix(units);
+    return [...units.flat(), ...rest];
+  }
   for (let i = 0, guard = 0; subjects.some(has) && guard < 100000; i++, guard++) {
     const s = order[i % order.length];
     if (!has(s)) {
       if (gaps && blank) units.push([blank("TOSS-UP", s), blank("BONUS", s)]);
       continue;
     }
-    const p = pools[s];
-    // a pair kept together, or a toss-up and a bonus drawn separately (missing partners blank when completing)
-    if (p.pairs.length && (!p.tu.length || !shuffle || Math.random() < p.pairs.length / (p.pairs.length + p.tu.length))) { units.push(p.pairs.shift()); continue; }
-    const tu = p.tu.shift() || (complete && blank ? blank("TOSS-UP", s) : null);
-    const b = p.b.shift() || (complete && blank ? blank("BONUS", s) : null);
-    units.push([tu, b].filter(Boolean));
+    units.push(take(s));
   }
   if (random) mix(units);
   return [...units.flat(), ...rest];

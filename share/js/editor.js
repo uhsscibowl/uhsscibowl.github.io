@@ -1,7 +1,7 @@
 // The packet editor (spec §5): top bar, question rail, question card, saving and the AI check.
 import { api, cache, fetchFile, imageBlob, imageURL, stream } from "./api.js";
 import { directory, setLeaveGuard, state } from "./app.js";
-import { aiSteps, combo, tagEditor } from "./dom.js";
+import { aiSteps, combo, message, savedLater, tagEditor } from "./dom.js";
 import { ask, btn, clear, closePop, confirm, copyText, debounce, demoRefused, dialog, download, errText, fail, h, hint, hints, icon, picker, placePop, popover, seg, shake, sortable, toast, toggle, offIcon } from "./dom.js";
 import { uploadImage } from "./images.js";
 import {
@@ -104,6 +104,7 @@ export class Editor {
     const p = await api.get(`/api/packets/${this.pid}`);
     this.p = p;
     this.qs = p.questions.map((q) => this.local(q));
+    this.lastState = null; this.hist = []; this.redo = [];   // Ctrl+Z starts from this load
     this.loadedOrder = this.qs.map((q) => q.id).join(",");
     this.cur = this.qs.find((q) => q.id === this.focusId)?.id || this.cur || this.qs[0]?.id || null;
     if (!this.mounted) {
@@ -123,7 +124,8 @@ export class Editor {
         if (col.getBoundingClientRect().height >= ed.getBoundingClientRect().height - 1)
           this.railBelow = Math.max(0, (box.closest(".shell") || document.body).getBoundingClientRect().bottom - r.bottom);
         const hgt = `${Math.max(240, window.innerHeight - top - (this.railBelow ?? 90))}px`;
-        if (box.style.height !== hgt) box.style.height = box.style.maxHeight = hgt;
+        // at most that tall: a short list leaves no empty space under it
+        if (box.style.maxHeight !== hgt) { box.style.height = ""; box.style.maxHeight = hgt; }
       };
       window.addEventListener("resize", this.fitRail);
       this.railRO = new ResizeObserver(() => this.fitRail());   // the review box above it opening or closing
@@ -173,7 +175,7 @@ export class Editor {
     this.rail = h("ol");
     this.main = h("div");
     this.reviewBox = h("div");
-    clear(this.panel, this.topbar(), this.reviewBox, h("div.editor", h("div", this.railBox(), this.drawerBox()), this.main));
+    clear(this.panel, this.topbar(), this.reviewBox, h("div.editor", h("div", this.railBox()), this.main));
     this.drawReview();
     this.drawRail();
     this.drawCard();
@@ -206,14 +208,16 @@ export class Editor {
       m && !p.community && !dump ? btn("btn icon", "user-group", null, "Share", () => this.shareDialog()) : null,
       m && !dump ? btn("btn icon" + (p.published_at ? " purple" : ""), "bullhorn", null, p.published_at ? "Audience" : "Publish", () => this.publishDialog()) : null,
       p.published_at ? h("span.pill.sm", { title: "Published" }, icon("lock"), publishedOn(p)) : null,
-      p.published_at && p.contacts.length ? h("span.pill.sm", { title: "Discord" }, icon("comment"), p.contacts.join(", ")) : null,
+      p.published_at && p.contacts.length ? h("span.pill.sm", { title: "Discord" }, icon("discord"), p.contacts.join(", ")) : null,
       review,
+      review ? btn("btn icon", "paste", null, "Import feedback", () => this.importFeedback()) : null,
       pending ? hint(btn("btn icon purple" + (this.walk ? " solid" : ""), "forward", String(pending), "Go through all AI suggestions", () => this.toggleWalk()), "walk") : null,
       this.editable && m && !dump ? hint(btn("btn icon", "arrow-down-wide-short", null, "Sort", () => this.sortDialog()), "sort") : null,
       this.editable && !dump ? btn("btn icon", "hand", null, "Rate neg-bait", () => this.rateNegbait()) : null,
       m && !p.community && !dump ? btn("btn icon", "clone", null, "Duplicate template", () => this.template()) : null,
       this.editable && !bin ? btn("btn icon", "file-import", null, "Import", async () => (await import("./importer.js")).importDialog({ packetId: p.id, onDone: () => this.reloadAll() })) : null,
       btn("btn icon", "download", null, "Export", async () => (await import("./exportdlg.js")).exportDialog([p], this.dirty())),
+      btn("btn icon", "chart-simple", null, "Statistics", () => this.statsDialog()),
       m && !p.published_at && !dump ? btn("btn icon", "trash", null, "Delete packet", () => this.deletePacket()) : null,
       h("span.grow"),
       this.editable ? this.discardBtn : null,
@@ -241,6 +245,7 @@ export class Editor {
   }
 
   status() {
+    this.noteChange();
     const d = this.dirty();
     if (this.saveBtn) this.saveBtn.disabled = this.saveBtn._want = !d;
     if (this.unsaved) this.unsaved.hidden = !d;
@@ -249,16 +254,47 @@ export class Editor {
 
   // ------------------------------------------------------------------ rail
   railBox() {
+    this.drawerBox();
     const bin = this.p.kind === "deleted", dump = this.p.kind === "dump" || bin;
     const foot = this.editable ? h("div.foot",
       bin ? null : btn("btn sm", null, "+TU", "Add toss-up", () => this.add(["TOSS-UP"])),
       bin ? null : btn("btn sm", null, "+B", "Add bonus", () => this.add(["BONUS"])),
       dump ? null : btn("btn sm", null, "+TU/B", "Add pair", () => this.add(["TOSS-UP", "BONUS"])),
       h("span.grow"),
-      btn("btn sm icon", "right-left", null, "Move", () => { const ids = this.selection(); if (ids.length) this.moveDialog(ids); }),
+      this.drawerToggle,
       this.p.kind === "dump" || this.p.community || !this.p.id ? null : btn("btn sm icon", "box-archive", null, "Move to Dump", () => this.toDump()),
       btn("btn sm icon", "trash", null, "Delete", () => this.deleteSelected())) : null;
-    return h("div.rail", this.rail, foot);
+    // the packets to drag questions into open inside the rail, above its foot, so the toggle never scrolls away
+    // select mode (a long press on a touchscreen): how many are picked, and a way out
+    this.selBar = h("div.selbar", { hidden: true });
+    return h("div.rail", this.selBar, this.rail, this.drawer, foot);
+  }
+
+  /** Touchscreens: a long press on a question in the rail turns on select mode (taps then pick questions, a hold drags
+   *  them), instead of selecting text. */
+  watchLongPress() {
+    const rail = this.rail;
+    if (rail._lp) return;
+    rail._lp = true;
+    let timer = null, start = null;
+    rail.addEventListener("pointerdown", (e) => {
+      if (e.pointerType !== "touch") return;
+      const li = e.target.closest("li[data-id]");
+      if (!li) return;
+      start = [e.clientX, e.clientY];
+      timer = setTimeout(() => {
+        timer = null;
+        this.selMode = true; this.longPressed = true;
+        this.sel.add(li.dataset.id);
+        navigator.vibrate?.(20);
+        this.drawRail();
+      }, 500);
+    });
+    const stop = () => { clearTimeout(timer); timer = null; };
+    rail.addEventListener("pointermove", (e) => { if (timer && start && Math.hypot(e.clientX - start[0], e.clientY - start[1]) > 8) stop(); });
+    rail.addEventListener("pointerup", stop);
+    rail.addEventListener("pointercancel", stop);
+    rail.addEventListener("contextmenu", (e) => { if (e.pointerType === "touch" || this.selMode) e.preventDefault(); });
   }
 
   /** Out of this packet into the school's Dump packet (kept, unordered). */
@@ -281,8 +317,8 @@ export class Editor {
   drawerBox() {
     if (!this.editable) return null;
     this.drawer = h("div.drawer", { hidden: true });
-    this.drawerToggle = btn("btn sm", "layer-group", "Move", "Move", () => this.showDrawer(this.drawer.hidden));
-    return h("div", { style: { marginTop: "8px" } }, this.drawerToggle, this.drawer);
+    this.drawerToggle = btn("btn sm icon", "layer-group", null, "Move", () => this.showDrawer(this.drawer.hidden));
+    return this.drawer;
   }
 
   async showDrawer(on) {
@@ -300,7 +336,8 @@ export class Editor {
   async fillDrawer() {
     const targets = await this.targets();
     this.drawer.dataset.filled = "1";
-    clear(this.drawer, targets.map((t) => {
+    clear(this.drawer, btn("btn sm", "arrow-right-to-bracket", "Move to", null, () => { const ids = this.selection(); if (ids.length) this.moveDialog(ids); }),
+      targets.map((t) => {
       const zone = h("ul.target", { "data-id": t.id, title: t.school_name }, t.name);
       sortable(zone, { group: { name: "q", pull: false, put: true }, onAdd: (ev) => { ev.item.remove(); if (this.dragCancel) return; this.moveTo(t.id, this.dragIds(ev.item.dataset.id), t.name); } });
       return zone;
@@ -358,13 +395,23 @@ export class Editor {
     const nums = numbers(this.qs);
     const pend = new Set(this.pendingIds());
     const auto = new Set((this.rv()?.result.applied || []).map((a) => a.qid));
+    if (this.selBar) {
+      if (this.selMode && !this.sel.size) this.selMode = false;
+      this.selBar.hidden = !this.selMode;
+      clear(this.selBar, this.selMode ? [h("span.pill.sm", { title: `${this.sel.size} questions` }, icon("check-double"), " ", this.sel.size), h("span.grow"),
+        btn("btn sm icon", "xmark", null, "Done", () => { this.selMode = false; this.sel.clear(); this.drawRail(); })] : null);
+    }
     if (!this.qs.length) { clear(this.rail, h("li.empty-rail", { style: { display: "block" } }, "No questions yet")); return; }
     clear(this.rail, this.qs.map((q, i) => {
       const badge = this.advice ? this.badge(q) : h("span");
       // unsaved changes: an amber dot inside the status circle
       if (this.isDirty(q) && !(q._conflict || q._locked)) { badge.classList.add("dirty"); if (badge.textContent) badge.classList.add("marked"); badge.append(h("span.dot")); badge.title = "Unsaved"; }
       return h("li" + (q.type === "BONUS" ? ".bonus" : "") + (q.id === this.cur ? ".on" : "") + (this.sel.has(q.id) ? ".sel" : "") ,
-        { "data-id": q.id, onclick: (e) => this.pick(q.id, e),
+        { "data-id": q.id, onclick: (e) => {
+          if (this.longPressed) { this.longPressed = false; return; }   // the click that ends a long press
+          if (this.selMode) { this.sel.has(q.id) ? this.sel.delete(q.id) : this.sel.add(q.id); if (!this.sel.size) this.selMode = false; this.drawRail(); return; }
+          this.pick(q.id, e);
+        },
           // right-click: the question's menu, with Delete
           oncontextmenu: (e) => {
             e.preventDefault();
@@ -380,15 +427,21 @@ export class Editor {
           // a packet-order problem: a red star with the problem as its tooltip; a click offers fixes
           probs[i] ? h("button.star", { type: "button", title: probs[i].map((p) => p.text).join("\n"),
             onclick: (e) => { e.stopPropagation(); this.orderPop(e.currentTarget, probs[i]); } }, icon("star")) : null),
-        q.stem.trim() ? h("span.snip", pend.has(q.id) ? icon("bolt") : null, auto.has(q.id) ? h("span", { title: "AI-edited" }, icon("robot")) : null, q.stem.replace(/\$([A-Za-z])\$/g, "$1").replace(/\$[^$]*\$/g, "…").slice(0, 60)) : h("span.snip.empty"),
+        h("span.snipwrap",
+          // the subject's letter (Energy is N; a custom subject's first letter in lowercase), not in the Dump (it shows the name)
+          dump ? null : h("span.cat", { title: q.subject + (q.subcategory ? `: ${q.subcategory}` : "") }, catLetter(q.subject)),
+          q.stem.trim() ? h("span.snip", pend.has(q.id) ? icon("bolt") : null, auto.has(q.id) && this.walk ? h("span.robot", { title: "AI-edited" }, icon("robot")) : null, q.stem.replace(/\$([A-Za-z])\$/g, "$1").replace(/\$[^$]*\$/g, "…").slice(0, 60)) : h("span.snip.empty")),
         badge,
         q._conflict || q._locked ? h("span", { title: "Problem", style: { color: "var(--red)" } }, icon("circle-exclamation"))
           : h("span"));
     }));
     if (this.editable && window.Sortable && this.sortable?.el !== this.rail) {
       this.sortable?.destroy();
+      this.watchLongPress();
       this.sortable = sortable(this.rail, {
         group: { name: "q", pull: true, put: false }, filter: ".empty-rail",
+        // on a touchscreen a drag needs a hold (a swipe scrolls); a long press first turns on select mode
+        delay: 600, delayOnTouchOnly: true, touchStartThreshold: 8,
         onStart: (ev) => {
           this.dragCancel = false;
           // several selected questions travel as one stack: the others fold into the dragged one, which shows how many
@@ -459,8 +512,78 @@ export class Editor {
 
   /** Clear a question's AI feedback and suggestions; its verdict (and neg-bait, round) stay. */
   async clearAI(q) {
-    try { const r = await api.post(`/api/questions/${q.id}/clear-ai`); q.check = r.check; q._live = null; q._checked = null; this.drawAI(q); this.drawRail(); }
-    catch (e) { fail(e); }
+    try {
+      const old = q.check;
+      const r = await api.post(`/api/questions/${q.id}/clear-ai`); q.check = r.check; q._live = null; q._checked = null; this.drawAI(q); this.drawRail();
+      // Ctrl+Z brings it back (the server kept what it erased for a while)
+      this.pushServerStep(async () => { q.check = (await api.post(`/api/questions/${q.id}/restore-ai`)).check || old; this.drawAI(q); this.drawRail(); });
+    } catch (e) { fail(e); }
+  }
+
+  // ------------------------------------------------------------------ Ctrl+Z
+  // The page keeps the last 60 states of the packet (its questions' fields and order), kept in this browser only: any
+  // change (typing, a click, a sort, an accepted suggestion) is a step, a run of typing within a second one step.
+  // Things done on the server (closing an AI check, deleting questions) are steps that call the server back.
+  undoState() {
+    for (const q of this.qs) (this.qcache ||= new Map()).set(q.id, q);
+    return JSON.stringify(this.qs.map((q) => [q.id, ...FIELDS_UNDO.map((k) => q[k] ?? null)]));
+  }
+
+  /** After a change: the state before it becomes a step (a fresh load or a reload just becomes the starting point). */
+  noteChange(own = false, reset = false) {
+    if (this.undoing || !this.qs) return;
+    const now = this.undoState();
+    if (reset || this.lastState == null) { this.lastState = now; if (reset) { this.hist = []; this.redo = []; } return; }
+    if (now === this.lastState) return;
+    const t = Date.now(), typing = document.activeElement?.closest?.(".qcard textarea, .qcard input");
+    this.hist ||= [];
+    if (own || !(typing && t - (this.lastStep || 0) < 1000 && this.hist.length)) {
+      this.hist.push({ state: this.lastState });
+      if (this.hist.length > 60) this.hist.shift();
+      this.redo = [];
+    }
+    this.lastStep = t;
+    this.lastState = now;
+  }
+
+  pushServerStep(undo) {
+    this.noteChange();
+    (this.hist ||= []).push({ server: undo });
+    this.redo = [];
+  }
+
+  undoStep() {
+    const step = this.hist?.pop();
+    if (!step) return;
+    if (step.server) { step.server().catch((e) => fail(e)); return; }
+    (this.redo ||= []).push({ state: this.undoState() });
+    this.applyState(step.state);
+  }
+
+  redoStep() {
+    const step = this.redo?.pop();
+    if (!step) return;
+    (this.hist ||= []).push({ state: this.undoState() });
+    this.applyState(step.state);
+  }
+
+  /** Puts the packet back as it was in a step: fields and order; a saved question since deleted comes back (Save restores it). */
+  applyState(str) {
+    const focus = document.activeElement?.dataset?.path;
+    this.undoing = true;
+    try {
+      const rows = JSON.parse(str), here = new Set(this.qs.map((q) => q.id));
+      this.qs = rows.map(([id, ...vals]) => {
+        const q = this.qcache.get(id);
+        FIELDS_UNDO.forEach((k, i) => (q[k] = structuredClone(vals[i])));
+        if (!here.has(id) && q.version != null) { q._restore = { author_id: q.author?.id || null, contributors: (q.contributors || []).map((c) => c.id) }; q.version = null; }
+        return q;
+      });
+      if (!this.qs.some((q) => q.id === this.cur)) this.cur = this.qs[0]?.id || null;
+      this.lastState = str;
+    } finally { this.undoing = false; }
+    this.drawRail(); this.drawCard(); this.status();
+    if (focus) this.cardEl?.querySelector(`[data-path='${focus}']`)?.focus();
   }
 
   /** The fixes for a packet-order problem: change a subject, add the missing question, or ignore it (once, or every
@@ -586,7 +709,7 @@ export class Editor {
   drawCard() {
     const q = this.q();
     if (!q) { clear(this.main); return; }
-    const card = h("div.qcard." + (q.type === "TOSS-UP" ? "tu" : "b") + (this.locked(q) ? ".locked" : ""));
+    const card = h("div.qcard." + (q.type === "TOSS-UP" ? "tu" : "b") + (this.locked(q) ? ".locked" : "") + (this.streams[q.id] ? ".streaming" : ""));
     this.cardEl = card;
     const ro = !this.editable || q._locked;
     const wrap = (...k) => h("div.editable", ...k);
@@ -627,7 +750,11 @@ export class Editor {
         this.editable ? this.checkButton(q) : null),
       this.aiBox = h("div"),
       this.reviewPills(q)].forEach((k) => k && card.append(k));
-    if (ro) card.querySelectorAll(".editable input, .editable textarea, .editable button, .editable select").forEach((x) => (x.disabled = true));
+    // read-only: text stays selectable and scrollable (readOnly), controls are disabled
+    if (ro) card.querySelectorAll(".editable input, .editable textarea, .editable button, .editable select").forEach((x) => {
+      if (x.tagName === "TEXTAREA" || (x.tagName === "INPUT" && !["checkbox", "radio", "button", "file", "color"].includes(x.type))) x.readOnly = true;
+      else x.disabled = true;
+    });
     clear(this.main, card);
     this.drawAI(q);
     this.refresh();
@@ -663,7 +790,6 @@ export class Editor {
     el.addEventListener("focus", () => (this.lastField = el));
     el.addEventListener("keydown", (e) => this.textKeys(e, el));
     el.addEventListener("input", () => {
-      this.undoFresh = false;   // typing since: Ctrl+Z is the field's own again
       const { text, removed } = convertText(el.value);
       if (removed) this.removedFlag.add(this.cur);
       if (text !== el.value) {
@@ -784,8 +910,10 @@ export class Editor {
     // Enter makes a new item in lists; in notes (no onEnter) it is a line break
     const ta = h("textarea.box.itembox", { rows: 1, value, placeholder, style: placeholder ? { width: "100%" } : null,
       onkeydown: (e) => { if (e.key === "Enter" && onEnter) { e.preventDefault(); onEnter(e); } } });
-    const grow = () => { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + 2 + "px"; };
+    // hidden (a notes panel not open yet) it has no height to measure: keep the CSS height (one line) until shown
+    const grow = () => { if (!ta.offsetParent) { ta.style.height = ""; return; } ta.style.height = "auto"; ta.style.height = ta.scrollHeight + 2 + "px"; };
     ta.addEventListener("input", grow);
+    ta.addEventListener("focus", grow);
     requestAnimationFrame(grow);
     return ta;
   }
@@ -941,7 +1069,7 @@ export class Editor {
     const bar = h("div.row.extras");
     const panels = h("div.col.panels");
     const toggle = (ic, title, filled, panel, cls = "") => {
-      const b = h("button.btn.icon.flat" + cls, { type: "button", title, onclick: () => { panel.hidden = !panel.hidden; if (!panel.hidden) panel.querySelector("input")?.focus(); } },
+      const b = h("button.btn.icon.flat" + cls, { type: "button", title, onclick: () => { panel.hidden = !panel.hidden; if (!panel.hidden) (panel.querySelector("input") || panel.querySelector("textarea"))?.focus(); } },
         icon(ic, filled ? "solid" : "regular"));
       panel.hidden = !filled;
       return b;
@@ -1006,7 +1134,13 @@ export class Editor {
     const area = h("div.drop", { title: "Image" });
     const show = async () => {
       if (q.image) {
-        try { clear(area, h("img", { src: await imageURL(q.image), alt: "" })); } catch { clear(area, icon("image")); }
+        // a spinner in the middle until the picture has arrived and decoded
+        clear(area, h("span.bigspin", icon("spinner")));
+        try {
+          const img = h("img", { src: await imageURL(q.image), alt: "" });
+          await img.decode().catch(() => {});
+          clear(area, img);
+        } catch { clear(area, icon("image")); }
       } else clear(area, icon("image"), icon("upload"));
     };
     const old = q.image;
@@ -1045,7 +1179,13 @@ export class Editor {
       q.author ? (state.me.person?.role === "captain" && this.p.authors && this.editable && q.version != null
         ? h("button.pill.sm", { type: "button", title: "Author", onclick: (e) => this.authorPop(e.currentTarget, q) }, icon("pen-nib"), q.author.name)
         : h("span.pill.sm", { title: "Author" }, icon("pen-nib"), q.author.name)) : null,
-      (q.contributors || []).map((c) => h("span.pill.sm.ghost", { title: "Contributor" }, c.name)));
+      (q.contributors || []).map((c) => h("span.pill.sm.ghost", { title: "Contributor" }, c.name,
+        // captains can take a contributor off
+        state.me.person?.role === "captain" && this.editable && q.version != null
+          ? h("button.btn.flat.sm", { type: "button", title: "Remove", onclick: async () => {
+            try { q.contributors = (await api.put(`/api/questions/${q.id}/author`, { remove_contributor: c.id })).contributors; this.drawCard(); savedLater(); }
+            catch (e) { fail(e); }
+          } }, "×") : null)));
   }
 
   moreMenu(anchor, q, withDelete = false, ids = null) {
@@ -1185,7 +1325,11 @@ export class Editor {
   authorPop(anchor, q) {
     popover(anchor, picker("Author", () => this.p.authors.map((a) => ({ key: a.id, label: a.username, icon: "user" })), async (o) => {
       closePop();
-      try { await api.put(`/api/questions/${q.id}/author`, { person_id: o.key }); q.author = { id: o.key, name: o.label }; this.drawCard(); } catch (e) { fail(e); }
+      try {
+        const r = await api.put(`/api/questions/${q.id}/author`, { person_id: o.key });
+        q.author = { id: o.key, name: o.label }; q.contributors = r.contributors || q.contributors;
+        this.drawCard(); savedLater();
+      } catch (e) { fail(e); }
     }, q.author?.id ?? null));
   }
 
@@ -1318,9 +1462,7 @@ export class Editor {
 
   applyLint(q, it) {
     if (!this.editable || q._locked) return;
-    (this.undo ||= []).push({ id: q.id, before: structuredClone(Object.fromEntries(FIELDS_UNDO.map((k) => [k, q[k]]))) });
-    if (this.undo.length > 30) this.undo.shift();
-    this.undoFresh = true;
+    this.noteChange(true);   // a fix is its own step for Ctrl+Z
     if (it.apply) { it.apply(it.path.length > 1 ? get(q, it.path.slice(0, -1)) : q); this.changed(true); this.drawCard(); return; }
     const el = this.cardEl.querySelector(`[data-path='${JSON.stringify(it.path)}']`);
     if (it.guide !== undefined && el) {
@@ -1719,7 +1861,8 @@ export class Editor {
         originals ? btn("btn sm", "download", "Download original packet", null, async () => {
           try { const { blob, name } = await fetchFile(`/api/reviews/${r.id}/originals`, undefined, "GET"); download(blob, name); } catch (e) { fail(e); }
         }) : null,
-        res.model ? h("button.pill.sm.ghost.mono", { type: "button", title: r.at ? `Prompt (${ptTime(r.at)})` : "Prompt", onclick: () => this.showPrompt(`/api/reviews/${r.id}/prompt`) }, res.model, " ", icon("robot")) : null,
+        res.model === "external" ? h("span.pill.sm.ghost", { title: "Import feedback" }, icon("paste")) :
+          res.model ? h("button.pill.sm.ghost.mono", { type: "button", title: r.at ? `Prompt (${ptTime(r.at)})` : "Prompt", onclick: () => this.showPrompt(`/api/reviews/${r.id}/prompt`) }, res.model, " ", icon("robot")) : null,
         // closes the review for everyone who can edit (it can always be run again); others just hide it
         btn("btn icon flat sm", "xmark", null, "Close", async () => {
           if (this.editable && typeof r.id === "number") {
@@ -1732,6 +1875,62 @@ export class Editor {
       (res.cannot || []).map((c) => h("div.line", icon("hand"), c.ref && res.refs?.[c.ref] ? refPill(res.refs[c.ref]) : null, h("span", { html: renderText(c.note || "") })))));
   }
 
+  /** Feedback from a packet review run in any AI chat (the review window's copied prompt): pasted here, it shows like a
+   *  review, everything as a suggestion. */
+  importFeedback() {
+    const ta = h("textarea.box", { rows: 10, placeholder: "Paste", style: { width: "100%" } });
+    const go = btn("btn solid icon", "check", null, "Import feedback", async () => {
+      if (!ta.value.trim()) { shake(go, ta); return; }
+      try {
+        await api.post(`/api/packets/${this.p.id}/review/import`, { text: ta.value, settings: reviewSettings() });
+        d.close();
+        const p = await api.get(`/api/packets/${this.p.id}`);
+        this.p.review = p.review;
+        if ((p.review?.result?.suggestions || []).some((x) => x.status === "pending")) this.walk = true;
+        this.draw();
+      } catch (e) {
+        if (e.detail?.json_error) { const j = e.detail.json_error; message("Couldn't parse", { kind: "bad", extra: h("div.col", h("span", h("b", `JSON ${j.line}:${j.col}`), " ", j.why), h("pre.raw", j.near)) }); }
+        else fail(e);
+      }
+    });
+    const d = dialog({ class: "wide" }, h("div.row", h("h2", { style: { margin: 0 } }, icon("paste")), h("span.grow"),
+      btn("btn icon", "robot", null, "Copy AI prompt", async () => {
+        try { await copyText((await api.post("/api/prompt", { kind: "review", packet_id: this.p.id, settings: reviewSettings() })).text); } catch (e) { fail(e); }
+      })),
+    ta, h("div.actions", btn("btn icon", "xmark", null, "Cancel", () => d.close()), go));
+    setTimeout(() => ta.focus(), 0);
+  }
+
+  /** The packet in numbers: each subject's questions (and blanks) by subcategory, the top three writers, when it was made. */
+  statsDialog() {
+    const qs = this.qs, by = {};
+    for (const q of qs) {
+      const s = (by[q.subject] ||= { n: 0, blank: 0, subs: {} });
+      s.n++;
+      if (!hasContent(q)) { s.blank++; continue; }
+      const k = q.subcategory || "–";
+      s.subs[k] = (s.subs[k] || 0) + 1;
+    }
+    const order = [...SUBJECTS.filter((x) => by[x]), ...Object.keys(by).filter((x) => !SUBJECTS.includes(x)).sort()];
+    const people = {};
+    for (const q of qs) {
+      if (!hasContent(q)) continue;
+      if (q.author?.name) people[q.author.name] = (people[q.author.name] || 0) + 1;
+    }
+    const top = Object.entries(people).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 3);
+    const d = dialog(h("div.row", h("h2", { style: { margin: 0 } }, icon("chart-simple"), " ", this.p.name), h("span.grow"),
+      btn("btn icon flat", "xmark", null, "Close", () => d.close())),
+    h("table.grid.stats", h("tbody", order.map((subj) => {
+      const s = by[subj];
+      return [h("tr.subj", h("td", h("b", subj)), h("td.n", { title: `${s.n} questions` }, h("b", s.n)),
+        h("td.n.soft", s.blank ? h("span", { title: `${s.blank} blank` }, icon("square", "regular"), " ", s.blank) : null)),
+      ...Object.entries(s.subs).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k, n]) =>
+        h("tr", h("td.indent.soft", k), h("td.n", n), h("td")))];
+    }))),
+    top.length ? h("div.row", icon("trophy"), top.map(([name, n], i) => h("span.pill.sm", { title: `${n} questions` }, h("b", `${i + 1}`), " ", name, " ", h("span.soft", n)))) : null,
+    this.p.created_at ? h("div.row.soft", icon("calendar"), " ", ptTime(this.p.created_at)) : null);
+  }
+
   /** A packet review's steps: while it runs (redrawn as it goes), or after it failed (with the error and its code). */
   reviewSteps(r) {
     const body = h("div");
@@ -1740,6 +1939,7 @@ export class Editor {
       const failed = cur.status === "failed", res = failed ? cur.result || {} : {};
       clear(body, aiSteps((failed ? res.progress : cur.progress) || {}, failed),
         failed ? h("div.row", h("span.pill.bad", errText({ code: res.error })), res.ref ? h("span.pill.sm.ghost.mono", { title: "Error code" }, res.ref) : null) : null);
+      if (cur.status === "done") { clearInterval(timer); d.close(); return; }   // finished: nothing more to watch
       if (cur.status !== "running") clearInterval(timer);
     };
     const timer = setInterval(() => { if (!d.open) clearInterval(timer); else show(); }, 1000);
@@ -1753,10 +1953,11 @@ export class Editor {
     if (!r || !this.advice) return null;
     const mine = r.result.suggestions.filter((x) => x.qid === q.id && x.status === "pending");
     const done = r.result.applied.filter((x) => x.qid === q.id);
-    if (!mine.length && !done.length) return null;
+    if (!mine.length && !(done.length && this.walk)) return null;
     return h("div.col.suggestions",
       mine.map((sg) => this.suggestionBox(sg)),
-      done.length ? h("div.row", done.map((a) => h("span.pill.sm.tint", { title: a.reason }, icon("bolt"), " ", a.kinds.map((k) => CAP_LABEL[k] || k).join(", ")))) : null);
+      // what it changed by itself: only while going through the suggestions (that walk is what takes these marks away)
+      done.length && this.walk ? h("div.row", done.map((a) => h("span.pill.sm.tint", { title: (a.reason || "").replace(/\.\s*$/, "") }, icon("bolt"), " ", a.kinds.map((k) => CAP_LABEL[k] || k).join(", ")))) : null);
   }
 
   /** One suggestion of the packet review, compared with the question as it is now: fields already changed to what it
@@ -1794,13 +1995,10 @@ export class Editor {
       }
       return [h("div.before", show(k, a)), h("div.after", show(k, b))];
     };
-    const off = new Set();
-    const rows = keys.map((k) => {
-      const row = h("div.diff" + (this.editable ? ".pickable" : ""), { title: this.editable && keys.length > 1 ? "Accept" : null,
-        onclick: this.editable && keys.length > 1 ? () => { off.has(k) ? off.delete(k) : off.add(k); row.classList.toggle("off", off.has(k)); } : null },
-      h("span.label", FIELD_LABEL[k] || k), ...pair(k));
-      return row;
-    });
+    // several rows: each can be accepted on its own (the others stay); ✓ at the top takes them all
+    const rows = keys.map((k) => h("div.diff" + (this.editable && keys.length > 1 ? ".rowpick" : ""),
+      h("span.label", FIELD_LABEL[k] || k), ...pair(k),
+      this.editable && keys.length > 1 ? btn("btn icon sm rowok", "check", null, "Accept", () => this.decide(sg, true, [k], true)) : null));
     // as text, for pasting anywhere: the reason, then each field's new value
     const asText = () => [sg.reason || "", ...keys.map((k) => `${(FIELD_LABEL[k] || k).toUpperCase()}: ${Array.isArray(sg.fields[k]) ? sg.fields[k].map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join("; ") : sg.fields[k]}`)].filter(Boolean).join("\n");
     return h("div.suggestion",
@@ -1808,20 +2006,20 @@ export class Editor {
         btn("btn icon flat sm", "copy", null, "Copy", () => copyText(asText())),
         this.editable && like > 1 ? btn("btn sm", "check-double", "Accept all like this", null, () => this.acceptLike(sg)) : null,
         this.editable ? btn("btn icon sm", "xmark", null, "Reject", () => this.decide(sg, false)) : null,
-        this.editable ? btn("btn icon sm solid", "check", null, "Accept", () => this.decide(sg, true, keys.filter((k) => !off.has(k)))) : null),
+        this.editable ? btn("btn icon sm solid", "check", null, "Accept", () => this.decide(sg, true, keys)) : null),
       sg.reason ? h("div.soft", { html: renderText(sg.reason) }) : null,
       rows);
   }
 
   /** Accept (all its fields, or only `keys`) or reject a suggestion (anyone who can edit the packet); the changed
    *  question reloads from the server.  The values shown as current go along, so a change made meanwhile is caught. */
-  async decide(it, accept, keys = null) {
+  async decide(it, accept, keys = null, keepRest = false) {
     const q = it.qid ? this.qs.find((x) => x.id === it.qid) : null;
     if ((q && this.isDirty(q)) || (!it.qid && accept && this.dirty())) { toast("Save first", "warn"); return; }
     if (accept && keys && !keys.length) { this.decide(it, false); return; }
     try {
       const body = { accept };
-      if (accept && q) { body.fields = keys || Object.keys(it.fields); body.seen = Object.fromEntries(body.fields.map((k) => [k, q[k]])); }
+      if (accept && q) { body.fields = keys || Object.keys(it.fields); body.seen = Object.fromEntries(body.fields.map((k) => [k, q[k]])); body.keep_rest = keepRest; }
       const r = await api.post(`/api/reviews/${this.p.review.id}/suggestions/${it.id}`, body);
       this.p.review.result = r.result;
       if (accept && it.qid) await this.refetch([it.qid]);
@@ -1912,6 +2110,7 @@ export class Editor {
         if (p.review?.status === "running") { this.p.review = p.review; this.drawReview(); this.pollReview(); return; }
         // the review may have changed questions: take the saved versions of every question without local edits
         this.p.review = p.review;
+        if (p.review?.status === "done" && (p.review.result?.suggestions || []).some((x) => x.status === "pending")) this.walk = true;   // go through what it found (and what it changed) right away
         Object.assign(this.p, { difficulty: p.difficulty });
         const dirty = new Set(this.qs.filter((q) => this.isDirty(q)).map((q) => q.id));
         const keep = this.qs.filter((q) => dirty.has(q.id));
@@ -1933,13 +2132,14 @@ export class Editor {
     const saved = JSON.parse(localStorage.getItem("share.sort") || "null") || {};
     const old = saved.fill;   // one "Fill gaps with blanks" before December 2026: now two switches, both on by default
     const s = { seq: saved.seq || [...SUBJECTS], random: !!saved.random, complete: saved.complete ?? old ?? true, gaps: saved.gaps ?? old ?? true,
-      drop: !!saved.drop, shuffle: !!saved.shuffle, keepPairs: !!saved.keepPairs, pairs: "" };
+      drop: !!saved.drop, shuffle: !!saved.shuffle, keepPairs: !!saved.keepPairs, scatter: !!saved.scatter, pairs: "" };
     const source = list || this.qs;
-    const havePairs = source.filter((q) => q.type === "TOSS-UP").length;
     const blank = (type, subject) => { const q = emptyQuestion(type, subject); q._orig = null; q._checked = null; q.contributors = []; return q; };
     let result = [];
     const compute = () => {
-      let qs = sortQuestions([...source], { ...s }, blank);
+      let qs = sortQuestions([...source], { ...s, scatter: s.scatter && s.gaps }, blank);
+      // the floor for the number of pairs: what these choices make before any blank pairs are added to reach it
+      const nominal = qs.filter((q) => q.type === "TOSS-UP").length;
       // up to the number of pairs asked for: blank pairs that carry on the sequence (in random places when random)
       const want = Math.min(200, Number(s.pairs) || 0);
       let have = qs.filter((q) => q.type === "TOSS-UP").length;
@@ -1949,7 +2149,7 @@ export class Editor {
         if (s.random) { const at = Math.floor(Math.random() * (qs.length / 2 + 1)) * 2; qs.splice(Math.min(at, qs.length), 0, ...pair); } else qs.push(...pair);
         have++;
       }
-      pairsBox.classList.toggle("bad", !!want && want < havePairs);   // fewer than the packet already has
+      pairsBox.classList.toggle("bad", !!want && want < nominal);   // fewer than the sort makes anyway
       result = qs;
       drawPreview();
     };
@@ -1970,13 +2170,16 @@ export class Editor {
         const d = b.blank - (before[subj]?.blank || 0);
         return h("span.pill.sm", { title: `${b.n} questions` }, SHORT[subj] || subj, " ", h("b", b.n),
           b.blank ? h("span.soft", { title: `${b.blank} blank` }, " ", icon("square", "regular"), " ", b.blank) : null,
-          d ? h("span" + (d > 0 ? ".up" : ".down"), { title: d > 0 ? `Created ${d}` : `Removed ${-d}` }, ` (${d > 0 ? "+" : "−"}${Math.abs(d)})`) : null);
+          d ? h("span" + (d > 0 ? ".up" : ".down"), { title: d > 0 ? `Created ${d} blank${d > 1 ? "s" : ""}` : `Removed ${-d} blank${d < -1 ? "s" : ""}` }, ` (${d > 0 ? "+" : "−"}${Math.abs(d)})`) : null);
       }));
     };
     const strip = subjectStrip(s.seq, (v) => { s.seq = v; compute(); });
     const dice = btn("btn icon sm", "dice", null, "Shuffle again", () => compute());
     const showDice = () => { dice.hidden = !(s.random || s.shuffle); keep.hidden = !s.shuffle; };
     const keep = toggle(null, "link", s.keepPairs, (v) => { s.keepPairs = v; compute(); }, "Keep pairs");
+    // with gaps filled: each subject's questions spread over the rounds instead of all first
+    const scatter = toggle(null, "table-cells", s.scatter, (v) => { s.scatter = v; compute(); }, "Scatter");
+    scatter.hidden = !s.gaps;
     const pairsBox = h("input.box.mono", { type: "number", min: 0, value: s.pairs, style: { width: "6em" }, oninput: (e) => { s.pairs = e.target.value; compute(); } });
     const d = dialog({ class: "roomy" }, h("h2", icon("arrow-down-wide-short")),
       h("div.col",
@@ -1985,7 +2188,8 @@ export class Editor {
         toggle(null, "dice", s.shuffle, (v) => { s.shuffle = v; showDice(); compute(); }, "Shuffle"), keep, dice),
         strip,
         h("div.row", toggle(null, "puzzle-piece", s.complete, (v) => { s.complete = v; compute(); }, "Complete pairs with blank questions"),
-          toggle(null, "square-plus", s.gaps, (v) => { s.gaps = v; compute(); }, "Fill gaps with blank pairs"),
+          toggle(null, "square-plus", s.gaps, (v) => { s.gaps = v; scatter.hidden = !v; compute(); }, "Fill gaps with blank pairs"),
+          scatter,
           toggle(null, "eraser", s.drop, (v) => { s.drop = v; compute(); }, "Delete blank questions")),
         h("label.row", pairsBox, h("span.soft", "Pairs")),
         summary, preview),
@@ -2145,13 +2349,10 @@ export class Editor {
     if (!document.body.contains(this.panel)) return;
     const typing = e.target.closest?.("input, textarea, select, [contenteditable]");
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); this.save(); }
-    // Ctrl+Z right after a lint fix (before any typing) takes the fix back
-    else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z" && this.undo?.length && this.undoFresh) {
+    // Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z): this page's own history of the packet (not inside a window)
+    else if ((e.ctrlKey || e.metaKey) && ["z", "y"].includes(e.key.toLowerCase()) && !document.querySelector("dialog[open]") && this.editable) {
       e.preventDefault();
-      const u = this.undo.pop();
-      const q = this.qs.find((x) => x.id === u.id);
-      if (q) { Object.assign(q, structuredClone(u.before)); this.changed(true); this.drawCard(); }
-      this.undoFresh = this.undo.length > 0;
+      if (e.key.toLowerCase() === "y" || e.shiftKey) this.redoStep(); else this.undoStep();
     }
     else if (e.key === "Escape" && this.sel.size && !typing && !document.querySelector("dialog[open]")) {
       e.preventDefault(); this.sel.clear(); this.drawRail();
@@ -2168,7 +2369,7 @@ export class Editor {
   }
 }
 
-const FIELDS_UNDO = ["type", "subject", "subcategory", "kind", "stem", "options", "answer", "answer_text", "accept", "reject", "notes", "parts", "dismissed"];
+const FIELDS_UNDO = ["type", "subject", "subcategory", "kind", "stem", "options", "answer", "answer_text", "accept", "reject", "notes", "image", "parts", "dismissed"];
 
 function remap(answer, fn, order, n) {
   if (answer === "ALL" || answer === "NONE" || !answer) {
@@ -2231,6 +2432,12 @@ export function unfinished(q) {
 }
 
 const esc = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+/** A subject as one letter for the rail: B, C, E, P, M, N (Energy); another subject's first letter in lowercase. */
+export function catLetter(subject) {
+  const six = { Biology: "B", Chemistry: "C", "Earth and Space": "E", Physics: "P", Mathematics: "M", Energy: "N" };
+  return six[subject] || (subject || "").trim().charAt(0).toLowerCase();
+}
 
 /** Word-level diff of two texts as [before html, after html] with the changed words marked, or null when most of the
  *  text changed (then the whole old and new texts read better).  Math ($...$) counts as one word, so `render`

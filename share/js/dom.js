@@ -114,7 +114,8 @@ export async function copyText(text, detail = null) {
   catch { message("Failed", { kind: "bad" }); }
 }
 
-export const icon = (name, style = "solid") => h(`i.fa-${style}.fa-${name}`, { "aria-hidden": "true" });
+const BRANDS = new Set(["discord"]);   // brand icons (Font Awesome's brands font), whatever style is asked for
+export const icon = (name, style = "solid") => h(`i.fa-${BRANDS.has(name) ? "brands" : style}.fa-${name}`, { "aria-hidden": "true" });
 /** Offline: Wi-Fi with a line through it. */
 export const offIcon = () => h("span.officon", { "aria-hidden": "true" }, icon("wifi"), icon("slash"));
 
@@ -182,19 +183,21 @@ export function tagEditor(cur, all, { prefix = "#", ic = "hashtag", onAdd, onRem
   box.redraw = draw;
   return box;
 }
-/** The steps of an AI job (finding a model, generating, parsing), the models that were busy, retries left and, while it
- *  generates, how many questions it has done ("12", or "12/48" when the total is known).  `failed`: it stopped at its step. */
+/** An AI job as a timeline that only moves forward: each AI that was busy or failed (with its key and why), then what is
+ *  happening now (finding an AI, generating with how many questions written, "12" or "12/48", or reading the reply).
+ *  `failed`: it stopped at its last step. */
 export function aiSteps(p = {}, failed = false) {
-  const steps = [["finding", "Finding AI"], ["generating", "Generating"], ["parsing", "Parsing response"]];
-  const at = Math.max(0, steps.findIndex(([k]) => k === (p.step || "finding")));
+  const now = (ic) => (failed ? icon("xmark") : ic || h("span.pulse.ai"));
+  const model = (m) => (m ? h("span.pill.sm.ghost.mono", m.replace(/^.*\//, "")) : null);
   const count = p.done ? h("span.pill.sm", { title: `${p.done} questions` }, icon("layer-group"), " ", p.total ? `${p.done}/${p.total}` : String(p.done)) : null;
-  return h("div.col",
-    h("table.steps", h("tbody", steps.map(([k, t], i) => h("tr.step" + (i < at ? ".done" : i === at ? ".now" : ""),
-      h("td.ic", i < at ? icon("check") : i === at ? (failed ? icon("xmark") : h("span.pulse.ai")) : icon("circle", "regular")), h("td", t),
-      h("td", h("span.row", i === at && p.model && k !== "finding" ? h("span.pill.sm.ghost.mono", p.model.replace(/^.*\//, "")) : null,
-        k === "generating" && i <= at ? count : null)))))),
-    h("div.col.soft.tried", (p.tried || []).map((t) => h("div.row", icon("xmark"), h("span.mono", t.model.replace(/^.*\//, "")), t.key ? h("span", `#${t.key}`) : null, t.why ? h("span", t.why) : null)),
-      p.retries_left != null ? h("div", `${p.retries_left} retries left`) : null));
+  const row = (cls, ic, text, ...extra) => h("tr.step" + cls, h("td.ic", ic), h("td", text), h("td", h("span.row", ...extra)));
+  const rows = (p.tried || []).map((t) => row(".done", icon("xmark"), h("span.mono", t.model.replace(/^.*\//, "")), t.key ? h("span", `#${t.key}`) : null, t.why ? h("span.pill.sm.bad", t.why) : null));
+  const left = p.retries_left != null ? h("span.soft", p.retries_left === 1 ? "1 retry left" : `${p.retries_left} retries left`) : null;
+  const step = p.step || "finding";
+  if (step === "finding") rows.push(row(".now", now(), "Finding AI", left));
+  else if (step === "generating") rows.push(row(".now", now(), "Generating", model(p.model), count));
+  else rows.push(row(".done", icon("check"), "Generating", model(p.model), count), row(".now", now(), "Parsing response"));
+  return h("div.col", h("table.steps", h("tbody", rows)));
 }
 
 let contact = "";   // the admin's Discord (admin settings), for errors that need a person

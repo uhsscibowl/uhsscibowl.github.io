@@ -567,14 +567,26 @@ def answer_items(x):
     return "; ".join(out) or None
 
 
+def scrub_feedback(fb):
+    """Drop sentences about the format of an IDENTIFY/ORDER answer or the site's copy of its items, which the site writes
+    itself (models comment on them anyway: "Remove the bracketed list after the answer ...")."""
+    bad = re.compile(r"(bracket|selected_items|selected items|answer_items).{0,80}answer|answer.{0,80}(bracket|selected_items|answer_items)", re.I)
+    paras = []
+    for para in re.split(r"\n\s*\n", fb or ""):
+        keep = [x for x in re.split(r"(?<=[.!?])\s+", para) if x.strip() and not bad.search(x)]
+        if keep:
+            paras.append(" ".join(keep))
+    return "\n\n".join(paras)
+
+
 def check_payload(q, level):
     d = {"level": level, "type": q["type"], "subject": q["subject"], "subcategory": q["subcategory"],
          "kind": q["kind"], "stem": q["stem"], "options": q["options"], "answer": q["answer"],
          "accept": q["accept"], "reject": q["reject"], "notes": q["notes"],
          "parts": [{**{k: p[k] for k in ("label", "kind", "stem", "options", "answer", "accept", "reject")},
-                    **({"answer": f'{p["answer"]} [{answer_items(p)}]'} if answer_items(p) else {})} for p in q["parts"]]}
-    if answer_items(q):   # the items copied after the answer itself: "132 [1) Cold; 3) Warm; 2) Stationary]"
-        d["answer"] = f'{q["answer"]} [{answer_items(q)}]'
+                    **({"selected_items": answer_items(p)} if answer_items(p) else {})} for p in q["parts"]]}
+    if answer_items(q):   # the selected items spelled out, in a key of their own: "1) Cold; 3) Warm; 2) Stationary"
+        d["selected_items"] = answer_items(q)
     if q["kind"] == "MC" and q.get("answer_text"):
         d["answer_text"] = q["answer_text"]
     return json.dumps(d, ensure_ascii=False)
@@ -687,6 +699,7 @@ def run_check(qid, person_id, job, gemma=False):
             fb = result.get("feedback") or ""
             if fb.strip().strip(".").lower() in ("none", "n/a", "na", "no issues", "nothing to fix"):   # say nothing, not "None"
                 fb = ""
+            fb = scrub_feedback(fb)
             also = [a for a in (result.get("also_accept") or []) if isinstance(a, str)]
             sug = suggested_answer(q, result.get("answer"))
             # the check says the key is wrong: two other models solve the question on their own first
@@ -948,7 +961,8 @@ def review_payload(db, pkt):
     items, images = [], []
     for q, ref in zip(qs, refs):
         items.append({"ref": ref, **{k: q[k] for k in ("type", "subject", "subcategory", "kind", "stem", "options",
-                                                     "answer", "answer_text", "accept", "reject", "notes", "parts")}})
+                                                     "answer", "answer_text", "accept", "reject", "notes", "parts")},
+                      **({"selected_items": answer_items(q)} if answer_items(q) else {})})
         if q["kind"] == "VISUAL" and q.get("image"):
             img = storage.image_for_ai(db, q["image"])
             if img:
@@ -1030,7 +1044,7 @@ def run_review(review_id, packet_id, settings=None):
             charge(db, rv["requested_by"], tokens)
         report(step="parsing", done=len(refs))
         raw = extract_json(text)
-        result = process_review(db, pkt, byref, raw, st, rv["requested_by"] if rv else None)
+        result = process_review(db, pkt, byref, raw, st, rv["requested_by"] if rv else None, model, ph)
         result["model"] = model
         result["thoughts"] = seen["t"][:200000]
         db.run("UPDATE packet_reviews SET status = 'done', result = ?, finished_at = ? WHERE id = ?",
@@ -1053,7 +1067,11 @@ def _blank(q, pid, pos, t):
             "VALUES (?, ?, ?, ?, ?, 'SA', ?, ?)", (new_qid(), pid, pos, q["type"], q["subject"], t, t))
 
 
-def process_review(db, pkt, byref, raw, st, person_id):
+# fields that belong to a single kind of change (for making a bundled field at once when that kind is set to apply)
+FIELD_KIND = {"subject": "subject", "subcategory": "subcategory", "notes": "notes", "accept": "accept", "reject": "accept"}
+
+
+def process_review(db, pkt, byref, raw, st, person_id, model_name=None, prompt_hash=None, verify=True):
     """Turn the model's reply into applied edits and pending suggestions; returns the stored result (version 2)."""
     from .questions import to_cols
     caps = st["caps"]
@@ -1071,15 +1089,28 @@ def process_review(db, pkt, byref, raw, st, person_id):
         diff, mode, kinds = got
         if set(diff) & touched.setdefault(q["id"], set()):
             mode = "suggest"                        # two changes to one field: a person decides
-        item = {"id": len(sug) + len(applied) + 1, "qid": q["id"], "ref": ch["ref"], "kinds": kinds,
-                "fields": diff, "before": {k: q.get(k) for k in diff}, "reason": str(ch.get("reason") or "")[:600]}
-        if mode == "apply":
-            originals.setdefault(q["id"], {k: byref[ch["ref"]][k] for k in EDITABLE + ("image",)})
-            q.update(diff)
-            touched[q["id"]] |= set(diff)
-            applied.append({**item, "status": "applied"})
-        else:
-            sug.append({**item, "status": "pending"})
+        reason = str(ch.get("reason") or "")[:600]
+        parts = [(diff, mode, kinds)]
+        if mode == "suggest":
+            # a field that belongs to one kind of change set to "apply" (a subcategory bundled with a rewording) is made
+            # at once; the rest waits for a person
+            own = {f: v for f, v in diff.items() if FIELD_KIND.get(f) in kinds and caps.get(FIELD_KIND[f]) == "apply"
+                   and f not in touched[q["id"]]}
+            if own and len(own) < len(diff):
+                rest = {f: v for f, v in diff.items() if f not in own}
+                done_kinds = sorted({FIELD_KIND[f] for f in own})
+                left_kinds = [k for k in kinds if k not in done_kinds or any(FIELD_KIND.get(f) == k for f in rest)] or kinds
+                parts = [(own, "apply", done_kinds), (rest, "suggest", left_kinds)]
+        for fields, md, kk in parts:
+            item = {"id": len(sug) + len(applied) + 1, "qid": q["id"], "ref": ch["ref"], "kinds": kk,
+                    "fields": fields, "before": {k: q.get(k) for k in fields}, "reason": reason}
+            if md == "apply":
+                originals.setdefault(q["id"], {k: byref[ch["ref"]][k] for k in EDITABLE + ("image",)})
+                q.update(fields)
+                touched[q["id"]] |= set(fields)
+                applied.append({**item, "status": "applied"})
+            else:
+                sug.append({**item, "status": "pending"})
     # applied edits: one write per question
     for ref, q in current.items():
         if q["id"] in originals:
@@ -1111,6 +1142,22 @@ def process_review(db, pkt, byref, raw, st, person_id):
         packet_items.append(item)
     # questions the model says are still not ready for a match even with every change made
     not_ready = [current[u["ref"]]["id"] for u in (raw.get("not_ready") or []) if isinstance(u, dict) and u.get("ref") in current]
+    # the review (a stronger model) replaces what earlier checks said about every question it read; a finished question it
+    # found nothing more to suggest for (changes it made itself included), and didn't call unready or unusable, is Verified
+    from .questions import check_hash, unfinished
+    waiting = {x["qid"] for x in sug}
+    bad = set(not_ready) | {current[u["ref"]]["id"] for u in unusable}
+    for ref, q in (current.items() if verify else ()):
+        if q["id"] not in waiting and q["id"] not in bad and not unfinished(q):
+            writes.append(("UPDATE questions SET check_hash = ?, check_verdict = 'Verified', check_feedback = '', check_also_accept = '[]', "
+                           "check_answer = NULL, check_thoughts = NULL, check_model = ?, check_prompt = ?, check_override = NULL, "
+                           "check_dispute = NULL, check_type = NULL, check_subject = NULL, check_subcategory = NULL, checked_at = ?, checked_by = ? "
+                           "WHERE id = ?", (check_hash(q), model_name, prompt_hash, t, person_id, q["id"])))
+        else:
+            writes.append(("UPDATE questions SET check_hash = NULL, check_verdict = NULL, check_feedback = NULL, check_type = NULL, "
+                           "check_subject = NULL, check_subcategory = NULL, check_also_accept = NULL, checked_at = NULL, checked_by = NULL, "
+                           "check_model = NULL, check_thoughts = NULL, check_answer = NULL, check_override = NULL, check_prompt = NULL, "
+                           "check_dispute = NULL WHERE id = ?", (q["id"],)))
     with db.tx() as tx:
         if writes:
             tx.many(writes)
@@ -1167,7 +1214,7 @@ def apply_packet_item(db, pkt, it, person_id):
     return None
 
 
-def decide_suggestion(db, rv_row, sid, accept, person_id, fields=None, seen=None):
+def decide_suggestion(db, rv_row, sid, accept, person_id, fields=None, seen=None, keep_rest=False):
     """Accept or reject one suggestion of a review.  Accepting may take only some of its fields (`fields`; the others
     count as rejected).  `seen`: the values the person saw as current; raises ApiError("stale") if the question has
     changed since."""
@@ -1189,15 +1236,23 @@ def decide_suggestion(db, rv_row, sid, accept, person_id, fields=None, seen=None
             if isinstance(seen, dict) and any(k in seen and q.get(k) != seen[k] for k in keys):
                 raise ApiError(409, "stale")
             dropped = [k for k in it["fields"] if k not in keys]
-            if dropped:   # only part of it: the rest is rejected
+            take = {k: it["fields"][k] for k in keys}
+            if dropped and keep_rest:   # one row accepted: the other rows wait as before
+                it.setdefault("accepted_fields", {}).update(take)
+                it["fields"] = {k: v for k, v in it["fields"].items() if k not in keys}
+                it["before"] = {k: v for k, v in (it.get("before") or {}).items() if k not in keys}
+            elif dropped:   # only part of it: the rest is rejected
                 it["rejected_fields"] = {k: it["fields"][k] for k in dropped}
-                it["fields"] = {k: it["fields"][k] for k in keys}
-            new, _ = clean({**q, **it["fields"]})
+                it["fields"] = take
+            new, _ = clean({**q, **take})
             cols = to_cols(new)
             db.run("UPDATE questions SET " + ", ".join(f"{k} = ?" for k in cols) +
                    ", updated_at = ?, updated_by = ?, version = version + 1 WHERE id = ?", *cols.values(), iso(), person_id, q["id"])
             res.setdefault("originals", {}).setdefault(q["id"], {k: q[k] for k in EDITABLE + ("image",)})
             out["verified"] = False if dropped else mark_ready(db, res, it, new, rv_row, person_id)
+            if dropped and keep_rest:
+                db.run("UPDATE packet_reviews SET result = ? WHERE id = ?", jdump(res), rv_row["id"])
+                return res, out
         else:
             out["packet"] = apply_packet_item(db, pkt, it, person_id)
     it["status"] = "accepted" if accept else "rejected"

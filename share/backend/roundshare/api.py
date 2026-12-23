@@ -1052,18 +1052,29 @@ def set_author(qid: str, request: Request, data: dict = Body(default={})):
     me = me_of(request)
     require_captain(me)
     db = get_db()
-    row = db.one("SELECT packet_id FROM questions WHERE id = ?", qid)
+    row = db.one("SELECT packet_id, author_id FROM questions WHERE id = ?", qid)
     if not row:
         raise ApiError(404, "gone")
     perms = Perms(db, me)
     p = perms.packet(row["packet_id"])
     if not (p["can_manage"] or (p["is_editor"] and not p["published_at"])):
         raise ApiError(403, "no_access")
-    pid = int(data.get("person_id") or 0)
-    if pid not in [c["id"] for c in author_candidates(db, p, perms.lists(p["id"]))]:
-        raise ApiError(400, "bad_author")
-    db.run("UPDATE questions SET author_id = ?, first_edited_at = COALESCE(first_edited_at, ?) WHERE id = ?", pid, iso(), qid)
-    return {"ok": True}
+    t = iso()
+    if data.get("remove_contributor"):   # a captain takes someone off the contributors
+        db.run("DELETE FROM contributors WHERE question_id = ? AND person_id = ?", qid, int(data["remove_contributor"]))
+    else:
+        pid = int(data.get("person_id") or 0)
+        if pid not in [c["id"] for c in author_candidates(db, p, perms.lists(p["id"]))]:
+            raise ApiError(400, "bad_author")
+        # the new author stops being a contributor; the old author becomes one
+        stmts = [("UPDATE questions SET author_id = ?, first_edited_at = COALESCE(first_edited_at, ?) WHERE id = ?", (pid, t, qid)),
+                 ("DELETE FROM contributors WHERE question_id = ? AND person_id = ?", (qid, pid))]
+        if row["author_id"] and row["author_id"] != pid:
+            stmts.append(("INSERT OR IGNORE INTO contributors (question_id, person_id, first_at) VALUES (?, ?, ?)", (qid, row["author_id"], t)))
+        db.many(stmts)
+    crow = db.all("SELECT c.person_id AS id, a.username AS name FROM contributors c JOIN people a ON a.id = c.person_id "
+                  "WHERE c.question_id = ? ORDER BY c.first_at", qid)
+    return {"ok": True, "contributors": [dict(r) for r in crow]}
 
 
 @app.post("/api/prompt")
@@ -1221,10 +1232,36 @@ def clear_ai(qid: str, request: Request):
     if not row:
         raise ApiError(404, "gone")
     Perms(db, me).packet(row["packet_id"], "edit")
+    # what it said is kept for half an hour, so Ctrl+Z on the page can bring it back (/restore-ai)
+    old = db.one("SELECT " + ", ".join(CHECK_COLS) + " FROM questions WHERE id = ?", qid)
+    shared.put(f"clr:{qid}", dict(old), 1800)
     db.run("UPDATE questions SET check_hash = NULL, check_verdict = NULL, check_feedback = NULL, check_type = NULL, "
            "check_subject = NULL, check_subcategory = NULL, check_also_accept = NULL, check_neg_bait = NULL, "
            "check_difficulty = NULL, checked_at = NULL, checked_by = NULL, check_model = NULL, check_thoughts = NULL, "
            "check_answer = NULL, check_override = NULL, check_prompt = NULL, check_dispute = NULL WHERE id = ?", qid)
+    return {"check": check_info(db.one("SELECT * FROM questions WHERE id = ?", qid))}
+
+
+CHECK_COLS = ("check_hash", "check_verdict", "check_feedback", "check_type", "check_subject", "check_subcategory",
+              "check_also_accept", "check_neg_bait", "check_difficulty", "checked_at", "checked_by", "check_model",
+              "check_thoughts", "check_answer", "check_override", "check_prompt", "check_dispute")
+
+
+@app.post("/api/questions/{qid}/restore-ai")
+def restore_ai(qid: str, request: Request):
+    """Ctrl+Z after closing a question's AI check: what it said comes back, exactly as the server kept it."""
+    me = me_of(request)
+    require_person(me)
+    db = get_db()
+    row = db.one("SELECT packet_id FROM questions WHERE id = ?", qid)
+    if not row:
+        raise ApiError(404, "gone")
+    Perms(db, me).packet(row["packet_id"], "edit")
+    old = shared.get(f"clr:{qid}")
+    if not old:
+        raise ApiError(409, "gone")
+    db.run("UPDATE questions SET " + ", ".join(f"{k} = ?" for k in CHECK_COLS) + " WHERE id = ?", *[old.get(k) for k in CHECK_COLS], qid)
+    shared.delete(f"clr:{qid}")
     return {"check": check_info(db.one("SELECT * FROM questions WHERE id = ?", qid))}
 
 
@@ -1304,6 +1341,37 @@ def start_review(pid: int, request: Request, data: dict = Body(default={})):
     return {"ok": True}
 
 
+@app.post("/api/packets/{pid}/review/import")
+def import_review(pid: int, request: Request, data: dict = Body(default={})):
+    """A packet review made by an AI chat elsewhere (the review dialog's copied prompt), pasted back: it shows like any
+    review, everything as a suggestion (nothing is changed until someone accepts), and isn't one of the daily reviews."""
+    me = me_of(request)
+    require_captain(me)
+    db = get_db()
+    p = Perms(db, me).packet(pid)
+    if not (p["can_manage"] or p["is_editor"]):
+        raise ApiError(403, "no_access")
+    if p["published_at"]:
+        raise ApiError(409, "published")
+    text = str(data.get("text") or "")
+    try:
+        raw = ai.extract_json(text)
+    except ValueError:
+        raw = None
+    if not isinstance(raw, dict):
+        raise ApiError(400, "bad_reply", {"json_error": lenient.explain(text)})
+    settings = prompts.clean_review_settings(data.get("settings"))
+    settings["caps"] = {k: ("off" if v == "off" else "suggest") for k, v in settings["caps"].items()}
+    pk = exporter.load_packets(db, [dict(p)])[0]
+    _, _, byref = ai.review_payload(db, p)
+    result = ai.process_review(db, p, byref, raw, settings, me.id, "external", None, verify=False)
+    result["model"] = "external"
+    db.run("INSERT INTO packet_reviews (packet_id, requested_by, day, status, content_hash, created_at, settings, result, finished_at) "
+           "VALUES (?, ?, 'external', 'done', ?, ?, ?, ?, ?)", pid, me.id, exporter.packet_content_hash(pk), iso(), jdump(settings),
+           jdump(result), iso())
+    return {"ok": True, "suggestions": len(result["suggestions"])}
+
+
 def review_row(db, me, rid, need="edit"):
     rv = db.one("SELECT * FROM packet_reviews WHERE id = ?", rid)
     if not rv:
@@ -1321,7 +1389,7 @@ def decide(rid: int, sid: int, request: Request, data: dict = Body(default={})):
     rv = review_row(db, me, rid)
     guards.require_writes(db)
     fields = data.get("fields") if isinstance(data.get("fields"), list) else None
-    res, out = ai.decide_suggestion(db, rv, sid, bool(data.get("accept")), me.id, fields, data.get("seen"))
+    res, out = ai.decide_suggestion(db, rv, sid, bool(data.get("accept")), me.id, fields, data.get("seen"), bool(data.get("keep_rest")))
     return {"result": res, **out}
 
 

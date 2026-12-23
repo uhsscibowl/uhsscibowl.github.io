@@ -68,19 +68,21 @@ class Perms:
                 manage = (not community and me.captain and me.school_id == p["school_id"] and me.id in self.managers(p))
                 # those who manage a packet can always edit it (a student's packet lists only the student)
                 editor = community or self._hit(ed, me.id, me.school_id) or manage
+            # published to every captain: the audience is just the all-captains group
+            caps_only = p["audience"] == "captains" or (p["audience"] == "chosen" and aud and all(r.get("group_id") == self.allcaps for r in aud))
             if me.admin:
                 view = True              # the admin sees every packet (read-only), for troubleshooting
             elif p["published_at"]:
-                # "captains": every captain of every school, including captains added later
-                view = (manage or p["audience"] == "everyone" or (p["audience"] == "captains" and me.captain)
+                # "captains": every captain of every school (including captains added later), and the publishing
+                # school's own students
+                view = (manage or p["audience"] == "everyone" or (caps_only and (me.captain or me.school_id == p["school_id"]))
                         or self._hit(aud, me.id, me.school_id))
             else:
                 view = editor or manage
             if p.get("kind") == "deleted":   # a school's deleted questions: its captains only (the admin can look)
                 mine = me.captain and me.school_id == p["school_id"]
                 view, editor, manage = me.admin or mine, mine, False
-            # published to every captain: the audience is just the all-captains group
-            if p["audience"] == "chosen" and aud and all(r.get("group_id") == self.allcaps for r in aud):
+            if caps_only:
                 p["audience"] = "captains"
             p.update(community=community, can_view=bool(view), can_edit=bool(editor and not p["published_at"] and not me.admin),
                      can_manage=bool(manage), is_editor=bool(editor))

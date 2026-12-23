@@ -72,7 +72,7 @@ LEAVE_ALONE = """=== NEVER COMMENT ON OR CHANGE ===
 - Answers that sound the same when read aloud: hyphenation or spacing (ZERO POINT ENERGY is fine; never suggest ZERO-POINT ENERGY), singular or plural, the answer plus units, or the answer plus a word the question already names (TEMPERATE PHAGE when it asks what kind of phage). None of these is an accept to add."""
 
 QUESTION_FIELDS = ('"level" (HS or MS), "type", "subject" (may be custom), "subcategory", "kind" (MC, SA, IDENTIFY, '
-                   'ORDER or VISUAL), "stem", "options" (MC choices W to Z, or list items from item 1), "answer" (for IDENTIFY and ORDER, the selected item numbers, then in square brackets each selected number with its item: a copy the site adds for you, not part of the written answer), '
+                   'ORDER or VISUAL), "stem", "options" (MC choices W to Z, or list items from item 1), "answer" (for IDENTIFY and ORDER, the selected item numbers), "selected_items" (IDENTIFY and ORDER only: each selected number with its item, a copy the site adds for you that is never printed), '
                    '"accept", "reject", "notes", and for VISUAL "parts" (each with "label", "kind", "stem", "options", '
                    '"answer", "accept", "reject")')
 
@@ -120,7 +120,7 @@ Plain text addressed to the writer, LaTeX allowed, as long as the problems requi
 - A mechanical slip (a typo, punctuation, capitalization, LaTeX, formatting): give only the fix, as one short instruction: "Remove the asterisk at the beginning of the question.", "Format the answer in all capitals with the optional word in parentheses." Never describe the slip ("The answer was not formatted ..."), never name the convention or standard it breaks, and never explain why it matters.
 - Give each fix once: no alternatives ("either ... or ..."), no reminders, no praise, summary, lists or headings, no conclusions such as whether the question can be used. Never say what is correct, what was checked, or why the key is right.
 - Refer to MC choices as W, X, Y and Z (never A to D) and to list items by number. Never mention field or key names ("stem", "options"): say "the question", "choice X", "item 2", "the answer".
-- The site writes MC, IDENTIFY and ORDER answers itself, so their format is always right: never comment on it. The square brackets after an IDENTIFY or ORDER answer only copy the items for you (read guides included) and are not printed: never comment on them or anything inside them; judge the items where they stand in the list.
+- The site writes MC, IDENTIFY and ORDER answers itself, so their format is always right: never comment on it. "selected_items" only copies the selected items for you (read guides included) and is never printed: never mention it, its format or anything in it; judge the items where they stand in the list.
 - Empty if there is nothing to fix (not "None").
 If "answer" is empty, say only that the answer is missing; your answer goes in "answer", and the feedback must not describe an answer as given, correct or conforming.
 

@@ -274,5 +274,6 @@ export async function go(hash) {
   await new Promise((r) => setTimeout(r, 0));
   await routing;
 }
-window.addEventListener("share:signedout", () => { code.clear(); state.me = null; signinScreen("Code not recognized"); });
+// a 401: the code stopped working (or a request still running after signing out, when there's no code: no message then)
+window.addEventListener("share:signedout", () => { const had = !!code.get(); code.clear(); state.me = null; signinScreen(had ? "Code not recognized" : undefined); });
 window.addEventListener("load", route);

@@ -150,7 +150,8 @@ input.box::placeholder, textarea.box::placeholder { color: var(--grey); }
 .qcard { border: var(--line); border-radius: var(--r-lg); background: var(--white); padding: 14px 16px; display: grid; gap: 12px; position: relative; }
 .qcard.tu { border-top: 8px solid var(--purple); }
 .qcard.b { border-top: 8px solid var(--blue); }
-.qcard.locked .editable { pointer-events: none; opacity: .65; }
+.qcard.locked .editable { opacity: .65; }
+.qcard.locked .editable button, .qcard.locked .editable .chips button { pointer-events: none; }
 .qcard .corner { margin-left: auto; display: flex; gap: .4rem; align-items: center; }
 .qcard .label { font: 700 .72rem var(--mono); letter-spacing: .08em; color: var(--ink-soft); text-transform: uppercase; }
 .subjects .custom { width: 9ch; }
@@ -563,7 +564,6 @@ li.sortable-fallback .snip .fa-bolt { color: var(--purple); margin-right: .35em;
 .aitable { font-size: .82rem; }
 .aitable td.mono { white-space: nowrap; }
 /* round 17: shelf groups, tag editor */
-hr.shelfrule { border: 0; border-top: 3px solid var(--ink); margin: 14px 0 4px; }
 .season.sub { font-size: .95rem; opacity: .8; }
 .tageditor { gap: 6px; min-width: 14em; }
 .codebox.copyable { cursor: pointer; border: 0; font: inherit; }
@@ -604,11 +604,9 @@ table.kvtable { width: 100%; }
 table.kvtable td { white-space: nowrap; }
 /* field names in AI suggestions, like the card's ANSWER, ACCEPT and REJECT */
 .diff .label { font: 700 .72rem var(--mono); letter-spacing: .08em; color: var(--ink-soft); text-transform: uppercase; padding-top: .25em; }
-/* a suggestion's rows: a click leaves one out of Accept */
-.diff.pickable { cursor: pointer; border-radius: 8px; }
-.diff.pickable:hover { background: var(--well); }
-.diff.off { opacity: .4; }
-.diff.off .label { text-decoration: line-through; }
+/* a suggestion's rows: each with its own ✓ when there are several */
+.diff.rowpick { grid-template-columns: 7em minmax(0, 1fr) minmax(0, 1fr) auto; }
+.diff .rowok { align-self: center; }
 /* the Dump's rail shows each question's subject where others show its number: a wider column, cut short if custom */
 .rail li:has(.num.subj) { grid-template-columns: 2.3em 3.4em 1fr auto auto; }
 .rail li:has(.num.subj) > .pill:first-child { justify-self: start; }
@@ -617,3 +615,36 @@ table.kvtable td { white-space: nowrap; }
 .diff .before:not(.words) .katex, .diff .before.words del .katex { background-repeat: no-repeat; background-size: 100% 1px; background-position: 0 var(--strike, 58%); }
 .diff .before:not(.words) .katex { background-image: linear-gradient(rgba(27, 21, 48, .3), rgba(27, 21, 48, .3)); }
 .diff .before.words del .katex { background-image: linear-gradient(var(--red), var(--red)); }
+/* the suggestion list under a box (subcategories, authors): styled like the pickers' lists */
+.combo .combolist { border: var(--line); border-radius: 12px; background: var(--white); box-shadow: 0 6px 18px rgba(27, 21, 48, .12); padding: 3px; }
+.combo .combolist button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: .35em .6em; border-radius: 8px; font: inherit; color: inherit; cursor: pointer; white-space: nowrap; }
+.combo .combolist button:hover, .combo .combolist button.hi { background: var(--purple-tint); }
+/* while a check runs the question can't change */
+.qcard.streaming .editable { pointer-events: none; }
+/* the rail's snippet with the subject's letter before it */
+.rail li .snipwrap { display: flex; gap: .35em; align-items: center; min-width: 0; }
+.rail li .snipwrap .snip { flex: 1; }
+.rail li .cat { font: 700 .72rem var(--mono); color: var(--ink-soft); width: .9em; text-align: center; flex: none; }
+.rail li .snip .robot { font-size: .75em; margin-right: .2em; }
+/* one line high until it has more (notes, list items) */
+textarea.itembox { resize: none; overflow: hidden; min-height: 2.25em; line-height: 1.35; display: block; }
+/* drag handles sit level with the text next to them */
+.handle { display: inline-flex; align-items: center; justify-content: center; align-self: center; line-height: 1; }
+/* the drag-to-packet drawer, inside the rail above its foot */
+.rail .drawer { margin: 6px; max-height: 45%; overflow: auto; flex-shrink: 0; }
+.rail .drawer > .btn { justify-self: start; }
+/* the packet's statistics */
+table.stats { width: 100%; margin: 8px 0; }
+table.stats td.indent { padding-left: 1.6em; }
+table.stats tr.subj td { border-top: 2px solid var(--ink); }
+/* the phone's big paste button in the import window */
+.btn.bigpaste { width: 100%; justify-content: center; font-size: 1.3rem; padding: .9em; margin-top: 6px; background: var(--purple); color: var(--white); border-color: var(--purple); }
+@media (max-width: 900px) {
+  .editor > * { min-width: 0; }
+  .topbar { flex-wrap: wrap; }
+  .qcard .row { flex-wrap: wrap; }
+  .qcard { min-width: 0; }
+}
+/* select mode on a touchscreen: a bar over the rail; no text selection or callout on a long press */
+.rail .selbar { display: flex; gap: .4rem; align-items: center; padding: 6px 8px; border-bottom: 2px solid var(--ink); background: var(--blue-tint); }
+.rail li { -webkit-touch-callout: none; -webkit-user-select: none; }

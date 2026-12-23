@@ -89,14 +89,26 @@ export async function packetsScreen(panel) {
     const cards = (ps) => ps.map((p) => card(p, tab === "published"));
     let body;
     orderSeg.hidden = tab === "published";
+    // packets grouped by time (Today, This week, ... then school years); a group with nothing in it isn't shown
+    const byTime = (ps, when) => {
+      const out = [];
+      for (const p of ps) {
+        const g = timeGroup(when(p));
+        if (!out.length || out[out.length - 1].label !== g) out.push({ label: g, ps: [] });
+        out[out.length - 1].ps.push(p);
+      }
+      return out;
+    };
     if (tab === "published") {
-      // by season, and in each season the packets for everyone, then the private ones (captains, chosen people)
-      const seasons = [...new Set(list.map((p) => p.season))].sort().reverse();
-      const newest = (a, b) => (b.published_at || "").localeCompare(a.published_at || "");
-      body = seasons.map((s) => {
-        const of = list.filter((p) => p.season === s), open = of.filter((p) => p.audience === "everyone"), priv = of.filter((p) => p.audience !== "everyone");
-        return [h("div.season", s.replace("-", "–")), open.length ? h("div.shelf", cards(open.sort(newest))) : null,
-          priv.length ? [h("div.season.sub", icon("lock"), " Private"), h("div.shelf", cards(priv.sort(newest)))] : null];
+      // newest first; in each group the packets for everyone, then the private ones (captains or chosen people of other
+      // schools: a school's own packets are never private to it)
+      const pub = (p) => p.published_at || null;
+      const priv = (p) => p.audience !== "everyone" && p.school_id !== me.person.school_id;
+      const sorted = [...list].sort((a, b) => (pub(b) || "").localeCompare(pub(a) || ""));
+      body = byTime(sorted, pub).map((g) => {
+        const open = g.ps.filter((p) => !priv(p)), shut = g.ps.filter(priv);
+        return [h("div.season", g.label), open.length ? h("div.shelf", cards(open)) : null,
+          shut.length ? [h("div.season.sub", icon("lock"), " Private"), h("div.shelf", cards(shut))] : null];
       });
     } else {
       // first the things that are always there: new packet, import, offline packets, the Dump and Deleted packets
@@ -106,14 +118,8 @@ export async function packetsScreen(panel) {
       const special = [tab === "own" ? [addCard(), captain ? importCard() : null] : null, first ? offlineCards() : null, cards(heaps)].flat(3).filter(Boolean);
       const when = (p) => (order === "viewed" ? p.viewed_at : order === "mine" ? p.edited_at : p.updated_at) || null;
       rest.sort((a, b) => (when(b) || "").localeCompare(when(a) || "") || (b.updated_at || "").localeCompare(a.updated_at || ""));
-      const groups = [];
-      for (const p of rest) {
-        const g = timeGroup(when(p));
-        if (!groups.length || groups[groups.length - 1].label !== g) groups.push({ label: g, ps: [] });
-        groups[groups.length - 1].ps.push(p);
-      }
-      body = [special.length ? h("div.shelf", special) : null, special.length && rest.length ? h("hr.shelfrule") : null,
-        groups.map((g) => [h("div.season", g.label), h("div.shelf", cards(g.ps))])];
+      body = [special.length ? h("div.shelf", special) : null,
+        byTime(rest, when).map((g) => [h("div.season", g.label), h("div.shelf", cards(g.ps))])];
     }
     clear(shelf, body);
   };
