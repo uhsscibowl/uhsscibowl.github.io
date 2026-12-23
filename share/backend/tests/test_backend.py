@@ -671,3 +671,30 @@ def test_round18(client):
     assert c.patch(f"/api/people/{cid}", json={"initials": "EC", "discord": "newname"}, headers=H(c.admin)).status_code == 200
     p = next(p for p in c.get("/api/admin", headers=H(c.admin)).json()["captains"] if p["id"] == cid)
     assert p["initials"] == "EC" and p["discord"] == "newname"
+
+
+def test_voice_session(client, monkeypatch):
+    """Voice mode: an ephemeral Live token minted with the whole setup locked in, tried key by key; logs go to stdout."""
+    from roundshare import api as apimod
+    c = client
+    sid = c.post("/api/admin/schools", json={"name": "Voc"}, headers=H(c.admin)).json()["id"]
+    cap = c.post("/api/admin/captains", json={"school_id": sid, "username": "voccap", "discord": "vc"}, headers=H(c.admin)).json()["code"]
+    monkeypatch.setattr(apimod.ai, "keys_for", lambda p: ["k1", "k2"])
+    sent = []
+
+    class R:
+        def __init__(self, code, body): self.status_code, self._b, self.text = code, body, str(body)
+        def json(self): return self._b
+
+    def post(url, headers=None, json=None, timeout=None):
+        sent.append((headers["x-goog-api-key"], json))
+        return R(429, {}) if len(sent) == 1 else R(200, {"name": "auth_tokens/abc"})
+    monkeypatch.setattr(apimod.httpx, "post", post)
+    r = c.post("/api/voice/session", json={}, headers=H(cap)).json()
+    assert r["url"].endswith("access_token=auth_tokens/abc") and r["model"] == "gemini-4-live"
+    setup = sent[-1][1]["bidiGenerateContentSetup"]
+    assert setup["tools"][0]["functionDeclarations"][0]["name"] == "update_question" and "SUBCATEGORIES" in setup["systemInstruction"]["parts"][0]["text"]
+    assert len(sent) == 2 and sent[0][0] != sent[1][0]   # the next key when one refuses
+    r = c.post("/api/voice/session", json={"handle": "h1"}, headers=H(cap)).json()
+    assert sent[-1][1]["bidiGenerateContentSetup"]["sessionResumption"] == {"handle": "h1"}
+    assert c.post("/api/voice/log", json={"lines": ["heard hello"]}, headers=H(cap)).json()["ok"]

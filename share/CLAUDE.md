@@ -223,6 +223,22 @@ share/
   answer text is edited without its letter; hovering a lint marks its text (`Editor.markLint`); "Missing count" puts the
   item count after "following"; the subcategory box and other suggestion lists use `dom.combo`, tags and groups `dom.tagEditor`;
   a few quick edits in a row show one "Saved" 5 s after the last (`dom.savedLater`).
+* **Voice mode** (`js/voice.js`; the microphone in the topbar, a big round one at the bottom on phones): the current question
+  fills the screen (TU/B, subject, subcategory, format on top; the editor's own card below, typeset preview on; heard words;
+  suggestions; word buttons Pause/Resume, New question, Feed to AI, Finish; a belt of question pills to move around). The
+  browser connects straight to Google's Gemini Live API (`voice_models`, gemini-4-live: free tier, no daily cap) with an
+  ephemeral token from `/api/voice/session`, which locks the whole setup into the token (model, `prompts.voice_prompt`,
+  `prompts.VOICE_TOOLS`, input transcription, turn detection, context compression, resumption); the server never sees audio
+  or messages. The microphone goes out as 16 kHz PCM from an AudioWorklet. The model never speaks: it calls
+  `update_question` (fields as they are heard), `command` (finish, new_question, accept, feed_to_ai, pause) and, when the page
+  asks after Finish, `suggest_changes` (shown with Accept). Every function result carries the question as it is; typed or
+  tapped changes go to the model as "[Editor]" notes (`clientContent`, no turn), and a field typed in during the last 2 s
+  isn't overwritten. Finish saves, outlines what's missing, asks for suggestions and disconnects after a 3 s countdown (New
+  question carries on, reconnecting if needed). A dropped connection is retried (resumed by handle when Google allows, else a
+  fresh session told the current state), audio said meanwhile is replayed, and the question is saved. The Transcript button
+  shows what was heard and called; it also goes to the Modal logs (`/api/voice/log`, "VOICE ..."). Live API notes: the
+  setup must be in the token (a client's own setup is ignored), the token is `auth_tokens/...` used as `access_token` on
+  `...BidiGenerateContentConstrained`, and sessions close after 120 s without input (paused, a moment of silence goes out).
 * Packet-order problems (a toss-up with no bonus, a bonus with no toss-up, a pair with two subjects) show as a red star
   by the question number (`text.orderProblems`), with fixes and Ignore (once, "subject:<id>", or for the packet,
   "subject"; `packets.ignored`). Rate neg-bait (`/api/packets/{id}/negbait`) rates every toss-up with the Decisions API
@@ -331,7 +347,7 @@ share/
 `New school year` · `Complete pairs with blank questions` · `Fill gaps with blank pairs` · `Created {n}` · `Removed {n}` ·
 `Most recently viewed by you` · `Most recently edited by you` · `Most recently edited` · `This week` · `This month` ·
 `This year` · `{n} empty questions` · `3–10 lowercase letters` (username tooltip) · `Groups ({n})` · `Import feedback` ·
-`Created {n} blanks` · `Removed {n} blanks` · `{n} retries left` (`1 retry left`). Style: no articles, "e.g.,", Oxford commas.
+`Created {n} blanks` · `Removed {n} blanks` · `{n} retries left` (`1 retry left`) · `Feed to AI` · `New question` (voice mode). Style: no articles, "e.g.,", Oxford commas.
 
 ## Working on it
 

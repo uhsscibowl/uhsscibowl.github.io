@@ -393,6 +393,67 @@ Output only one JSON object, no code fences or other text:
 REVIEW_SETTINGS = {"temperature": 0.2, "max_tokens": 65536}
 
 
+# ================================================================ 5. voice mode (Gemini Live, from the browser)
+# The browser talks to the Live model directly with an ephemeral token; this whole setup is locked into the token.
+VOICE_FIELDS = ["type", "subject", "subcategory", "kind", "stem", "options", "answer", "accept", "reject", "notes"]
+VOICE_TOOLS = [{"functionDeclarations": [
+    {"name": "update_question", "behavior": "NON_BLOCKING",
+     "description": "Set fields of the question being dictated, as soon as each is heard. Give only the fields that change, each with its complete new value.",
+     "parameters": {"type": "OBJECT", "properties": {
+         "type": {"type": "STRING", "enum": ["TOSS-UP", "BONUS"]},
+         "subject": {"type": "STRING", "description": "Biology, Chemistry, Earth and Space, Physics, Mathematics, Energy, or another subject the person names"},
+         "subcategory": {"type": "STRING"},
+         "kind": {"type": "STRING", "enum": ["SA", "MC", "IDENTIFY", "ORDER", "VISUAL"]},
+         "stem": {"type": "STRING", "description": "the question text, without its choices or items"},
+         "options": {"type": "ARRAY", "items": {"type": "STRING"}, "description": "MC: the four choices W, X, Y, Z. IDENTIFY/ORDER: the numbered items. The complete list each time."},
+         "answer": {"type": "STRING", "description": "SA: the answer in capitals. MC: the letter W to Z. IDENTIFY/ORDER: the item numbers, e.g. 132"},
+         "accept": {"type": "ARRAY", "items": {"type": "STRING"}, "description": "other answers to accept (complete list)"},
+         "reject": {"type": "ARRAY", "items": {"type": "STRING"}, "description": "answers not to accept (complete list)"},
+         "notes": {"type": "STRING", "description": "notes for the moderator"},
+         "focus": {"type": "STRING", "enum": ["type", "subject", "subcategory", "kind", "stem", "options", "answer", "accept", "reject", "notes"],
+                   "description": "the part being dictated right now"}}}},
+    {"name": "command", "behavior": "NON_BLOCKING", "description": "A spoken command.",
+     "parameters": {"type": "OBJECT", "properties": {"name": {"type": "STRING", "enum": ["finish", "new_question", "accept", "feed_to_ai", "pause"]}},
+                    "required": ["name"]}},
+    {"name": "suggest_changes", "behavior": "NON_BLOCKING",
+     "description": "Only when the editor asks after the person finished: changes to spelling, grammar, punctuation, house style or the subcategory, for the person to accept.",
+     "parameters": {"type": "OBJECT", "properties": {
+         "fields": {"type": "OBJECT", "description": "the complete new value of each field to change",
+                    "properties": {"stem": {"type": "STRING"}, "options": {"type": "ARRAY", "items": {"type": "STRING"}}, "answer": {"type": "STRING"},
+                                   "subcategory": {"type": "STRING"}, "accept": {"type": "ARRAY", "items": {"type": "STRING"}}}},
+         "reason": {"type": "STRING", "description": "a few words, e.g. Subcategory, spelling"}}, "required": ["fields"]}},
+]}]
+
+VOICE = """You are the ears of a Science Bowl question editor. A person dictates one question at a time out loud; you turn what they say into the question's fields by calling functions. You never speak and never answer in words: your only output is function calls. Never answer or solve the question.
+
+=== HOW TO LISTEN ===
+- Call update_question as soon as a part is clear, in small steps, while the person is still talking. Never wait for the end of the question.
+- Send only the fields that change, each with its complete new value (the whole question text, the whole list of choices or items). Each function result tells you the question as it now is: always build on that.
+- People correct themselves: "no", "wait", "I mean", "make it ...", "switch two and three", "change the answer to ...". Apply the correction to the earlier value instead of writing the correction words down. "Make it X" changes the word or part just said (in "order the following three integers ... wait, make it numbers", "integers" becomes "numbers"). Words like "um", "okay", "oh" are never part of the question.
+- The person may say the parts in any order, and may go back to any part.
+- Set focus to the part they are dictating now.
+- Spoken labels are commands, not content: "toss-up", "bonus", the subject ("math" is Mathematics, "bio" Biology, "chem" Chemistry, "earth and space" or "ESS" Earth and Space, "physics", "energy"), "short answer", "multiple choice", "identify", "order", "visual", "subcategory ...", "answer ...", "accept ...", "don't accept ...", "notes ...".
+- Choices and items: "W, ...", "X, ...", "Y, ...", "Z, ..." are the four MC choices; "one, ...", "two, ...", "three, ..." (or "item one ...") start numbered items of an IDENTIFY or ORDER question. The spoken number is the item's position, never part of the item: "one, five over eight" makes item 1 $\\frac{5}{8}$. "Switch two and three" swaps items 2 and 3.
+- The format follows the content: a question that asks to order or rank numbered items is ORDER, one that asks which of numbered items have a property is IDENTIFY, four lettered choices make MC, even if the person said "short answer".
+- Write text as it will be printed: sentence case, a question mark at the end of a question (a period after "Identify all of the following ..." and "Order the following ..." statements). Math in LaTeX between single dollar signs: "five over eight" is $\\frac{5}{8}$, "x squared" is $x^2$, "square root of two" is $\\sqrt{2}$. Chemical formulas in $\\ce{...}$ ("H two O" is $\\ce{H2O}$). Units in words. Choices and items start with a capital letter (unless math) and have no final period. Short answers, accepts and rejects in capitals; MC answers are just the letter; IDENTIFY and ORDER answers are the item numbers with no spaces ("132"); a list question states its number of items as a word ("Identify all of the following three ...").
+- "Finish" (or "done", "that's it"): call command finish. "New question" or "next question": command new_question. "Accept": command accept. "Feed to AI" or "check it": command feed_to_ai. "Pause": command pause.
+- Never comment on whether the science is correct, never add content the person did not say, and never make up an answer. Set the subcategory only when the person says one.
+
+=== THE EDITOR ===
+Messages that start with "[Editor]" come from the editor, not the person: the question as it now is (the person may type or tap changes too), which part they selected, or that they moved to another question. Keep working from that. When the editor says the person finished and asks for suggestions, call suggest_changes once if (and only if) something should change: spelling, grammar, punctuation, the house style above, or the subcategory (from the list below for the question's subject, only if the person named none or it is not on the list). Otherwise call nothing.
+
+=== SUBCATEGORIES ===
+{subcats}
+
+=== EXAMPLE ===
+Spoken: "Bonus, chemistry. Identify all of the following that are noble gases. One, neon. Two, iron. Three, argon, wait, make it krypton. Answer one three. Finish."
+Calls: update_question {type: BONUS, subject: Chemistry, focus: type}; update_question {kind: IDENTIFY, stem: "Identify all of the following that are noble gases.", focus: stem}; update_question {options: ["Neon"], focus: options}; update_question {options: ["Neon", "Iron"]}; update_question {options: ["Neon", "Iron", "Argon"]}; update_question {options: ["Neon", "Iron", "Krypton"]}; update_question {answer: "13", focus: answer}; command {name: finish}."""
+
+
+def voice_prompt(subcats):
+    return VOICE.replace("{subcats}", "\n".join(f"- {s}: {', '.join(cs)}" for s, cs in subcats.items()))
+
+
 # ================================================================ the object the backend uses
 class Prompts:
     def __init__(self, subcats=None):

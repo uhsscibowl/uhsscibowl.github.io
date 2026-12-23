@@ -167,6 +167,7 @@ export class Editor {
 
   // ------------------------------------------------------------------ layout
   draw() {
+    if (this.voice) { this.voice.draw(); return; }   // voice mode has the screen: it draws the question its own way
     const p = this.p;
     hints.off = !!state.me.admin || !this.editable;
     this.saveBtn = btn("btn solid", "floppy-disk", "Save", "Save (Ctrl+S)", () => this.save());
@@ -175,7 +176,9 @@ export class Editor {
     this.rail = h("ol");
     this.main = h("div");
     this.reviewBox = h("div");
-    clear(this.panel, this.topbar(), this.reviewBox, h("div.editor", h("div", this.railBox()), this.main));
+    clear(this.panel, this.topbar(), this.reviewBox, h("div.editor", h("div", this.railBox()), this.main),
+      // on a phone, voice mode is the big microphone at the bottom
+      this.editable && !this.demo && p.kind !== "deleted" ? h("button.voicefab", { type: "button", title: "Voice mode", onclick: () => this.openVoice() }, icon("microphone")) : null);
     this.drawReview();
     this.drawRail();
     this.drawCard();
@@ -218,6 +221,7 @@ export class Editor {
       this.editable && !bin ? btn("btn icon", "file-import", null, "Import", async () => (await import("./importer.js")).importDialog({ packetId: p.id, onDone: () => this.reloadAll() })) : null,
       btn("btn icon", "download", null, "Export", async () => (await import("./exportdlg.js")).exportDialog([p], this.dirty())),
       btn("btn icon", "chart-simple", null, "Statistics", () => this.statsDialog()),
+      this.editable && !this.demo && !bin ? btn("btn icon", "microphone", null, "Voice mode", () => this.openVoice()) : null,
       m && !p.published_at && !dump ? btn("btn icon", "trash", null, "Delete packet", () => this.deletePacket()) : null,
       h("span.grow"),
       this.editable ? this.discardBtn : null,
@@ -996,8 +1000,10 @@ export class Editor {
         if (!strip) return;
         const ansOrder = x.answer.split("").map(Number).filter((k) => k >= 1 && k <= n);
         const missing = [...Array(n).keys()].map((i) => i + 1).filter((k) => !ansOrder.includes(k));
-        clear(strip, ansOrder.map((k) => h("span.pill", { "data-k": k }, h("b", k), " ", (x.options[k - 1] || "").slice(0, 30))),
-          missing.map((k) => h("span.pill.ghost", { "data-k": k }, h("b", k), " ", (x.options[k - 1] || "").slice(0, 30))));
+        // each item typeset (math as math), cut short if long
+        const short = (o) => { const t = o || ""; return t.length > 40 && !t.includes("$") ? t.slice(0, 38) + "…" : t; };
+        clear(strip, ansOrder.map((k) => h("span.pill", { "data-k": k }, h("b", k), " ", h("span", { html: renderText(short(x.options[k - 1])) }))),
+          missing.map((k) => h("span.pill.ghost", { "data-k": k }, h("b", k), " ", h("span", { html: renderText(short(x.options[k - 1])) }))));
       };
       if (order) {
         strip = h("div.strip", { title: "Answer order" });
@@ -1873,6 +1879,12 @@ export class Editor {
       res.summary ? h("div", { html: renderText(res.summary) }) : null,
       res.packet.map(packetRow),
       (res.cannot || []).map((c) => h("div.line", icon("hand"), c.ref && res.refs?.[c.ref] ? refPill(res.refs[c.ref]) : null, h("span", { html: renderText(c.note || "") })))));
+  }
+
+  /** Voice mode: dictate the current question (or a new one). */
+  async openVoice() {
+    if (!this.qs.length) this.add(["TOSS-UP"]);
+    (await import("./voice.js")).voiceMode(this);
   }
 
   /** Feedback from a packet review run in any AI chat (the review window's copied prompt): pasted here, it shows like a

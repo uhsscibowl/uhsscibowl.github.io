@@ -7,7 +7,9 @@ import re
 import secrets
 import threading
 import time
-from datetime import timedelta
+from datetime import timedelta, timezone
+
+import httpx
 
 from fastapi import Body, FastAPI, File, Form, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -1602,6 +1604,64 @@ def import_ai(request: Request, data: dict = Body(default={})):
                 break
             time.sleep(0.2)
     return import_result(db, me, token)
+
+
+# ================================================================ voice mode (Gemini Live, browser to Google directly)
+LIVE_WS = ("wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService."
+           "BidiGenerateContentConstrained?access_token=")
+
+
+@app.post("/api/voice/session")
+def voice_session(request: Request, data: dict = Body(default={})):
+    """An ephemeral Gemini Live token for voice mode, with the whole setup (model, prompt, functions, transcription, turn
+    detection, compression, resumption) locked into it; the browser connects to Google with it, and no audio or message
+    passes through here.  `handle` resumes a session that dropped (or that Google asked to move)."""
+    me = me_of(request)
+    require_person(me)
+    db = get_db()
+    s = all_settings(db)
+    P = prompts.get()
+    keys = ai.keys_for("google")
+    if not keys:
+        raise ApiError(503, "exhausted")
+    n = int(shared.get("voice:n") or 0)
+    shared.put("voice:n", n + 1, 86400 * 30)
+    handle = str(data.get("handle") or "")[:200]
+    t = now()
+    z = lambda d: d.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    last = None
+    for model in s.get("voice_models") or ["gemini-4-live"]:
+        setup = {"model": f"models/{model}", "generationConfig": {"responseModalities": ["AUDIO"]},
+                 "systemInstruction": {"parts": [{"text": prompts.voice_prompt(P.subcategories)}]}, "tools": prompts.VOICE_TOOLS,
+                 "inputAudioTranscription": {},
+                 "realtimeInputConfig": {"automaticActivityDetection": {"silenceDurationMs": 400, "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH"}},
+                 "contextWindowCompression": {"slidingWindow": {}}, "sessionResumption": {"handle": handle} if handle else {}}
+        for i in range(len(keys)):
+            k = (n + i) % len(keys)
+            try:
+                r = httpx.post("https://generativelanguage.googleapis.com/v1beta/auth_tokens", headers={"x-goog-api-key": keys[k]}, timeout=20,
+                               json={"uses": 1, "expireTime": z(t + timedelta(minutes=30)),
+                                     "newSessionExpireTime": z(t + timedelta(minutes=2)),
+                                     "bidiGenerateContentSetup": setup})
+            except httpx.HTTPError as e:
+                last = repr(e)
+                continue
+            if r.status_code == 200 and r.json().get("name"):
+                print(f"VOICE session {me.id} {model} key#{k + 1}{' resume' if handle else ''}")
+                return {"url": LIVE_WS + r.json()["name"], "model": model, "fields": prompts.VOICE_FIELDS}
+            last = f"{r.status_code} {r.text[:200]}"
+            print(f"VOICE token {model} key#{k + 1}: {last}")
+    raise ApiError(503, "exhausted", {"why": last})
+
+
+@app.post("/api/voice/log")
+def voice_log(request: Request, data: dict = Body(default={})):
+    """Voice mode's transcript and events, written to the Modal logs for debugging (nothing is stored)."""
+    me = me_of(request)
+    require_person(me)
+    for line in (data.get("lines") or [])[:200]:
+        print(f"VOICE {me.id} {str(line)[:500]}")
+    return {"ok": True}
 
 
 @app.post("/api/people/lookup")

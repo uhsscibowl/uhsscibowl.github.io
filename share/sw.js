@@ -6,7 +6,7 @@ const CORE = [
   "./", "index.html", "config.js", "css/share.css",
   "js/app.js", "js/api.js", "js/dom.js", "js/text.js", "js/editor.js", "js/packets.js", "js/offline.js", "js/offlinestore.js",
   "js/importer.js", "js/exportdlg.js", "js/settings.js", "js/search.js", "js/leaderboard.js", "js/people.js", "js/images.js",
-  "js/markdown.js", "js/tutorial.js", "js/demo.js", "js/admin.js",
+  "js/markdown.js", "js/tutorial.js", "js/demo.js", "js/admin.js", "js/voice.js",
   "vendor/katex/katex.min.css", "vendor/katex/katex.min.js", "vendor/katex/mhchem.min.js", "vendor/Sortable.min.js", "vendor/marked.min.js",
   "vendor/fontawesome/css/fontawesome.min.css", "vendor/fontawesome/css/solid.min.css", "vendor/fontawesome/css/regular.min.css", "vendor/fontawesome/css/brands.min.css", "vendor/fontawesome/webfonts/fa-brands-400.woff2",
   "vendor/fontawesome/webfonts/fa-solid-900.woff2", "vendor/fontawesome/webfonts/fa-regular-400.woff2",

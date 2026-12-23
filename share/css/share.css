@@ -648,3 +648,34 @@ table.stats tr.subj td { border-top: 2px solid var(--ink); }
 /* select mode on a touchscreen: a bar over the rail; no text selection or callout on a long press */
 .rail .selbar { display: flex; gap: .4rem; align-items: center; padding: 6px 8px; border-bottom: 2px solid var(--ink); background: var(--blue-tint); }
 .rail li { -webkit-touch-callout: none; -webkit-user-select: none; }
+/* ---------------------------------------------------------------- voice mode: the question alone, full screen */
+.voicefab { display: none; }
+@media (max-width: 900px) {
+  .voicefab { display: grid; place-items: center; position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 50; width: 4.4rem; height: 4.4rem;
+    border-radius: 50%; border: 0; background: var(--purple); color: var(--white); font-size: 1.8rem; box-shadow: 0 6px 18px rgba(27, 21, 48, .3); }
+}
+body.voicing { overflow: hidden; }
+.voice { position: fixed; inset: 0; z-index: 900; background: var(--white); display: flex; flex-direction: column; overflow: hidden; }
+.voice .vtop { display: flex; gap: .5rem; align-items: center; padding: 10px 14px; border-bottom: 2px solid var(--ink); }
+.voice .vstatus.live { background: var(--green-tint); color: var(--green); }
+.voice .vstatus.busy { background: var(--purple-tint); }
+.voice .vlevel { width: 6px; height: 1.4em; border-radius: 3px; background: var(--well); display: inline-flex; align-items: flex-end; overflow: hidden; }
+.voice .vlevel i { display: block; width: 100%; height: 100%; background: var(--green); transform-origin: bottom; transform: scaleY(.15); transition: transform .08s; }
+.voice .vhead { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; padding: 10px 14px 0; }
+.voice .vhead select.box, .voice .vhead input.box { font-size: 1rem; }
+.voice .vcard { flex: 1; overflow: auto; padding: 0 6px; }
+.voice .vcard .qcard { border: 0; border-radius: 0; box-shadow: none; padding-top: 6px; }
+.voice .vcard .qcard > .row:first-child, .voice .vcard .qcard > .editable:has(> .seg) { display: none; }
+.voice .vcard .cardfoot .pill, .voice .vcard .cardfoot button[aria-label="Preview"], .voice .vcard .cardfoot button[aria-label="More"] { display: none; }
+.voice .vfocus { outline: 3px solid var(--purple); outline-offset: 3px; border-radius: 12px; }
+.voice .vmissing { outline: 3px solid var(--red); outline-offset: 3px; border-radius: 12px; }
+.voice .vheard { min-height: 1.6em; padding: 4px 16px; color: var(--ink-soft); font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.voice .vsug { margin: 4px 14px; border: 2px solid var(--purple); border-radius: var(--r); padding: 8px 10px; display: grid; gap: 4px; }
+.voice .vsugrow { display: grid; grid-template-columns: 7em 1fr; gap: .5rem; }
+.voice .vlog { margin: 4px 14px; max-height: 30vh; overflow: auto; font-size: .75rem; background: var(--well); border-radius: 10px; padding: 8px; white-space: pre-wrap; }
+.voice .vactions { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: center; padding: 10px 14px; border-top: 2px solid var(--ink); }
+.voice .vword { font-size: 1.05rem; padding: .55em 1.1em; }
+.voice .vbelt { display: flex; gap: 6px; overflow-x: auto; padding: 8px 14px 14px; scroll-snap-type: x proximity; }
+.voice .vbelt .pill { flex: none; scroll-snap-align: center; cursor: pointer; }
+.voice .vbelt .pill.on { outline: 3px solid var(--ink); outline-offset: 1px; }
+@media (max-width: 900px) { .voice .vword { flex: 1 1 40%; } }
