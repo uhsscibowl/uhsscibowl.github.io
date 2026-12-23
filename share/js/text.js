@@ -16,6 +16,10 @@ export function subjectFor(v) {
 export const UPPER_SHORT = { Biology: "BIO", Chemistry: "CHEM", "Earth and Space": "ESS", Physics: "PHYS", Mathematics: "MATH", Energy: "ENERGY" };
 export const LETTERS = ["W", "X", "Y", "Z"];
 export const KINDS = ["SA", "MC", "IDENTIFY", "ORDER", "VISUAL"];
+/** A visual bonus set to "Single question?": its one part with the question's own text (else null). */
+export function singlePart(q) {
+  return q?.kind === "VISUAL" && q.parts?.length === 1 && q.parts[0].single ? { ...q.parts[0], stem: q.stem } : null;
+}
 
 // ---------------------------------------------------------------- §4.6 characters
 const PLAIN = { "\u201c": '"', "\u201d": '"', "\u201e": '"', "\u2018": "'", "\u2019": "'", "\u201a": "'", "\u2013": "-", "\u2014": "--",
@@ -388,7 +392,11 @@ export function lint(q) {
   };
   if (q.kind === "VISUAL") {
     if (!q.image) out.push({ text: "No image", path: ["image"] });
-    q.parts.forEach((p, i) => { kindChecks(p, ["parts", i]); if (!p.answer) out.push({ text: "No answer", path: ["parts", i, "answer"] }); });
+    // every part removed: the bolt makes it a single question
+    if (!q.parts.length) out.push({ text: "No parts", path: ["parts"], k: "noparts", apply: (y) => { y.parts = [{ ...emptyPart(0), single: true, stem: "" }]; } });
+    const one = singlePart(q);
+    if (one) { kindChecks(one, ["parts", 0]); if (!one.answer) out.push({ text: "No answer", path: ["parts", 0, "answer"] }); }
+    else q.parts.forEach((p, i) => { kindChecks(p, ["parts", i]); if (!p.answer) out.push({ text: "No answer", path: ["parts", i, "answer"] }); });
   } else kindChecks(q, []);
   // drop exact duplicates (same text and path) and what was dismissed on this question
   const seen = new Set();
@@ -437,6 +445,8 @@ export function previewHTML(q) {
     if (x.reject.length) s += `<div>DO NOT ACCEPT: ${x.reject.map(renderText).join("; ")}</div>`;
     return s;
   };
+  const one = singlePart(q);
+  if (one) return body(one) + ans(one) + (q.notes ? `<div class="read">NOTE: ${renderText(q.notes)}</div>` : "");
   if (q.kind === "VISUAL") {
     return `<div>${renderText(q.stem)}</div>` + q.parts.map((p) => `<div style="margin-top:.5em">${body(p, `<b>${p.label})</b> `)}${ans(p)}</div>`).join("") +
       (q.notes ? `<div class="read">NOTE: ${renderText(q.notes)}</div>` : "");

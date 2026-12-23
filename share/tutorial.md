@@ -31,11 +31,11 @@ At the right end of each row:
 
 All AI use is optional, and it's for when your captain gets really lazy one week. You can still publish packets and do everything without clicking the AI button.
 
-Drag rows to reorder them. A thin amber line between two rows warns about the order, for example two toss-ups in a row, or a toss-up and bonus on different subjects. `shift`-click selects a range of questions, and `ctrl`-click picks out several individually. Drag any one of the selected questions and the rest come along: the row you drag shows how many there are and the first and last of them. Escape clears the selection.
+Drag rows to reorder them. A thin amber line between two rows warns about the order, for example two toss-ups in a row, or a toss-up and bonus on different categories. `shift`-click selects a range of questions, and `ctrl`-click picks out several individually. Drag any one of the selected questions and the rest come along: the row you drag shows how many there are and the first and last of them. Escape clears the selection.
 
 ### The question
 
-Along the top of a question are toss-up or bonus, the subject (type into the <i class="fa-solid fa-pen"></i> box for a nonstandard subject), and a subcategory. Below that, pick the kind of question:
+Along the top of a question are toss-up or bonus, the category (type into the <i class="fa-solid fa-pen"></i> box for a nonstandard category), and a subcategory. Below that, pick the kind of question:
 
 * **SA**, short answer
 * **MC**, multiple choice
@@ -76,7 +76,7 @@ Nothing is saved until you press **Save** or Ctrl+S. Delete removes the selected
 
 ### Without internet
 
-The site keeps a copy of itself and of the packets you open (and your school's newest ones), so it opens and you can read them with no connection; a grey bar and a crossed-out Wi-Fi sign among the buttons at the top say you're offline (click the sign to check again right away), and nothing can be changed until the connection is back. To write questions offline, use an **offline packet**: the <i class="fa-solid fa-plus"></i> card with the crossed-out Wi-Fi sign, which appears on the shelf when you're offline, makes them, with the same choices as a new packet (names, difficulties, how many pairs, and the subject order). It lives only in this browser, works like any packet (without AI checks), and **Save** keeps it on this device; <i class="fa-solid fa-download"></i> downloads it as TeX or Markdown. Back online, <i class="fa-solid fa-code-merge"></i> merges it into a real packet you pick: at the end, at the start or after a question, filling that packet's empty questions of the same type and subject first if you like, and sorting afterwards with the Sort window's preview. The packet opens with the questions in it; **Save** there makes them real, and then you can keep the offline packet or throw it away. It never merges by itself.
+The site keeps a copy of itself and of the packets you open (and your school's newest ones), so it opens and you can read them with no connection; a grey bar and a crossed-out Wi-Fi sign among the buttons at the top say you're offline (click the sign to check again right away), and nothing can be changed until the connection is back. To write questions offline, use an **offline packet**: the <i class="fa-solid fa-plus"></i> card with the crossed-out Wi-Fi sign, which appears on the shelf when you're offline, makes them, with the same choices as a new packet (names, difficulties, how many pairs, and the category order). It lives only in this browser, works like any packet (without AI checks), and **Save** keeps it on this device; <i class="fa-solid fa-download"></i> downloads it as TeX or Markdown. Back online, <i class="fa-solid fa-code-merge"></i> merges it into a real packet you pick: at the end, at the start or after a question, filling that packet's empty questions of the same type and category first if you like, and sorting afterwards with the Sort window's preview. The packet opens with the questions in it; **Save** there makes them real, and then you can keep the offline packet or throw it away. It never merges by itself.
 
 ## The AI check
 
@@ -85,7 +85,7 @@ On a saved question, <i class="fa-solid fa-wand-magic-sparkles"></i> (or `ctrl+e
 The chitin question below has already been checked. Here's what each piece means:
 
 * **Minor Issues** is the verdict. The paragraph under it says what the AI found.
-* <i class="fa-solid fa-bolt"></i> **Cell Biology** is a suggested subcategory. A subject change (like `Bio → Phys`) shows up the same way. Click one to apply it. If your answer is missing or wrong, the AI's answer shows up the same way too, and clicking it fills it in.
+* <i class="fa-solid fa-bolt"></i> **Cell Biology** is a suggested subcategory. A category change (like `Bio → Phys`) shows up the same way. Click one to apply it. If your answer is missing or wrong, the AI's answer shows up the same way too, and clicking it fills it in.
 * **+ POLY-N-ACETYLGLUCOSAMINE** is another correct answer the AI thinks you should accept. Clicking it adds it to the accepted answers. Answers have to be exact unless the question asks for rounding, so the AI won't suggest accepting a rounded number.
 * On the right: <i class="fa-solid fa-brain"></i> shows the AI's reasoning (it streams there while the check runs), <i class="fa-solid fa-copy"></i> copies the result, and the gray pill names the model that answered. Click that pill to see the exact instructions the AI was given, and copy them.
 * Any of these suggestions can be hidden with its ×, the same way as the amber pills.
@@ -102,7 +102,7 @@ The AI only checks finished questions, since it never writes anything for you: t
 
 **Move** under the list opens every other packet you can edit. Drag a saved question out of the list and drop it onto one to move it there; the list opens by itself once you drag out.
 
-<i class="fa-solid fa-box-archive"></i> under the list sends the selected questions to your school's **Dump** packet instead of deleting them. The Dump is a heap of questions in no particular order (toss-ups, then bonuses, by subject) that you can move back into a packet any time. It can't be renamed, published or deleted.
+<i class="fa-solid fa-box-archive"></i> under the list sends the selected questions to your school's **Dump** packet instead of deleting them. The Dump is a heap of questions in no particular order (toss-ups, then bonuses, by category) that you can move back into a packet any time. It can't be renamed, published or deleted.
 
 ## Importing questions
 
@@ -110,7 +110,7 @@ The AI only checks finished questions, since it never writes anything for you: t
 
 **Skip AI parsing?** sits under each paste box and document. The site tries to read each one itself as soon as you add it:
 
-* **Yes** means the site reads it exactly as it is, and shows how many questions it found. This works for this site's own downloads, for anything written in the site's format (a marker such as TOSS-UP or BONUS, a number and a subject, then the question and ANSWER:), and for the reply of an outside AI chat that used the site's prompt.
+* **Yes** means the site reads it exactly as it is, and shows how many questions it found. This works for this site's own downloads, for anything written in the site's format (a marker such as TOSS-UP or BONUS, a number and a category, then the question and ANSWER:), and for the reply of an outside AI chat that used the site's prompt.
 * **No** means an AI splits it up. If the site can't read an input at all, it stays on **No**. For captains this is the strong review AI, which copies every question word for word; anything it changed anyway gets a red **Text changed** pill.
 
 While an AI works, a small window shows what it's doing: finding an AI that's free right now (and which ones were busy, with the retries left), generating, then reading its reply. Cancel stops it. If no AI is free, the error offers the way around it: <i class="fa-solid fa-robot"></i> **Copy prompt** copies the site's instructions for any AI chat. Paste them into a chat (ChatGPT, Gemini, Claude...), add or upload your questions, then paste the chat's reply into a paste box with **Skip AI parsing?** on **Yes**. That's also the way to bring in a PDF or a scan the site can't open.
@@ -121,7 +121,7 @@ Then choose where the questions go:
 * a new packet (captains), with a name and difficulty;
 * **Create packet per round (AI)** (captains): one new packet for each round in what you import. The rounds come from the inputs themselves: a CSV's round column, the round of each question in a ZIP, or, for pasted text, the round headings an AI finds ("Round 3", "RR2", a new set's title). Text with no round headings ends up as one packet.
 
-<i class="fa-solid fa-arrow-down-wide-short"></i> sorts the questions into a subject order as they come in, and <i class="fa-solid fa-eraser"></i> leaves out empty ones.
+<i class="fa-solid fa-arrow-down-wide-short"></i> sorts the questions into a category order as they come in, and <i class="fa-solid fa-eraser"></i> leaves out empty ones.
 
 **AI?** decides whether the review AI gives feedback after the import: under **AI Options** you pick what it may change, the same choices as a packet review. Each new packet gets its own review, and each review is one of your daily Gemini 4 Hydrogen calls. The same choices also go into **Copy prompt**, so an outside AI chat can suggest the same kinds of changes: its suggestions show up on the questions before you import, to accept or reject, and changes you set to apply are already made.
 
@@ -129,7 +129,7 @@ Nothing gets added right away. Every question shows up first, editable like any 
 
 Tips for a smooth import:
 
-* Keep each question's parts together and in the usual order: the marker and number, the subject and format, the question, the choices W) to Z), then ANSWER:. Accepts and rejects in parentheses after the answer are kept.
+* Keep each question's parts together and in the usual order: the marker and number, the category and format, the question, the choices W) to Z), then ANSWER:. Accepts and rejects in parentheses after the answer are kept.
 * Big documents work, but split very long ones (several full packets) into a few imports, so one problem doesn't hold up the rest.
 * Check the amber and red pills before pressing Import: they point at what the site wasn't sure of.
 * Captains can bring in authors too: a CSV's author column (as in this site's CSV downloads), or a line like "Author: ctimothy" next to a question, which the AI picks up. Before importing, any name that isn't a username here gets one window to settle them all: an existing person, a new student (several names can become the same new person; the new codes download as a file), or no author.
@@ -164,7 +164,7 @@ Search covers every question you can see. Type some words, and narrow things dow
 |---|---|
 | `author:` | `author:ctimothy` |
 | `contributor:` | `contributor:yrc` |
-| `sub:` (subject) | `sub:chem` |
+| `sub:` (category) | `sub:chem` |
 | `cat:` (subcategory) | `cat:"organic chemistry"` |
 | `type:` | `type:tu`, `type:b` |
 | `kind:` | `kind:mc`, `kind:identify` |
@@ -179,13 +179,13 @@ A `-` in front leaves things out (`-kind:mc`), and quotes keep words together. A
 
 ## Leaderboard
 
-How many questions each person wrote, by subject, for this week, month or season.
+How many questions each person wrote, by category, for this week, month or season.
 
 <div data-demo="board"></div>
 
 ## Settings
 
-Your usual PDF choices: a logo, a line of text under the title, the font (each button shows it), the size, the paper, the toss-up and bonus colors, and whether to show the captains' Discord names, color, question IDs, the date, subcategories (questions without one just show their subject), and authors: <i class="fa-solid fa-user-slash"></i> none, <i class="fa-solid fa-user"></i> usernames or <i class="fa-solid fa-signature"></i> initials. <i class="fa-solid fa-arrow-rotate-left"></i> puts everything back the way it started. **Lint** turns the amber pills in the editor on and off.
+Your usual PDF choices: a logo, a line of text under the title, the font (each button shows it), the size, the paper, the toss-up and bonus colors, and whether to show the captains' Discord names, color, question IDs, the date, subcategories (questions without one just show their category), and authors: <i class="fa-solid fa-user-slash"></i> none, <i class="fa-solid fa-user"></i> usernames or <i class="fa-solid fa-signature"></i> initials. <i class="fa-solid fa-arrow-rotate-left"></i> puts everything back the way it started. **Lint** turns the amber pills in the editor on and off.
 
 <div data-demo="settings"></div>
 
@@ -197,7 +197,7 @@ These are the extra tools you get as a captain, for packets your school owns.
 
 ### New packets
 
-The <i class="fa-solid fa-plus"></i> card on your school's shelf makes packets. Give each a name and maybe a difficulty (**Add packet** adds another row, to make several at once), add tags (type to find an existing one, or a new one and Enter), and choose how many toss-up/bonus pairs to set up. Every packet gets that many empty slots with their subjects already filled in. <i class="fa-solid fa-arrow-right-long"></i> goes through the subjects in the order you drag them into; <i class="fa-solid fa-shuffle"></i> picks a subject at random for each pair, separately for each packet. The <i class="fa-solid fa-file-import"></i> card next to it imports a file with several rounds as one packet per round.
+The <i class="fa-solid fa-plus"></i> card on your school's shelf makes packets. Give each a name and maybe a difficulty (**Add packet** adds another row, to make several at once), add tags (type to find an existing one, or a new one and Enter), and choose how many toss-up/bonus pairs to set up. Every packet gets that many empty slots with their categories already filled in. <i class="fa-solid fa-arrow-right-long"></i> goes through the categories in the order you drag them into; <i class="fa-solid fa-shuffle"></i> picks a category at random for each pair, separately for each packet. The <i class="fa-solid fa-file-import"></i> card next to it imports a file with several rounds as one packet per round.
 
 ### Sharing
 
@@ -215,7 +215,7 @@ To give a packet to another school, share it with that school (or one of its cap
 
 ### Voice mode
 
-<i class="fa-solid fa-microphone"></i> (on a phone, the big round button at the bottom) lets you write a question by talking. The question fills the screen and fills in as you speak: say the type, subject and format ("toss-up, physics, multiple choice"), then the question, the choices ("W, ..., X, ...") or items ("one, ..., two, ..."), and the answer, in any order. Correct yourself as you go ("no, make it seventeen", "switch two and three"), and type or tap anything at any time; the outline shows which part it's listening to. Say **Finish** when you're done: it saves, outlines anything still missing, may suggest small fixes (say **Accept** or tap it), and stops listening after three seconds unless you say **New question**. **Feed to AI** runs the usual AI check. The pills at the bottom move between questions. The voice AI only writes down what you say; it doesn't judge the science.
+<i class="fa-solid fa-microphone"></i> (on a phone, the big round button at the bottom) lets you write a question by talking. The question fills the screen and fills in as you speak: say the type, category and format ("toss-up, physics, multiple choice"), then the question, the choices ("W, ..., X, ...") or items ("one, ..., two, ..."), and the answer, in any order. Correct yourself as you go ("no, make it seventeen", "switch two and three"), and type or tap anything at any time; the outline shows which part it's listening to. Say **Finish** when you're done: it saves, outlines anything still missing, may suggest small fixes (say **Accept** or tap it), and stops listening after three seconds unless you say **New question**. **Feed to AI** runs the usual AI check. The pills at the bottom move between questions. The voice AI only writes down what you say; it doesn't judge the science.
 
 ### Packet review
 
@@ -234,11 +234,11 @@ While it runs, the panel shows how far through the packet it has got; if it fail
 ### Other tools
 
 * <i class="fa-solid fa-hashtag"></i> adds tags, which everyone can filter by.
-* <i class="fa-solid fa-arrow-down-wide-short"></i> sorts a packet into a subject order, a toss-up and a bonus of each subject in turn, and shows the result before anything changes (and saves it as soon as you confirm), with how many questions of each subject there will be (and how many are empty). <i class="fa-solid fa-puzzle-piece"></i> gives a toss-up or bonus without its partner an empty one, <i class="fa-solid fa-square-plus"></i> adds empty pairs where a subject has run out so the order holds (with **Random**, the pairs, empty ones included, come in random order), and it can leave empty questions out, add empty pairs up to a number of pairs (outlined red if that's fewer than the packet has), and shuffle the questions within each subject, keeping toss-ups with their bonuses if you like (<i class="fa-solid fa-dice"></i> draws again). The counts show, for each subject, how many empty questions the sort makes or removes.
-* <i class="fa-solid fa-chart-simple"></i> shows the packet in numbers: how many questions of each subject and subcategory (and how many are empty), the top three writers, and when it was made.
+* <i class="fa-solid fa-arrow-down-wide-short"></i> sorts a packet into a category order, a toss-up and a bonus of each category in turn, and shows the result before anything changes (and saves it as soon as you confirm), with how many questions of each category there will be (and how many are empty). <i class="fa-solid fa-puzzle-piece"></i> gives a toss-up or bonus without its partner an empty one, <i class="fa-solid fa-square-plus"></i> adds empty pairs where a category has run out so the order holds (with **Random**, the pairs, empty ones included, come in random order), and it can leave empty questions out, add empty pairs up to a number of pairs (outlined red if that's fewer than the packet has), and shuffle the questions within each category, keeping toss-ups with their bonuses if you like (<i class="fa-solid fa-dice"></i> draws again). The counts show, for each category, how many empty questions the sort makes or removes.
+* <i class="fa-solid fa-chart-simple"></i> shows the packet in numbers: how many questions of each category and subcategory (and how many are empty), the top three writers, and when it was made.
 * <i class="fa-solid fa-paste"></i> (captains) takes a packet review done in any AI chat: copy the prompt with <i class="fa-solid fa-robot"></i>, paste the chat's reply back, and its changes show up as suggestions, as if the site's own review had made them.
-* <i class="fa-solid fa-clone"></i> opens the new-packet window set to this packet: the same layout (slots and subjects, but empty), difficulty and tags, so you can change just the difficulty, or make several copies at once.
-* A red <i class="fa-solid fa-star"></i> next to a question's number marks a problem with the packet's order: a toss-up with no bonus after it, a bonus with no toss-up before it, or a pair whose subjects differ. Click it to fix it in one step (add the missing question, or make the pair's subjects match), or to ignore it, once or for the whole packet.
+* <i class="fa-solid fa-clone"></i> opens the new-packet window set to this packet: the same layout (slots and categories, but empty), difficulty and tags, so you can change just the difficulty, or make several copies at once.
+* A red <i class="fa-solid fa-star"></i> next to a question's number marks a problem with the packet's order: a toss-up with no bonus after it, a bonus with no toss-up before it, or a pair whose categories differ. Click it to fix it in one step (add the missing question, or make the pair's categories match), or to ignore it, once or for the whole packet.
 * <i class="fa-solid fa-hand"></i> rates every toss-up's neg-bait at once, without a full AI check.
 * <i class="fa-solid fa-xmark"></i> on a question's AI check, or on a packet review, closes it for everyone (anyone can run it again), handy once it's out of date.
 * Deleted questions wait in your school's **Deleted** packet (captains only), newest first with how long ago they were deleted (hover for the exact time); empty questions aren't kept. Move one back into a packet to restore it, or delete it there for good.

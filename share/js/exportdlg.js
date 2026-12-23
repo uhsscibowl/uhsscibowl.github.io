@@ -14,7 +14,7 @@ const COUNTS = {
   many_items: { body: (w) => [icon("list-ol"), ` ${w.count} long ${w.count === 1 ? "list" : "lists"}`] },
 };
 // what each packet-order pill means (its tooltip)
-const ORDER_TIP = { tu_tu: "No bonus", b_b: "No toss-up", subject: "Subjects differ" };
+const ORDER_TIP = { tu_tu: "No bonus", b_b: "No toss-up", subject: "Categories differ" };
 
 export async function exportDialog(packets, unsaved = false, opts = {}) {
   let format = opts.format || localStorage.getItem("share.exportFormat") || "pdf";

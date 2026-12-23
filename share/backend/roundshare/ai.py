@@ -542,6 +542,8 @@ def suggested_answer(q, ans):
     a string, or for a visual bonus {part label: answer}.  None if it agrees or is missing."""
     norm = lambda a: re.sub(r"\s+", " ", str(a or "")).strip()
     if q["kind"] == "VISUAL":
+        if isinstance(ans, str) and len(q["parts"]) == 1 and q["parts"][0].get("single"):
+            ans = {q["parts"][0]["label"]: ans}   # checked as one question: its answer is the part's
         if not isinstance(ans, dict):
             return None
         cur = {p["label"]: p["answer"] for p in q["parts"]}
@@ -580,6 +582,10 @@ def scrub_feedback(fb):
 
 
 def check_payload(q, level):
+    from .questions import single
+    one = single(q)
+    if one:   # a single-question visual bonus is checked as the one question it is (with its picture)
+        q = {**q, **{k: one.get(k, "") for k in ("kind", "options", "answer", "answer_text", "accept", "reject")}, "parts": [], "visual": True}
     d = {"level": level, "type": q["type"], "subject": q["subject"], "subcategory": q["subcategory"],
          "kind": q["kind"], "stem": q["stem"], "options": q["options"], "answer": q["answer"],
          "accept": q["accept"], "reject": q["reject"], "notes": q["notes"],
@@ -589,6 +595,12 @@ def check_payload(q, level):
         d["selected_items"] = answer_items(q)
     if q["kind"] == "MC" and q.get("answer_text"):
         d["answer_text"] = q["answer_text"]
+    if q["kind"] == "VISUAL":   # the answers are the parts': no empty answer of its own for the model to call missing
+        for k in ("options", "answer", "accept", "reject"):
+            d.pop(k, None)
+    if q.get("visual"):
+        d["visual"] = True
+        d.pop("parts", None)
     return json.dumps(d, ensure_ascii=False)
 
 

@@ -3,28 +3,33 @@
 // speaks: it calls functions (update_question, command, suggest_changes) and the page applies them to the question in
 // the editor.  Typed or tapped changes go back to the model as "[Editor]" notes, so both always agree.
 import { api } from "./api.js";
-import { btn, clear, combo, fail, h, icon, seg, toast } from "./dom.js";
+import { btn, clear, copyText, dialog, fail, h, icon, seg } from "./dom.js";
 import { state } from "./app.js";
 import { LETTERS, SHORT, SUBJECTS, convertText, emptyPart, hasContent, label, numbers, subjectFor } from "./text.js";
 import { unfinished } from "./editor.js";
 
 const FIELDS = ["type", "subject", "subcategory", "kind", "stem", "options", "answer", "accept", "reject", "notes"];
-const KINDS = [{ value: "SA", label: "SA" }, { value: "MC", label: "MC" }, { value: "IDENTIFY", label: "Identify" }, { value: "ORDER", label: "Order" },
-  { value: "VISUAL", label: "Visual" }];
+const KINDS = [{ value: "SA", label: "SA" }, { value: "MC", label: "MC" }, { value: "IDENTIFY", icon: "list-check", label: "Identify" },
+  { value: "ORDER", icon: "arrow-down-1-9", label: "Order" }, { value: "VISUAL", icon: "image", label: "Visual" }];
+const small = () => matchMedia("(max-width: 700px)").matches;   // phones: icons only for the longer formats
 const SOFT_LIMIT = 15 * 60 * 1000;   // after this long, the session ends once the current question is finished
 
 // the microphone as 16 kHz 16-bit mono PCM in 100 ms chunks (resampled from whatever rate the device runs at)
 const WORKLET = `
 class Pcm16 extends AudioWorkletProcessor {
-  constructor(o) { super(); this.rate = o.processorOptions.rate; this.step = this.rate / 16000; this.pos = 0; this.buf = new Int16Array(1600); this.n = 0; this.peak = 0; }
+  constructor(o) { super(); this.rate = o.processorOptions.rate; this.step = this.rate / 16000; this.pos = 0; this.buf = new Int16Array(1600); this.n = 0; this.peak = 0; this.sq = 0; }
   process(inputs) {
     const ch = inputs[0] && inputs[0][0];
     if (!ch) return true;
     for (; this.pos < ch.length; this.pos += this.step) {
       const s = Math.max(-1, Math.min(1, ch[Math.floor(this.pos)]));
       this.peak = Math.max(this.peak, Math.abs(s));
+      this.sq += s * s;
       this.buf[this.n++] = s < 0 ? s * 0x8000 : s * 0x7fff;
-      if (this.n === this.buf.length) { this.port.postMessage({ pcm: this.buf.buffer, level: this.peak }, [this.buf.buffer]); this.buf = new Int16Array(1600); this.n = 0; this.peak = 0; }
+      if (this.n === this.buf.length) {
+        this.port.postMessage({ pcm: this.buf.buffer, level: this.peak, rms: Math.sqrt(this.sq / this.n) }, [this.buf.buffer]);
+        this.buf = new Int16Array(1600); this.n = 0; this.peak = 0; this.sq = 0;
+      }
     }
     this.pos -= ch.length;
     return true;
@@ -39,23 +44,35 @@ const b64 = (buf) => {
   return btoa(s);
 };
 
-/** Voice mode over the editor `ed`: the current question fills the screen; returns when it closes. */
-export function voiceMode(ed) {
+/** Voice mode over the editor `ed`: the current question fills the screen.  The microphone is asked for first: without
+ *  it nothing changes, and a window says so. */
+export async function voiceMode(ed) {
   if (document.querySelector(".voice")) return;
-  const v = new Voice(ed);
+  let stream;
+  try { stream = await getMic(); } catch {
+    const d = dialog(h("h2", icon("microphone-slash")), h("p", "Please allow microphone"), h("div.actions", btn("btn", "xmark", "Cancel", null, () => d.close())));
+    return;
+  }
+  const v = new Voice(ed, stream);
   v.open();
   return v;
 }
 
+const getMic = () => navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+
 class Voice {
-  constructor(ed) {
+  constructor(ed, stream) {
     this.ed = ed;
+    this.stream = stream;
     this.log = [];        // transcript and events (the Transcript panel; sent to the server's logs every few seconds)
     this.unsent = [];
     this.typed = {};      // field -> when the person last typed in it (the model doesn't overwrite a field being typed in)
     this.focus = null;
     this.status = "off";
     this.started = 0;
+    this.settled = new Set();   // questions already written: a different type, category or format starts a new one
+    const q0 = ed.q();
+    if (q0 && hasContent(q0)) this.settled.add(q0.id);
   }
 
   // ------------------------------------------------------------------ the screen
@@ -71,12 +88,14 @@ class Voice {
     this.cardHost = h("div.vcard");
     this.actions = h("div.vactions");
     this.belt = h("div.vbelt");
-    this.logBox = h("pre.vlog", { hidden: true });
+    this.logBox = h("table.vlog");
+    this.logWrap = h("div.vlogwrap", { hidden: true },
+      h("div.row", h("span.grow"), btn("btn sm icon", "copy", null, "Copy", () => copyText(this.log.map((l) => l.join("\t")).join("\n")))), this.logBox);
     this.root = h("div.voice",
       h("div.vtop", this.level, this.statusPill, this.timer, h("span.grow"),
-        btn("btn icon flat", "closed-captioning", null, "Transcript", () => { this.logBox.hidden = !this.logBox.hidden; this.drawLog(); }),
+        btn("btn icon flat", "closed-captioning", null, "Transcript", () => { this.logWrap.hidden = !this.logWrap.hidden; this.drawLog(); }),
         btn("btn icon", "xmark", null, "Close", () => this.close())),
-      this.head, this.cardHost, this.heard, this.sugBox, this.logBox, this.actions, this.belt);
+      this.head, this.cardHost, this.heard, this.sugBox, this.logWrap, this.actions, this.belt);
     document.body.append(this.root);
     document.body.classList.add("voicing");
     ed.main = this.cardHost;
@@ -103,14 +122,16 @@ class Voice {
     const q = this.q();
     if (!q) return;
     const ed = this.ed;
-    const sel = h("select.box.vsubj", { title: "Subject", onchange: (e) => { q.subject = e.target.value; ed.changed(true); this.redraw(); this.tellSoon(); } },
+    const sel = h("select.box.vsubj", { title: "Category", onchange: (e) => { q.subject = e.target.value; ed.changed(true); this.redraw(); this.tellSoon(); } },
       [...SUBJECTS, ...(SUBJECTS.includes(q.subject) ? [] : [q.subject])].map((s) => h("option", { value: s, selected: s === q.subject }, s)));
-    const sub = combo(h("input.box.vsubcat", { value: q.subcategory, placeholder: "Subcategory",
-      oninput: (e) => { q.subcategory = e.target.value; ed.changed(); this.tellSoon(); } }), () => (state.me.subcategories || {})[q.subject] || []);
+    const subs = (state.me.subcategories || {})[q.subject] || [];
+    const sub = h("select.box.vsubcat", { title: "Subcategory", onchange: (e) => { q.subcategory = e.target.value; ed.changed(true); this.tellSoon(); } },
+      h("option", { value: "" }, "Subcategory"), [...subs, ...(q.subcategory && !subs.includes(q.subcategory) ? [q.subcategory] : [])]
+        .map((x) => h("option", { value: x, selected: x === q.subcategory }, x)));
     clear(this.head,
       seg([{ value: "TOSS-UP", label: "TU", cls: "tu" }, { value: "BONUS", label: "B", cls: "b" }], q.type, (t) => { q.type = t; ed.changed(true); this.redraw(); this.tellSoon(); }),
       sel, sub,
-      seg(KINDS.map((k) => ({ ...k, disabled: k.value === "VISUAL" && q.type !== "BONUS" })), q.kind, (k) => { this.setKind(q, k); ed.changed(true); this.redraw(); this.tellSoon(); }));
+      seg(KINDS.map((k) => ({ ...k, ...(small() && k.icon ? { label: null, title: k.label } : {}), disabled: k.value === "VISUAL" && q.type !== "BONUS" })), q.kind, (k) => { this.setKind(q, k); ed.changed(true); this.redraw(); this.tellSoon(); }));
     for (const [f, el] of [["type", this.head.children[0]], ["subject", sel], ["subcategory", sub], ["kind", this.head.children[3]]]) el.dataset.vfield = f;
     ed.drawCard();
     this.drawActions();
@@ -149,7 +170,7 @@ class Voice {
 
   drawTimer() {
     if (!this.started) { this.timer.textContent = ""; return; }
-    const s = Math.floor((Date.now() - this.started) / 1000);
+    const s = Math.floor(((this.stopped || Date.now()) - this.started) / 1000);   // stopped when disconnected
     this.timer.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
   }
 
@@ -180,16 +201,26 @@ class Voice {
     return c.querySelector(`[data-path='["${f}"]']`);
   }
 
-  heardText(t) { this.heard.textContent = t.slice(-160); this.heard.classList.toggle("on", !!t); }
+  /** Everything heard for this question so far (so a misheard word can be found), the latest piece still coming in. */
+  heardText(piece = "") {
+    const t = [this.heardAll || "", piece].filter(Boolean).join(" ");
+    this.heard.textContent = t;
+    this.heard.classList.toggle("on", !!t);
+    this.heard.scrollTop = this.heard.scrollHeight;
+  }
 
   addLog(kind, text) {
-    const line = `${new Date().toLocaleTimeString()} ${kind} ${text}`;
-    this.log.push(line);
-    this.unsent.push(line);
+    const row = [new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }), kind, text];
+    this.log.push(row);
+    this.unsent.push(row.join(" "));
     if (this.log.length > 400) this.log.shift();
-    if (!this.logBox.hidden) this.drawLog();
+    if (!this.logWrap.hidden) this.drawLog();
   }
-  drawLog() { this.logBox.textContent = this.log.slice(-120).join("\n"); this.logBox.scrollTop = this.logBox.scrollHeight; }
+  /** What was heard and done, as a table (time, what, details); Copy gives it as tab-separated text. */
+  drawLog() {
+    clear(this.logBox, h("tbody", this.log.slice(-150).map(([t, k, x]) => h("tr." + k, h("td.mono.soft.nw", t), h("td.nw", h("b", k)), h("td", x)))));
+    this.logWrap.scrollTop = this.logWrap.scrollHeight;
+  }
   sendLog() {
     if (!this.unsent.length) return;
     const lines = this.unsent.splice(0, 200);
@@ -199,7 +230,7 @@ class Voice {
   // ------------------------------------------------------------------ the microphone
   async mic() {
     if (this.ctx) return;
-    this.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    if (!this.stream || this.stream.getTracks().every((t) => t.readyState === "ended")) this.stream = await getMic();
     this.ctx = new AudioContext();
     await this.ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: "application/javascript" })));
     const src = this.ctx.createMediaStreamSource(this.stream);
@@ -210,7 +241,7 @@ class Voice {
     this.node.port.onmessage = (e) => this.chunk(e.data);
   }
 
-  chunk({ pcm, level }) {
+  chunk({ pcm, level, rms = level / 3 }) {
     this.level.firstChild.style.transform = `scaleY(${Math.min(1, 0.15 + level * 2.5)})`;
     if (this.status === "paused") {   // nothing goes out, except a moment of silence now and then so the session stays open
       if (Date.now() - (this.lastSent || 0) > 30000 && this.ws?.readyState === 1 && this.ready) {
@@ -223,7 +254,7 @@ class Voice {
     this.lastSent = Date.now();
     if (level > 0.06) { this.lastVoice = Date.now(); if (this.nudge) { this.nudge = false; this.drawActions(); } }
     const msg = JSON.stringify({ realtimeInput: { audio: { data: b64(pcm), mimeType: "audio/pcm;rate=16000" } } });
-    if (this.ws?.readyState === 1 && this.ready) this.ws.send(msg);
+    if (this.ws?.readyState === 1 && this.ready) { this.turns(rms, true); this.ws.send(msg); this.turns(rms, false); }
     else if (this.status === "reconnecting" || this.status === "connecting") {   // nothing said while reconnecting is lost
       (this.held ||= []).push(msg);
       if (this.held.length > 600) this.held.shift();   // at most a minute
@@ -235,12 +266,37 @@ class Voice {
     }
   }
 
+  /** The page marks the turns: one starts when the person starts speaking, and ends at a pause (0.4 s), or at the first
+   *  dip between words after 2.5 s (at most 5 s), so the model fills fields in while the person is still talking. */
+  turns(rms, before) {
+    this.floor ??= 0.006;
+    const thr = Math.max(0.012, this.floor * 3), speech = rms > thr, now = Date.now();
+    if (!speech) this.floor = 0.9 * this.floor + 0.1 * rms;
+    if (before) {
+      if (!this.active && speech) { this.ws.send('{"realtimeInput":{"activityStart":{}}}'); this.active = true; this.turnAt = now; this.quiet = 0; }
+      return;
+    }
+    if (!this.active) return;
+    this.quiet = speech ? 0 : this.quiet + 100;
+    const long = now - this.turnAt;
+    if (this.quiet >= 400 || (long > 2000 && rms < thr * 2) || long > 4000) {
+      this.ws.send('{"realtimeInput":{"activityEnd":{}}}');
+      this.active = false;
+      this.addLog("turn", `${(long / 1000).toFixed(1)} s`);
+      if (this.status === "listening") this.setStatus("processing");
+    }
+  }
+
   // ------------------------------------------------------------------ the session
   async start() {
     this.ended = false;
     this.setStatus("connecting");
-    try { await this.mic(); } catch (e) { this.setStatus("off"); toast("Microphone blocked", "bad"); this.addLog("error", String(e)); return; }
-    this.started ||= Date.now();
+    try { await this.mic(); } catch (e) {
+      this.setStatus("off"); this.addLog("error", String(e));
+      const d = dialog(h("h2", icon("microphone-slash")), h("p", "Please allow microphone"), h("div.actions", btn("btn", "xmark", "Cancel", null, () => d.close())));
+      return;
+    }
+    this.started = Date.now(); this.stopped = null;   // the clock counts this connection
     await this.connect();
   }
 
@@ -253,6 +309,7 @@ class Voice {
     }
     this.model = s.model;
     this.ready = false;
+    this.active = false;
     const ws = new WebSocket(s.url);
     this.ws = ws;
     ws.onopen = () => ws.send(JSON.stringify({ setup: { model: `models/${s.model}` } }));
@@ -297,13 +354,14 @@ class Voice {
     if (m.sessionResumptionUpdate?.resumable && m.sessionResumptionUpdate.newHandle) this.handle = m.sessionResumptionUpdate.newHandle;
     if (m.goAway) { this.addLog("goaway", m.goAway.timeLeft || ""); const old = this.ws; this.ws = null; old?.close(); this.connect(this.handle); return; }
     if (m.voiceActivity?.type === "ACTIVITY_END" && this.status === "listening") this.setStatus("processing");
-    if (m.voiceActivity?.type === "ACTIVITY_START") this.heardText("");
+
     const sc = m.serverContent;
     if (sc) {
       if (sc.inputTranscription?.text) { this.heardBuf = (this.heardBuf || "") + sc.inputTranscription.text; this.heardText(this.heardBuf); }
       if (sc.turnComplete || sc.generationComplete) {
-        if (this.heardBuf) this.addLog("heard", this.heardBuf);
+        if (this.heardBuf) { this.addLog("heard", this.heardBuf); this.heardAll = [this.heardAll, this.heardBuf.trim()].filter(Boolean).join(" "); }
         this.heardBuf = "";
+        this.heardText();
         if (this.status === "processing") this.setStatus("listening");
       }
     }
@@ -359,8 +417,16 @@ class Voice {
 
   /** Puts fields the model heard into the question (a field typed in during the last two seconds is left alone). */
   update(a, force = false) {
-    const q = this.q();
+    let q = this.q();
     if (!q) return;
+    // a question already written (there when voice mode opened or moved to, or finished) whose type, category or format
+    // is now said differently: that's a new question, in the next empty slot
+    const subj = a.subject ? subjectFor(a.subject) || String(a.subject).trim() : null;
+    if (!force && this.settled.has(q.id) && hasContent(q) && ((a.type && a.type !== q.type) || (subj && subj !== q.subject) || (a.kind && a.kind !== q.kind))) {
+      this.blank();
+      q = this.q();
+      this.addLog("editor", "New question (type, category or format differs)");
+    }
     const fresh = (f) => !force && Date.now() - (this.typed[f] || 0) < 2000;
     const text = (s) => convertText(String(s ?? "")).text;
     const caps = (s) => (/[$\\]/.test(s) ? s : s.toUpperCase());
@@ -411,7 +477,8 @@ class Voice {
   suggest(a) {
     const f = a.fields && typeof a.fields === "object" ? a.fields : {};
     const q = this.q();
-    const keys = Object.keys(f).filter((k) => ["stem", "options", "answer", "subcategory", "accept"].includes(k) && JSON.stringify(f[k]) !== JSON.stringify(q?.[k]));
+    // never an answer: the voice AI doesn't solve questions
+    const keys = Object.keys(f).filter((k) => ["stem", "options", "subcategory"].includes(k) && JSON.stringify(f[k]) !== JSON.stringify(q?.[k]));
     if (!keys.length || !q) return;
     this.pending = { qid: q.id, fields: Object.fromEntries(keys.map((k) => [k, f[k]])) };
     const NAMES = { stem: "Question", options: "Choices", answer: "Answer", subcategory: "Subcategory", accept: "Accept" };
@@ -437,12 +504,13 @@ class Voice {
   async finish() {
     const q = this.q();
     if (!q) return;
+    this.settled.add(q.id);
     this.nudge = false;
     await this.ed.save();
     this.redraw();
     this.root.querySelectorAll(".vmissing").forEach((x) => x.classList.remove("vmissing"));
     if (unfinished(q)) this.ed.missingFields(q).forEach((el) => el?.classList.add("vmissing"));
-    this.note("The person finished this question. If something should change (spelling, grammar, punctuation, house style, the subcategory), call suggest_changes once now; otherwise call nothing.", true);
+    this.note("The person finished this question. If its spelling, grammar, punctuation, LaTeX, read guides or subcategory should change, call suggest_changes once now; otherwise call nothing. Never suggest an answer.", true);
     this.countdown = 3;
     this.drawActions();
     clearInterval(this.cd);
@@ -464,6 +532,8 @@ class Voice {
     this.ready = false;
     try { this.send({ realtimeInput: { audioStreamEnd: true } }); } catch { /* closed */ }
     ws?.close(1000);
+    this.stopped = Date.now();
+    this.drawTimer();
     this.setStatus("ended");
     // the microphone is let go (its light goes off); Reconnect or New question takes it again
     this.stream?.getTracks().forEach((t) => t.stop());
@@ -471,18 +541,26 @@ class Voice {
     this.ctx = null; this.stream = null;
   }
 
-  /** The next empty question after this one (or a new one), saved first; listening goes on. */
-  async newQuestion() {
-    if (this.started && Date.now() - this.started > SOFT_LIMIT && this.countdown != null) { this.disconnect(); return; }
-    this.cancelCountdown();
+  /** Moves to the next empty question after this one (or adds one), the one left saved in the background. */
+  blank() {
     const ed = this.ed, q = this.q();
-    if (q && ed.isDirty(q)) await ed.save();
+    if (q && ed.isDirty(q)) ed.save();
     const i = ed.qs.indexOf(q);
     const next = ed.qs.slice(i + 1).find((x) => !hasContent(x));
     if (next) ed.cur = next.id;
     else ed.add([q?.type === "TOSS-UP" ? "BONUS" : "TOSS-UP"]);
-    this.focus = "stem";
+    this.heardAll = ""; this.heardText();
     this.pending = null; this.sugBox.hidden = true;
+    this.focus = "stem";
+  }
+
+  /** The next empty question after this one (or a new one), saved first; listening goes on. */
+  async newQuestion() {
+    if (this.started && Date.now() - this.started > SOFT_LIMIT && this.countdown != null) { this.disconnect(); return; }
+    this.cancelCountdown();
+    const q = this.q();
+    if (q && this.ed.isDirty(q)) await this.ed.save();
+    this.blank();
     this.draw();
     if (this.status === "ended" || this.status === "off") await this.start();
     else this.context("New question.");
@@ -493,6 +571,8 @@ class Voice {
     this.cancelCountdown();
     this.ed.cur = id;
     this.pending = null; this.sugBox.hidden = true;
+    this.heardAll = ""; this.heardText();
+    if (hasContent(this.q())) this.settled.add(id);
     this.draw();
     this.context("The person moved to another question.");
   }

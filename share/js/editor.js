@@ -5,7 +5,7 @@ import { aiSteps, combo, message, savedLater, tagEditor } from "./dom.js";
 import { ask, btn, clear, closePop, confirm, copyText, debounce, demoRefused, dialog, download, errText, fail, h, hint, hints, icon, picker, placePop, popover, seg, shake, sortable, toast, toggle, offIcon } from "./dom.js";
 import { uploadImage } from "./images.js";
 import {
-  CHECK_FIELDS, LETTERS, SHORT, SUBJECTS, canon, composeAnswer, convertText, dismiss, emptyPart, emptyQuestion, get, hasContent, isDismissed, label, lint,
+  CHECK_FIELDS, LETTERS, singlePart, SHORT, SUBJECTS, canon, composeAnswer, convertText, dismiss, emptyPart, emptyQuestion, get, hasContent, isDismissed, label, lint,
   newId, numbers, orderProblems, previewHTML, readPartial, renderText, set, sortQuestions, statedCount, subjectFor,
 } from "./text.js";
 
@@ -29,7 +29,7 @@ const CAP_TIP = {
 const CAP_LABEL = Object.fromEntries(CAPS.map(([k, l]) => [k, l]));
 const CAP_ICON = Object.fromEntries(CAPS.map(([k, , i]) => [k, i]));
 const FIELD_LABEL = { stem: "Question", options: "Choices", answer: "Answer", answer_text: "Answer text", accept: "Accept", reject: "Reject",
-  notes: "Notes", type: "Type", subject: "Subject", subcategory: "Subcategory", kind: "Format", parts: "Parts" };
+  notes: "Notes", type: "Type", subject: "Category", subcategory: "Subcategory", kind: "Format", parts: "Parts" };
 
 /** The last packet-review choices of this browser (every kind of change on Suggest at first). */
 export function reviewSettings() {
@@ -721,23 +721,35 @@ export class Editor {
     const typeSeg = seg([{ value: "TOSS-UP", label: "TU", cls: "tu", title: "Toss-up", disabled: q.kind === "VISUAL" }, { value: "BONUS", label: "B", cls: "b", title: "Bonus" }],
       q.type, (v) => { q.type = v; this.changed(true); });
     const custom = !SUBJECTS.includes(q.subject);
-    const customInp = h("input.box.custom.sm", { value: custom ? q.subject : "", placeholder: "✎", title: "Custom subject",
+    const customInp = h("input.box.custom.sm", { value: custom ? q.subject : "", placeholder: "✎", title: "Custom category",
       oninput: (e) => { if (e.target.value.trim()) { q.subject = e.target.value.trim(); this.changed(); } },
       onchange: (e) => {   // a name of one of the six subjects ("m", "Maths", "nrg"): that subject's pill, and the box empties
         const known = subjectFor(e.target.value);
         if (known) { e.target.value = ""; q.subject = known; subjSeg.set(known); this.changed(true); }
       } });
     const subjSeg = seg(SUBJECTS.map((s) => ({ value: s, label: SHORT[s], title: s })), custom ? null : q.subject, (v) => { q.subject = v; customInp.value = ""; this.changed(true); }, "sm");
-    const subjects = h("div.row.subjects", subjSeg, customInp);
-    const subcat = combo(h("input.box", { value: q.subcategory, placeholder: "Subcategory", size: 18,
-      oninput: (e) => { q.subcategory = e.target.value; this.changed(); } }), () => (state.me.subcategories || {})[q.subject] || []);
-    const kinds = seg([...KIND_OPTS, { value: "VISUAL", icon: "image", label: "Visual", title: "Visual bonus", disabled: q.type !== "BONUS" }], q.kind, (v) => this.switchKind(q, v));
+    const phone = matchMedia("(max-width: 700px)").matches;
+    // on a phone: the category and subcategory as dropdowns, and only icons for Identify, Order and Visual
+    const subjects = phone
+      ? h("select.box", { title: "Category", onchange: (e) => { q.subject = e.target.value; this.changed(true); this.drawCard(); } },
+        [...SUBJECTS, ...(custom ? [q.subject] : [])].map((x) => h("option", { value: x, selected: x === q.subject }, x)))
+      : h("div.row.subjects", subjSeg, customInp);
+    const subList = (state.me.subcategories || {})[q.subject] || [];
+    const subcat = phone
+      ? h("select.box", { title: "Subcategory", onchange: (e) => { q.subcategory = e.target.value; this.changed(); } },
+        h("option", { value: "" }, "Subcategory"), [...subList, ...(q.subcategory && !subList.includes(q.subcategory) ? [q.subcategory] : [])]
+          .map((x) => h("option", { value: x, selected: x === q.subcategory }, x)))
+      : combo(h("input.box", { value: q.subcategory, placeholder: "Subcategory", size: 18,
+        oninput: (e) => { q.subcategory = e.target.value; this.changed(); } }), () => subList);
+    const kindOpts = [...KIND_OPTS, { value: "VISUAL", icon: "image", label: "Visual", title: "Visual bonus", disabled: q.type !== "BONUS" }]
+      .map((o) => (phone && o.icon ? { ...o, label: null, title: o.title || o.label } : o));
+    const kinds = seg(kindOpts, q.kind, (v) => this.switchKind(q, v));
     this.kindSeg = kinds;
 
     const ex = this.extras(q, [], true);
     [
       h("div.row", wrap(h("div.row", typeSeg, subjects, subcat)), this.corner(q)),
-      wrap(kinds),
+      wrap(q.kind === "VISUAL" ? h("div.row", kinds, this.singleBox(q)) : kinds),
       this.conflictBox(q),
       q.kind === "VISUAL" ? wrap(this.imageBox(q)) : null,
       wrap(this.stemBox(q, ["stem"])),
@@ -1042,25 +1054,63 @@ export class Editor {
 
   partsArea(q) {
     const box = h("div.col.parts");
+    const one = () => q.parts.length === 1 && q.parts[0].single;
+    // "+" on a single question: two parts, the question's text going to the first
+    const addPart = () => {
+      if (one()) { const p = q.parts[0]; delete p.single; p.stem = q.stem; q.stem = ""; q.parts.push(emptyPart(1)); }
+      else q.parts.push(emptyPart(q.parts.length));
+      this.changed(true); this.drawCard();
+    };
     const draw = () => {
+      if (one()) {   // a single question: the part's format, choices and answer, under the question's own text
+        const p = q.parts[0];
+        p.label = "A";
+        clear(box, h("div.col.singlepart",
+          seg(KIND_OPTS, p.kind, (v) => this.switchKind(p, v, () => draw()), "sm"),
+          this.kindArea(p, ["parts", 0]),
+          this.extras(p, ["parts", 0], false),
+          h("div.lint.partlint", { "data-part": 0 })),
+        btn("btn icon", "plus", null, "Add part", addPart));
+        return;
+      }
       q.parts.forEach((p, i) => (p.label = String.fromCharCode(65 + i)));
       clear(box, q.parts.map((p, i) => h("div.part", { "data-i": i },
         h("div.row", h("span.handle", { title: "Drag" }, icon("grip-vertical")), h("span.plabel", p.label),
           seg(KIND_OPTS, p.kind, (v) => this.switchKind(p, v, () => draw()), "sm"), h("span.grow"),
           btn("btn flat sm icon", "xmark", null, "Remove part", async () => {
             if (hasContent({ ...p, image: null, parts: [] }) && !(await confirm(null, h("pre.raw", partText(p))))) return;
-            q.parts.splice(i, 1); this.changed(true); draw(); this.refresh();
+            q.parts.splice(i, 1); this.changed(true); this.drawCard();
           })),
         this.partStem(q, i),
         this.kindArea(p, ["parts", i]),
         this.extras(p, ["parts", i], false),
         h("div.lint.partlint", { "data-part": i }))),
-      btn("btn icon", "plus", null, "Add part", () => { q.parts.push(emptyPart(q.parts.length)); this.changed(true); draw(); }));
+      btn("btn icon", "plus", null, "Add part", addPart));
       sortable(box, { handle: ".handle", draggable: ".part", onEnd: (ev) => {
         const [m] = q.parts.splice(ev.oldDraggableIndex, 1); q.parts.splice(ev.newDraggableIndex, 0, m); this.changed(true); draw();
       } });
     };
     draw();
+    return box;
+  }
+
+  /** "Single question?" next to Visual: one part with no text of its own (turning it on keeps the first part; Ctrl+Z
+   *  brings the others back).  It pulses while the bonus has no parts or just one. */
+  singleBox(q) {
+    const on = q.parts.length === 1 && !!q.parts[0].single;
+    const box = h("label.row.check.singleq" + (!on && q.parts.length <= 1 ? ".hint" : ""),
+      h("input", { type: "checkbox", checked: on, onchange: (e) => {
+        if (e.target.checked) {
+          const p = q.parts[0] || emptyPart(0);
+          if (p.stem?.trim()) q.stem = [q.stem.trim(), p.stem.trim()].filter(Boolean).join(" ");
+          q.parts = [{ ...p, label: "A", single: true, stem: "" }];
+        } else {
+          const p = q.parts[0];
+          delete p.single; p.stem = q.stem; q.stem = "";
+          q.parts.push(emptyPart(1));
+        }
+        this.changed(true); this.drawCard();
+      } }), "Single question?");
     return box;
   }
 
@@ -1082,7 +1132,7 @@ export class Editor {
     };
     if (x.kind === "SA") {
       panels.append(h("div.answer-row", h("span.label", "Answer"),
-        this.bindText(h("input.box", { value: x.answer, style: { width: "100%" }, "aria-label": "Answer", "data-math": "on" }), x, ["answer"], null, base)));
+        this.bindText(h("input.box.capsph", { value: x.answer, placeholder: "Answer", style: { width: "100%" }, "aria-label": "Answer", "data-math": "on" }), x, ["answer"], null, base)));
     }
     if (withNotes) {
       let nb;
@@ -1122,7 +1172,7 @@ export class Editor {
       return true;
     };
     const draw = () => {
-      const inp = h("input.pending", { placeholder: field === "accept" ? "Accept" : "Reject", onkeydown: (e) => {
+      const inp = h("input.pending.capsph", { placeholder: x[field].length ? "" : field === "accept" ? "Accept" : "Reject", onkeydown: (e) => {
         if (e.key === "Enter") { e.preventDefault(); if (commit(e.target)) { draw(); box.querySelector("input").focus(); } }
       }, onblur: (e) => { if (commit(e.target)) draw(); } });
       inp.commit = () => commit(inp);
@@ -1389,7 +1439,7 @@ export class Editor {
       x.options = from === "MC" ? x.options.filter((o, i) => o.trim() || i < want) : from === "SA" || from === "VISUAL" ? Array(want).fill("") : x.options;
       while (x.options.length < Math.min(want, 2)) x.options.push("");
       x.answer = ""; x.answer_text = "";
-    } else if (kind === "VISUAL") { x.options = []; x.answer = ""; x.answer_text = ""; x.type = "BONUS"; if (!x.parts.length) x.parts = [emptyPart(0)]; }
+    } else if (kind === "VISUAL") { x.options = []; x.answer = ""; x.answer_text = ""; x.type = "BONUS"; if (!x.parts.length) x.parts = [emptyPart(0), emptyPart(1)]; }
     if (from === "VISUAL") { x.parts = []; x.image = null; }
     this.changed(true);
     if (redraw) redraw(); else this.drawCard();
@@ -1741,7 +1791,7 @@ export class Editor {
       icon("bolt"), ...body, ro ? null : h("button.btn.flat.sm", { type: "button", title: "Dismiss", onclick: (e) => { e.stopPropagation(); dismiss(q, k, q.stem); this.changed(true); this.drawAI(q); } }, "×")), "bolt");
     if (cls && !live) {
       if (cls.type && cls.type !== q.type && q.kind !== "VISUAL") pills.push(fix("Type", "ai:type:" + cls.type, () => { q.type = cls.type; this.changed(true); this.drawCard(); }, `${q.type} → ${cls.type}`));
-      if (cls.subject && cls.subject !== q.subject) pills.push(fix("Subject", "ai:subject:" + cls.subject, () => { q.subject = cls.subject; this.changed(true); this.drawCard(); }, `${SHORT[q.subject] || q.subject} → ${SHORT[cls.subject] || cls.subject}`));
+      if (cls.subject && cls.subject !== q.subject) pills.push(fix("Category", "ai:subject:" + cls.subject, () => { q.subject = cls.subject; this.changed(true); this.drawCard(); }, `${SHORT[q.subject] || q.subject} → ${SHORT[cls.subject] || cls.subject}`));
       if (cls.subcategory && cls.subcategory !== q.subcategory) pills.push(fix("Subcategory", "ai:subcategory:" + cls.subcategory, () => { q.subcategory = cls.subcategory; this.changed(); this.drawCard(); }, cls.subcategory));
     }
     // the answer the check would write (fills a missing answer, or replaces a wrong one)
@@ -2439,7 +2489,7 @@ export function unfinished(q) {
     if (x.kind === "ORDER") return x.options.length >= 2 && x.options.every((o) => o.trim()) && new Set(x.answer.split("")).size === x.options.length;
     return true;
   };
-  if (q.kind === "VISUAL") return !q.image || !q.stem.trim() || !q.parts.length || !q.parts.every(done);
+  if (q.kind === "VISUAL") { const ps = singlePart(q) ? [singlePart(q)] : q.parts; return !q.image || !q.stem.trim() || !ps.length || !ps.every(done); }
   return !done(q);
 }
 

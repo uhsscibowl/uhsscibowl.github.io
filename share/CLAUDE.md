@@ -108,7 +108,11 @@ share/
 * Question object: `{id (8 chars), type TOSS-UP|BONUS, subject, subcategory, kind SA|MC|IDENTIFY|ORDER|VISUAL,
   stem, options, answer, answer_text (MC override), accept[], reject[], notes, image, parts[]}`.
   MC answer is a letter W–Z; IDENTIFY is ticked numbers ascending, NONE or ALL; ORDER is digits in order;
-  VISUAL is a bonus with an image and parts A, B, C… (each SA/MC/IDENTIFY/ORDER).
+  VISUAL is a bonus with an image and parts A, B, C… (each SA/MC/IDENTIFY/ORDER; two to start with). "Single question?" (next
+  to Visual) makes it one part with no text of its own (`single: true`; the question's text is the main one, printed with no
+  "A)", `questions.single` / `text.singlePart`, checked as one question with `"visual": true`); removing every part gives a
+  "No parts" lint whose bolt turns it on, and the checkbox pulses while there are no parts or one; "+" on a single question
+  makes two parts with the text moved to A. The check never sees a visual bonus's own (empty) answer.
 * Numbers are derived (each toss-up starts a number; bonuses take it). Positions are fractional; the
   server renumbers when two come within 1e-6.
 * Authorship: the first person to save real content is the author (`first_edited_at`, used by the
@@ -229,14 +233,21 @@ share/
   browser connects straight to Google's Gemini Live API (`voice_models`, gemini-4-live: free tier, no daily cap) with an
   ephemeral token from `/api/voice/session`, which locks the whole setup into the token (model, `prompts.voice_prompt`,
   `prompts.VOICE_TOOLS`, input transcription, turn detection, context compression, resumption); the server never sees audio
-  or messages. The microphone goes out as 16 kHz PCM from an AudioWorklet. The model never speaks: it calls
+  or messages. The microphone is asked for first (refused: only a "Please allow microphone" window). It goes out as 16 kHz
+  PCM from an AudioWorklet, and the page marks the turns itself (automatic activity detection off, `NO_INTERRUPTION`): a turn
+  starts with speech and ends at a 0.4 s pause or at the first dip between words after 2 s (at most 4 s), so fields fill in
+  while the person talks. Each turn re-reads the whole session (about 5–16k tokens); an 85 s test with 30 turns was never
+  limited (the free tier's 65k is per minute). The model never speaks: it calls
   `update_question` (fields as they are heard), `command` (finish, new_question, accept, feed_to_ai, pause) and, when the page
   asks after Finish, `suggest_changes` (shown with Accept). Every function result carries the question as it is; typed or
   tapped changes go to the model as "[Editor]" notes (`clientContent`, no turn), and a field typed in during the last 2 s
-  isn't overwritten. Finish saves, outlines what's missing, asks for suggestions and disconnects after a 3 s countdown (New
+  isn't overwritten. A question already written (there when voice mode opened or moved to it, or finished)
+  whose type, category or format is said differently makes voice mode move to the next empty question first. The heard
+  line shows everything heard for the question. Suggestions never include answers. Finish saves, outlines what's missing,
+  asks for suggestions and disconnects after a 3 s countdown (the clock stops) (New
   question carries on, reconnecting if needed). A dropped connection is retried (resumed by handle when Google allows, else a
   fresh session told the current state), audio said meanwhile is replayed, and the question is saved. The Transcript button
-  shows what was heard and called; it also goes to the Modal logs (`/api/voice/log`, "VOICE ..."). Live API notes: the
+  shows what was heard and called, as a table with Copy; it also goes to the Modal logs (`/api/voice/log`, "VOICE ..."). Live API notes: the
   setup must be in the token (a client's own setup is ignored), the token is `auth_tokens/...` used as `access_token` on
   `...BidiGenerateContentConstrained`, and sessions close after 120 s without input (paused, a moment of silence goes out).
 * Packet-order problems (a toss-up with no bonus, a bonus with no toss-up, a pair with two subjects) show as a red star
@@ -267,6 +278,10 @@ share/
   with the tooltip "55 written/151 total".
 
 ## UI rules (from the owner)
+
+* Visible text says "category" (the code's `subject`) and "subcategory". On phones (700 px and less) the card shows the
+  category and subcategory as dropdowns, Identify/Order/Visual as icons only, and no ANSWER/ACCEPT/REJECT labels (their
+  boxes' placeholders, in capitals, hidden once they have content).
 
 * Theme colors #674ea7 (purple) and #0b5394 (blue); Bricolage Grotesque and JetBrains Mono; rounded
   corners and pills; no gradients, glass or decorative animation (a loading spinner, the pulse of a running check and the red
@@ -347,7 +362,7 @@ share/
 `New school year` · `Complete pairs with blank questions` · `Fill gaps with blank pairs` · `Created {n}` · `Removed {n}` ·
 `Most recently viewed by you` · `Most recently edited by you` · `Most recently edited` · `This week` · `This month` ·
 `This year` · `{n} empty questions` · `3–10 lowercase letters` (username tooltip) · `Groups ({n})` · `Import feedback` ·
-`Created {n} blanks` · `Removed {n} blanks` · `{n} retries left` (`1 retry left`) · `Feed to AI` · `New question` (voice mode). Style: no articles, "e.g.,", Oxford commas.
+`Please allow microphone` · `Single question?` · `Created {n} blanks` · `Removed {n} blanks` · `{n} retries left` (`1 retry left`) · `Feed to AI` · `New question` (voice mode). Style: no articles, "e.g.,", Oxford commas.
 
 ## Working on it
 

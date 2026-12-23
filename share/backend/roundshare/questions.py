@@ -134,6 +134,9 @@ def clean(q, rm=None):
         if not isinstance(parts, list):
             raise ApiError(400, "bad_question", "parts")
         out["parts"] = [clean_part(p if isinstance(p, dict) else {}, i, rm) for i, p in enumerate(parts)]
+        # "Single question?": one part with no text of its own (the question's text is the main one, unlabelled)
+        if len(parts) == 1 and isinstance(parts[0], dict) and parts[0].get("single"):
+            out["parts"][0].update(single=True, stem="")
         out["options"], out["answer"], out["answer_text"] = [], "", ""
     else:
         out["image"] = None
@@ -171,8 +174,16 @@ def unfinished(q):
             return len(opts) >= 2 and all(o.strip() for o in opts) and len(set(x["answer"])) == len(opts)
         return True
     if q["kind"] == "VISUAL":
-        return not q.get("image") or not q["stem"].strip() or not q["parts"] or not all(done(p) for p in q["parts"])
+        parts = [{**p, "stem": q["stem"]} if p.get("single") else p for p in q["parts"]]
+        return not q.get("image") or not q["stem"].strip() or not parts or not all(done(p) for p in parts)
     return not done(q)
+
+
+def single(q):
+    """A visual bonus with "Single question?": its one part, with the question's own text."""
+    if q.get("kind") == "VISUAL" and len(q.get("parts") or []) == 1 and q["parts"][0].get("single"):
+        return {**q["parts"][0], "stem": q["stem"]}
+    return None
 
 
 CHECK_FIELDS = ("type", "kind", "stem", "options", "answer", "answer_text", "accept", "reject", "parts", "image")
@@ -299,6 +310,14 @@ def compose_answer(q):
 def compose(q):
     """Question object -> (question, w, x, y, z, answer, accept, reject) CSV texts."""
     w = x = y = z = ""
+    one = single(q)
+    if one:   # a single-question visual bonus reads like any question (its choices written out, as in parts)
+        lines = [q["stem"]]
+        if one["kind"] == "MC":
+            lines += [f"\t{L}) {o}" for L, o in zip(LETTERS, one["options"])]
+        elif one["kind"] in ("IDENTIFY", "ORDER"):
+            lines += [f"{k}) {o}" for k, o in enumerate(one["options"], 1)]
+        return "\n".join(lines), "", "", "", "", compose_answer(one), "; ".join(one["accept"]), "; ".join(one["reject"])
     if q["kind"] == "VISUAL":
         lines = [q["stem"]]
         answers, acc, rej = [], [], []

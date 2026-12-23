@@ -3,7 +3,7 @@
 //   * chemical formulas become Unicode too ($\ce{SO4^2-}$ -> SO₄²⁻); simple fractions and roots become 3/16 and √2;
 //   * anything followed by a read guide becomes the guide's words;
 //   * anything else keeps its dollar signs, marked "(Missing read guide)".
-import { LETTERS, composeAnswer } from "./text.js";
+import { LETTERS, composeAnswer, singlePart } from "./text.js";
 
 const SUP = { 0: "⁰", 1: "¹", 2: "²", 3: "³", 4: "⁴", 5: "⁵", 6: "⁶", 7: "⁷", 8: "⁸", 9: "⁹", "+": "⁺", "-": "⁻", "=": "⁼", "(": "⁽", ")": "⁾",
   n: "ⁿ", i: "ⁱ", x: "ˣ", y: "ʸ", a: "ᵃ", b: "ᵇ", c: "ᶜ", d: "ᵈ", e: "ᵉ", f: "ᶠ", g: "ᵍ", h: "ʰ", k: "ᵏ", m: "ᵐ", o: "ᵒ", p: "ᵖ", r: "ʳ", s: "ˢ", t: "ᵗ", u: "ᵘ", v: "ᵛ", w: "ʷ", z: "ᶻ", T: "ᵀ" };
@@ -89,7 +89,8 @@ function body(x, lead) {
 export function questionMarkdown(q, num) {
   const lead = `**${q.type} ${num}** — ${q.subject} — *${FORMAT[q.kind] || "Short Answer"}* —`;
   const lines = [];
-  if (q.kind === "VISUAL") {
+  if (singlePart(q)) lines.push(...body(singlePart(q), lead));
+  else if (q.kind === "VISUAL") {
     lines.push(`${lead} ${plainText(q.stem)}`);
     for (const p of q.parts) lines.push("", ...body(p, `**${p.label})** *${FORMAT[p.kind] || "Short Answer"}* —`));
   } else lines.push(...body(q, lead));
@@ -128,7 +129,8 @@ export function plainTex(q, num = 1) {
     if (x.reject?.length) lines.push(`(DO NOT ACCEPT: ${texText(x.reject.join("; "))})\\par`);
     return lines;
   };
-  if (q.kind === "VISUAL") {
+  if (singlePart(q)) out.push(...body(singlePart(q), `${num}) ${q.subject}`));
+  else if (q.kind === "VISUAL") {
     out.push(`${num}) ${q.subject} --- \\textit{Visual} \\quad ${texText(q.stem)}\\par`);
     for (const p of q.parts) out.push(...body(p, `${p.label})`));
   } else out.push(...body(q, `${num}) ${q.subject}`));

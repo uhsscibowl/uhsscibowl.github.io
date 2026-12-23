@@ -205,7 +205,10 @@ def plain_tex(q, num="1"):
             lines.append("(DO NOT ACCEPT: " + t("; ".join(x["reject"])) + r")\par")
         return lines
 
-    if q["kind"] == "VISUAL":
+    from .questions import single
+    if single(q):
+        out += body(single(q), f"{num}) {q['subject']}")
+    elif q["kind"] == "VISUAL":
         out.append(f"{num}) {q['subject']}" + r" --- \textit{Visual} \quad " + t(q["stem"]) + r"\par")
         for p in q["parts"]:
             out += body(p, f"{p['label']})")

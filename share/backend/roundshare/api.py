@@ -1634,7 +1634,9 @@ def voice_session(request: Request, data: dict = Body(default={})):
         setup = {"model": f"models/{model}", "generationConfig": {"responseModalities": ["AUDIO"]},
                  "systemInstruction": {"parts": [{"text": prompts.voice_prompt(P.subcategories)}]}, "tools": prompts.VOICE_TOOLS,
                  "inputAudioTranscription": {},
-                 "realtimeInputConfig": {"automaticActivityDetection": {"silenceDurationMs": 400, "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH"}},
+                 # the page marks turns itself (every few seconds at a pause between words), so fields fill in while
+                 # the person is still talking; a new turn never cuts off the model's function calls
+                 "realtimeInputConfig": {"automaticActivityDetection": {"disabled": True}, "activityHandling": "NO_INTERRUPTION"},
                  "contextWindowCompression": {"slidingWindow": {}}, "sessionResumption": {"handle": handle} if handle else {}}
         for i in range(len(keys)):
             k = (n + i) % len(keys)
