@@ -178,6 +178,21 @@ def gen_delete(gid: int, request: Request, unread: int = 0):
     return {"ok": True}
 
 
+@app.post("/api/gen/packets/{gid}/unread")
+def gen_unread(gid: int, request: Request, data: dict = Body(default={})):
+    """Give back questions not used (the rest of a packet after where practice stopped): they come off the read lists the
+    packet put them on, so they can come up again."""
+    me = person(request)
+    db = get_db()
+    r = visible(db, me, gid)
+    have = set(jload(r["qids"], []))
+    qids = [str(q) for q in data.get("qids") or [] if str(q) in have]
+    batches = jload(r["batches"], [])
+    if qids and batches:
+        db.many([(f"DELETE FROM gen_read_items WHERE batch_id IN ({','.join('?' * len(batches))}) AND qid = ?", (*batches, q)) for q in qids])
+    return {"count": len(qids)}
+
+
 # ------------------------------------------------------------------ read lists
 def targets(db, me, data):
     """Whose read list an addition goes on: anyone named (any school); a captain also their whole school or a group."""

@@ -3,13 +3,13 @@
 // read, if asked); it gets a PDF and a web version.  Read lists record what everyone has read.  See backend gen.py.
 import { api, fetchFile } from "./api.js";
 import { directory, state } from "./app.js";
-import { btn, clear, combo, confirm, dialog, download, fail, h, icon, picker, seg, shake, toast, toggle } from "./dom.js";
-import { SHORT, SUBJECTS } from "./text.js";
+import { btn, clear, combo, confirm, dialog, download, dropdown, fail, h, icon, picker, shake, toast, toggle } from "./dom.js";
+import { SUBJECTS } from "./text.js";
 
 const STAGES = [["rr", "RR"], ["early", "Early DE"], ["mid", "Mid DE"], ["late", "Late DE"], ["other", "Other"]];
 const STYLES = [["SA", "SA"], ["MC", "MC"], ["IDENTIFY", "Identify"], ["ORDER", "Order"]];
 const BANKS = [["tournament", "Tournaments"], ["doe", "DOE"], ["practice", "Practice"], ["visual", "Visual"]];
-const KEY = "share.gen";   // the last choices, in this browser
+const KEY = "share.gen.v2";   // the last choices, in this browser
 
 export async function genScreen(panel, parts) {
   if (parts[0] === "read" && parts[1]) return readGen(panel, parts[1]);
@@ -17,7 +17,7 @@ export async function genScreen(panel, parts) {
   const [meta, dir] = await Promise.all([api.get("/api/gen/meta"), directory()]);
   const me = state.me;
   const saved = JSON.parse(localStorage.getItem(KEY) || "null") || {};
-  const st = { count: 25, tu: true, b: true, vb: false, seq: [...SUBJECTS], random: false, banks: ["tournament", "visual"], sets: [],
+  const st = { count: 24, tu: true, b: true, vb: false, subjects: [...SUBJECTS], banks: ["tournament", "visual"], sets: [],
     subcategories: {}, levels: ["HS"], stages: [], styles: [], ...saved, name: "" };
   const users = [{ id: me.person.id, name: me.person.username, unread: true }];
   const keep = () => localStorage.setItem(KEY, JSON.stringify({ ...st, name: undefined }));
@@ -25,24 +25,26 @@ export async function genScreen(panel, parts) {
   // ---------------------------------------------------------------- the packet
   const pills = (opts, list, onChange = keep) => h("div.row", opts.map(([v, l]) => h("button.pill.sm" + (list.includes(v) ? ".b" : ".ghost"),
     { type: "button", onclick: (e) => { const i = list.indexOf(v); if (i >= 0) list.splice(i, 1); else list.push(v); e.currentTarget.className = "pill sm " + (list.includes(v) ? "b" : "ghost"); onChange(); } }, l)));
-  const subBox = h("div.row.gensubs");
-  const drawSubs = () => clear(subBox, st.seq.filter((s, i) => st.seq.indexOf(s) === i).map((s) => {
+  // categories, each on its own line: on or off, and when on its subcategories (none: any)
+  const catBox = h("div.gencats");
+  const drawCats = () => clear(catBox, SUBJECTS.map((s) => {
+    const on = st.subjects.includes(s);
     const have = (meta.subcategories[s] || []).map(([n]) => n);
-    if (!have.length) return null;
-    const cur = (st.subcategories[s] ||= []);
-    return h("div.row.gensub", h("span.pill.sm", SHORT[s] || s), chipList(cur, () => have, keep));
+    return h("div.gencat",
+      h("button.pill.sm" + (on ? ".b" : ".ghost"), { type: "button", "aria-pressed": String(on),
+        onclick: () => { if (on) st.subjects = st.subjects.filter((x) => x !== s); else st.subjects = SUBJECTS.filter((x) => x === s || st.subjects.includes(x)); keep(); drawCats(); } }, s),
+      on && have.length ? chipList((st.subcategories[s] ||= []), () => have, keep) : null);
   }));
-  const { subjectStrip } = await import("./editor.js");
-  const strip = subjectStrip(st.seq, () => { keep(); drawSubs(); });
+  drawCats();
   const setNames = () => meta.sets.filter((x) => st.banks.includes(x.bank) || (x.bank === "visual" && st.vb)).map((x) => x.name);
   const name = h("input.box", { placeholder: "Name", style: { flex: "1", minWidth: "12em" }, oninput: (e) => (st.name = e.target.value) });
   const count = h("input.box.mono", { type: "number", min: 1, max: 200, value: st.count, title: "Pairs", style: { width: "6em" }, oninput: (e) => { st.count = Number(e.target.value) || 1; keep(); } });
-  const userBox = h("div.col");
-  const drawUsers = () => clear(userBox, h("div.row", users.map((u, i) => h("span.pill.sm.genuser",
+  const userBox = h("div.row.genusers");
+  const drawUsers = () => clear(userBox, users.map((u, i) => h("span.pill.sm.genuser",
     h("label.row", { title: "Unread only" }, h("input", { type: "checkbox", checked: u.unread, onchange: (e) => (u.unread = e.target.checked) }), icon("user"), u.name),
-    h("button.btn.flat.sm", { type: "button", title: "Remove", onclick: () => { users.splice(i, 1); drawUsers(); } }, "×")))),
-  picker("+", () => dir.people.filter((p) => !users.some((u) => u.id === p.id)).map((p) => ({ key: p.id, label: p.username, icon: "user" })),
-    (o) => { users.push({ id: o.key, name: o.label, unread: true }); drawUsers(); }));
+    h("button.btn.flat.sm", { type: "button", title: "Remove", onclick: () => { users.splice(i, 1); drawUsers(); } }, "×"))),
+  h("div.genpick", picker("+", () => peopleOptions(dir).filter((o) => !users.some((u) => u.id === o.key)),
+    (o) => { users.push({ id: o.key, name: o.name, unread: true }); drawUsers(); })));
   drawUsers();
   // PDF settings: from a preset, behind the gear
   const { presetRow, presetSettings, presets, settingsControls } = await import("./settings.js");
@@ -51,36 +53,42 @@ export async function genScreen(panel, parts) {
   const pdfBox = h("div.pubpdf", { hidden: true });
   const drawPdf = () => clear(pdfBox, settingsControls(pdf, (k, v) => (pdf[k] = v)), presetRow(P, { start: "mine", get: () => ({ ...pdf }), put: (x) => { pdf = { ...x }; drawPdf(); } }));
   drawPdf();
-  const go = btn("btn solid", "wand-magic-sparkles", "Generate", null, async () => {
+  const go = btn("btn solid", null, "Generate", null, async () => {
     if (!st.tu && !st.b && !st.vb) { shake(go, typeRow); return; }
+    if (!st.subjects.length) { shake(go, catBox); return; }
     try {
+      const subjects = SUBJECTS.filter((x) => st.subjects.includes(x));
       const r = await api.post("/api/gen/packets", { name: st.name, users: users.map((u) => ({ id: u.id, unread: u.unread })), settings: pdf,
-        params: { count: st.count, types: { tu: st.tu, b: st.b, vb: st.vb }, subjects: [...new Set(st.seq)], order: st.seq, random: st.random,
-          banks: st.vb ? [...new Set([...st.banks, "visual"])] : st.banks.filter((b) => b !== "visual"), sets: st.sets, subcategories: st.subcategories,
+        params: { count: st.count, types: { tu: st.tu, b: st.b, vb: st.vb }, subjects, order: subjects, random: true,
+          banks: st.vb ? [...new Set([...st.banks, "visual"])] : st.banks.filter((b) => b !== "visual"), sets: st.sets,
+          subcategories: Object.fromEntries(subjects.map((x) => [x, st.subcategories[x] || []])),
           levels: st.levels, stages: st.stages, styles: st.styles } });
       toast(`${r.count} questions`, "ok", 1500);
       name.value = ""; st.name = "";
       drawPackets();
+      reads.refresh();
     } catch (e) { fail(e); }
   });
   const typeRow = h("div.row",
     toggle("TU", null, st.tu, (v) => { st.tu = v; keep(); }, "Toss-ups"), toggle("B", null, st.b, (v) => { st.b = v; keep(); }, "Bonuses"),
     toggle("VB", null, st.vb, (v) => { st.vb = v; keep(); }, "Visual bonuses"));
-  const filters = h("div.col.genfilters",
-    h("div.row", h("span.label", "Banks"), pills(BANKS.filter(([v]) => v !== "visual"), st.banks)),
-    h("div.row", h("span.label", "Sets"), chipList(st.sets, setNames, keep)),
-    h("div.row", h("span.label", "Level"), pills([["HS", "HS"], ["MS", "MS"], ["other", "Other"]], st.levels)),
-    h("div.row", h("span.label", "Round"), pills(STAGES, st.stages)),
-    h("div.row", h("span.label", "Style"), pills(STYLES, st.styles)),
-    subBox);
-  drawSubs();
-  const genBox = h("section.section.wide", h("h3", icon("wand-magic-sparkles"), "Generate", h("span.grow"), h("span.soft.sm", { title: "Questions" }, `${meta.count || 0}`)),
-    h("div.row", name, count, typeRow),
-    h("div.row", seg([{ value: false, icon: "arrow-right-long", title: "Sequence" }, { value: true, icon: "shuffle", title: "Random" }], st.random, (v) => { st.random = v; keep(); }, "sm"), strip),
-    filters,
-    h("div.row", h("span.label", icon("users")), userBox),
+  const line = (label, ...kids) => [h("span.label", label), h("div.genval", ...kids)];
+  const genBox = h("section.gensec",
+    h("h2.genhead", "Generate", h("span.grow"), h("span.soft.sm", { title: "Questions" }, `${meta.count || 0}`)),
+    h("div.row.genmain", name, count, typeRow),
+    h("hr.gendiv"),
+    h("div.genrows", line("Categories", catBox)),
+    h("hr.gendiv"),
+    h("div.genrows",
+      line("Banks", pills(BANKS.filter(([v]) => v !== "visual"), st.banks)),
+      line("Sets", chipList(st.sets, setNames, keep)),
+      line("Level", pills([["HS", "HS"], ["MS", "MS"], ["other", "Other"]], st.levels)),
+      line("Round", pills(STAGES, st.stages)),
+      line("Style", pills(STYLES, st.styles))),
+    h("hr.gendiv"),
+    h("div.genrows", line(icon("users"), userBox)),
     pdfBox,
-    h("div.actions", btn("btn icon", "gear", null, "Settings", () => { pdfBox.hidden = !pdfBox.hidden; }), h("span.grow"), go));
+    h("div.genactions", btn("btn icon", "gear", null, "PDF settings", () => { pdfBox.hidden = !pdfBox.hidden; }), h("span.grow"), go));
 
   // ---------------------------------------------------------------- generated packets
   const listBox = h("div.shelf");
@@ -101,11 +109,22 @@ export async function genScreen(panel, parts) {
   };
 
   // ---------------------------------------------------------------- read lists
-  const readBox = h("section.section.wide", h("h3", icon("book-open"), "Read"));
+  const readBox = h("section.gensec", h("h2.genhead", icon("book-open"), "Read"));
   const reads = await readsPanel(meta, dir);
   readBox.append(reads);
-  clear(panel, h("div.col.gen", genBox, h("section.section.wide", h("h3", icon("layer-group"), "Packets"), listBox), readBox));
+  clear(panel, h("div.gen", genBox, h("hr.genbig"), h("section.gensec", h("h2.genhead", icon("layer-group"), "Packets"), listBox), h("hr.genbig"), readBox));
   drawPackets();
+}
+
+/** People for the pickers: your school's captains, your school, other schools' captains, everyone else.  Option keys are
+ *  person ids; labels name the school for other schools ("ctimothy (University)"). */
+function peopleOptions(dir) {
+  const mine = state.me.person.school_id;
+  const school = (p) => dir.schools.find((x) => x.id === p.school_id)?.name;
+  const rank = (p) => (p.school_id === mine && mine ? 0 : 2) + (p.role === "captain" ? 0 : 1);
+  return [...dir.people].sort((a, b) => rank(a) - rank(b) || String(school(a) || "").localeCompare(String(school(b) || "")) || a.username.localeCompare(b.username))
+    .map((p) => ({ key: p.id, name: p.username, icon: p.role === "captain" ? "star" : "user",
+      label: p.school_id && p.school_id !== mine && school(p) ? `${p.username} (${school(p)})` : p.username }));
 }
 
 /** Chips with suggestions (sets, subcategories): `list` is changed in place. */
@@ -131,7 +150,7 @@ function shareDialog(p, dir, after) {
     h("button.btn.flat.sm", { type: "button", title: "Remove", onclick: () => { ids.splice(i, 1); draw(); } }, "×"))));
   draw();
   const d = dialog(h("h2", icon("user-plus"), " ", p.name), list,
-    picker("+", () => dir.people.filter((x) => !ids.includes(x.id) && x.id !== state.me.person.id).map((x) => ({ key: x.id, label: x.username, icon: "user" })),
+    picker("+", () => peopleOptions(dir).filter((o) => !ids.includes(o.key) && o.key !== state.me.person.id),
       (o) => { ids.push(o.key); draw(); }),
     h("div.actions", btn("btn icon", "xmark", null, "Cancel", () => d.close()),
       btn("btn solid icon", "check", null, "Share", async () => { try { await api.put(`/api/gen/packets/${p.id}`, { shared: ids }); d.close(); after(); } catch (e) { fail(e); } })));
@@ -164,19 +183,20 @@ async function readsPanel(meta, dir) {
   picker("+", () => [
     ...(cap ? [{ key: "s", label: me.person.school_name, icon: "school", t: { school_id: me.person.school_id, name: me.person.school_name } },
       ...(dir.groups || []).filter((g) => g.school_id === me.person.school_id).map((g) => ({ key: "g" + g.id, label: g.name, icon: "users", t: { group_id: g.id, name: g.name } }))] : []),
-    ...dir.people.map((p) => ({ key: "p" + p.id, label: p.username, icon: "user", t: { person_id: p.id, name: p.username } }))],
+    ...peopleOptions(dir).map((o) => ({ ...o, key: "p" + o.key, t: { person_id: o.key, name: o.name } }))],
   (o) => { targets.push(o.t); drawTargets(); }));
   drawTargets();
   const list = h("div.col");
-  const whoSel = h("select.box", { title: "Read", onchange: (e) => { who = Number(e.target.value); drawList(); } },
-    dir.people.map((p) => h("option", { value: p.id, selected: p.id === who }, p.username)));
+  const whoSel = dropdown(() => peopleOptions(dir), who, (o) => { who = o.key; drawList(); }, "Read list");
+  const total = h("span.soft.gencount");
   const drawList = async () => {
     const { batches, count } = await api.get(`/api/gen/reads?person_id=${who}`);
     const del = async (b, body) => { try { await api.del(`/api/gen/reads/${b.id}`, body); drawList(); } catch (e) { fail(e); } };
-    clear(list, h("div.soft", { title: `${count} questions` }, icon("book-open"), ` ${count}`), batches.map((b) => {
+    clear(total, h("span", { title: `${count} questions` }, icon("book-open"), ` ${count}`));
+    clear(list, batches.map((b) => {
       const more = h("div.row", { hidden: true }, b.qids.map((q) => h("span.pill.sm.mono", q, h("button.btn.flat.sm", { type: "button", title: "Remove", onclick: () => del(b, { qids: [q] }) }, "×"))));
       return h("div.genbatch",
-        h("div.row", h("b", b.by || "?"), h("span.soft", b.at.slice(0, 10)), b.source.startsWith("packet:") ? icon("wand-magic-sparkles") : null, h("span.grow"),
+        h("div.row", h("b", b.by || "?"), h("span.soft", b.at.slice(0, 10)), b.source.startsWith("packet:") ? icon("layer-group") : null, h("span.grow"),
           btn("btn flat sm icon", "trash", null, "Remove", () => del(b, {}))),
         b.rounds.length ? h("div.row", b.rounds.map((r) => h("span.pill.sm.tint", `${r.set} ${r.round}`,
           h("button.btn.flat.sm", { type: "button", title: "Remove", onclick: () => del(b, { rounds: [r] }) }, "×")))) : null,
@@ -187,16 +207,17 @@ async function readsPanel(meta, dir) {
   clear(box,
     h("div.row", tbox),
     h("div.row", combo(setInp, () => meta.sets.map((s) => s.name)), roundBox), picked,
-    h("div.row", ids, btn("btn icon", "upload", null, "Upload", () => file.click()), file),
+    h("div.row.genids", ids, btn("btn icon", "upload", null, "Upload", () => file.click()), file),
     h("div.actions", btn("btn solid", "plus", "Add", null, async (e) => {
       const q = ids.value.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
       if (!rounds.length && !q.length) { shake(e.currentTarget, [setInp, ids]); return; }
       try { await api.post("/api/gen/reads", { targets, rounds, qids: q }); rounds.splice(0); ids.value = ""; drawPicked(); drawRounds(); drawList(); toast("Saved", "ok", 1000); }
       catch (er) { fail(er); }
     })),
-    h("hr.soft"),
-    h("div.row", whoSel), list);
+    h("hr.gendiv"),
+    h("div.row.genwho", whoSel, total), list);
   drawList();
+  box.refresh = drawList;
   return box;
 }
 
@@ -213,6 +234,10 @@ async function readGen(panel, id) {
     },
     pdf: async () => { const { blob, name } = await fetchFile(`/api/gen/packets/${p.id}/pdf`, {}); download(blob, name); },
     exporter: () => genExport(p),
+    giveBack: async (rest) => {
+      if (!(await confirm([icon("rotate-left"), " Return rest"], h("p", `${rest.length} questions`), "purple"))) return false;
+      try { await api.post(`/api/gen/packets/${p.id}/unread`, { qids: rest }); return true; } catch (e) { fail(e); return false; }
+    },
     details: (q) => [["ID", q.id], ["Set", q.set_name], ["Round", q.round], ["Number", q.num], ["Category", q.subject], ["Subcategory", q.subcategory],
       ["Level", q.level], ["Stage", (STAGES.find(([k]) => k === q.stage) || [])[1]], ["Difficulty", q.difficulty_d != null ? q.difficulty_d.toFixed(2) : null]],
   });

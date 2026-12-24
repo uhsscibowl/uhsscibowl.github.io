@@ -1,7 +1,7 @@
 // Settings (spec §10.4): export defaults and the Lint toggle; captains also set their Discord name.
 import { api, imageURL } from "./api.js";
 import { state } from "./app.js";
-import { btn, clear, fail, h, icon, savedLater, seg, shake, toast, toggle } from "./dom.js";
+import { btn, clear, dropdown, fail, h, icon, savedLater, seg, shake, toast, toggle } from "./dom.js";
 import { uploadImage } from "./images.js";
 
 export const FONTS = [
@@ -110,8 +110,8 @@ export function presetRow(P, { tags = [], start = "mine", get, put, onKey = null
   const keys = [["site", "Site"], ["mine", "Mine"], ...(me.person?.school_id ? [["school", me.person.school_name || "School"]] : []),
     ...tags.map((t) => ["#" + t, "#" + t])];
   let key = keys.some(([k]) => k === start) ? start : "mine";
-  const sel = h("select.box.presetsel", { title: "Preset", onchange: (e) => { key = e.target.value; onKey?.(key); } },
-    keys.map(([k, l]) => h("option", { value: k, selected: k === key }, l)));
+  const sel = dropdown(() => keys.map(([k, l]) => ({ key: k, label: l })), key, (o) => { key = o.key; onKey?.(key); }, "Preset");
+  sel.classList.add("presetsel");
   const canSet = () => key === "mine" || ((key === "school" || key.startsWith("#")) && P.can_edit);
   return h("div.row.presetrow", sel,
     btn("btn sm", "arrow-rotate-left", "Reset to default", "Reset to default", () => put(presetSettings(key, P))),
@@ -160,8 +160,9 @@ export async function settingsScreen(panel) {
   };
   let allTags = [];
   if (cap) { try { allTags = (await api.get("/api/tags")).tags; } catch { /* none */ } }
-  const pick = cap ? h("select.box.presetsel", { title: "Preset", onchange: (e) => { which = e.target.value; drawBody(); } },
-    [["mine", "Mine"], ["school", me.person.school_name || "School"], ...allTags.map((t) => ["#" + t, "#" + t])].map(([k, l]) => h("option", { value: k }, l))) : null;
+  const pick = cap ? dropdown(() => [["mine", "Mine"], ["school", me.person.school_name || "School"], ...allTags.map((t) => ["#" + t, "#" + t])].map(([k, l]) => ({ key: k, label: l })),
+    which, (o) => { which = o.key; drawBody(); }, "Preset") : null;
+  pick?.classList.add("presetsel");
   drawBody();
   clear(panel, h("div.sections",
     h("section.section.wide", h("h3", icon("file-pdf"), "Customizations", pick, h("span.grow"), reset), body),

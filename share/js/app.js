@@ -85,6 +85,7 @@ export async function refreshMe() {
 cache.refuse = () => shake(lastPressed?.closest ? lastPressed.closest("button, a, .toggle, label, input, select, textarea") || lastPressed : null);
 
 function signinScreen(err) {
+  document.body.classList.remove("bare");
   const cells = [...Array(10)].map((_, i) => h("input.cell", { maxlength: 1, autocomplete: "off", spellcheck: "false",
     inputmode: "text", "aria-label": `Code ${i + 1}` }));
   const msg = h("div.pill.bad", { hidden: !err }, err || "");
@@ -199,10 +200,8 @@ function shell(active) {
         if (me.new_year_due && active !== "people") t.classList.add("hint");   // a captain hasn't started the new school year
         return t;
       })() : null, tab("settings", "sliders", "Settings")];
-  const who = me.admin ? h("span.pill", icon("user-shield"), "admin")
-    : h("span.pill", me.person.role === "captain" ? icon("star") : icon("user"), me.person.username,
-      me.person.school_name ? h("span.soft", `(${me.person.school_name})`) : null);
   const panel = h("main.panel");
+  document.body.classList.remove("bare");
   clear(root, h("div.shell",
     me.banner ? h("div.banner", icon("hard-drive"), "Storage almost full") : null,
     h("nav.tabs", tabs,
@@ -210,8 +209,21 @@ function shell(active) {
       me.admin ? null : btn("btn icon", "circle-question", null, "Tutorial", () => openTutorial()), Object.keys(me.flags || {}).map((k) => h("span.pill.sm.warn", { title: "Limit reached" },
         icon({ writes: "pen-to-square", reads: "magnifying-glass", compute: "file-pdf", uploads: "image" }[k] || "ban"),
         { writes: "Saving paused", reads: "Search paused", compute: "PDFs paused", uploads: "Uploads paused" }[k] || "Paused")),
-      who, btn("btn icon", "right-from-bracket", null, "Sign out", () => { code.clear(); state.me = null; location.hash = ""; route(); }))),
+      whoPill(me), signOutBtn())),
     panel));
+  return panel;
+}
+
+const whoPill = (me) => me.admin ? h("span.pill", icon("user-shield"), "admin")
+  : h("span.pill", me.person.role === "captain" ? icon("star") : icon("user"), me.person.username,
+    me.person.school_name ? h("span.soft", `(${me.person.school_name})`) : null);
+const signOutBtn = () => btn("btn icon", "right-from-bracket", null, "Sign out", () => { code.clear(); state.me = null; location.hash = ""; route(); });
+
+/** Generate and the web versions: the page alone (white, full width), with only who is signed in and Sign out. */
+function bareShell() {
+  const panel = h("main.barepanel");
+  document.body.classList.add("bare");
+  clear(root, h("div.bare", h("div.baretop", h("span.grow"), cache.offline ? offButton() : null, whoPill(state.me), signOutBtn()), panel));
   return panel;
 }
 
@@ -249,7 +261,7 @@ export async function route() {
   hints.off = !!state.me.admin;
   setContact(state.me.admin_discord);
   const screen = await routes[key]();
-  const panel = shell(key === "p" || key === "read" ? (state.me.admin ? "all" : "packets") : key);
+  const panel = key === "read" || key === "gen" ? bareShell() : shell(key === "p" ? (state.me.admin ? "all" : "packets") : key);
   if (!state.me.admin && (state.justSignedIn || !localStorage.getItem("share.tutorialSeen"))) {
     state.justSignedIn = false;
     if (!localStorage.getItem("share.tutorialSeen")) openTutorial();

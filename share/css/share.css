@@ -724,10 +724,43 @@ input.box.initials.wide { width: 7em; }
 .rd-ans.open { background: color-mix(in srgb, var(--acc) 8%, white); }
 .rd-ans .sm { font-size: .88rem; }
 /* ---------------------------------------------------------------- Generate */
-.gen .genfilters { gap: 6px; margin: 8px 0; }
-.gen .genfilters .label, .gen .label { min-width: 5.5em; font: 700 .72rem var(--mono); letter-spacing: .06em; color: var(--ink-soft); text-transform: uppercase; }
-.gen .chiplist { flex-wrap: wrap; gap: 4px; }
+/* Generate and the web versions: the page alone, white, full width (app.bareShell) */
+body.bare { background: var(--white); }
+.bare { max-width: 1100px; margin: 0 auto; padding: 10px clamp(10px, 3vw, 28px) 48px; }
+.baretop { display: flex; gap: .5rem; align-items: center; margin-bottom: 6px; }
+.gen { display: grid; gap: 0; }
+.gen .gensec { display: grid; gap: 12px; padding: 6px 0; }
+.gen .genhead { display: flex; gap: .5rem; align-items: center; margin: 0; font-size: 1.5rem; }
+.gen hr.genbig { border: 0; border-top: 2px solid var(--ink); margin: 22px 0 14px; width: 100%; }
+.gen hr.gendiv { border: 0; border-top: 1px solid var(--ink-soft); margin: 4px 0; width: 100%; }
+@media (max-width: 700px) { .gen .genrows { grid-template-columns: 1fr; row-gap: 4px; } .gen .genrows > .genval { margin-bottom: 6px; } }
+.gen .genrows { display: grid; grid-template-columns: 7.5em 1fr; column-gap: 12px; row-gap: 10px; align-items: center; }
+.gen .genrows > .genval { min-height: 2.1rem; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.gen .genrows > .label { align-self: start; line-height: 2.1rem; }
+.gen .actions { display: flex; gap: 12px; justify-content: flex-end; }
+.gen .genids { align-items: flex-start; flex-wrap: nowrap; } .gen .genids textarea { flex: 1; }
+.gen .label { font: 700 .72rem var(--mono); letter-spacing: .06em; color: var(--ink-soft); text-transform: uppercase; }
+.gen .gencats { display: grid; gap: 8px; width: 100%; }
+.gen .gencat { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; min-height: 2.1rem; }
+.gen .gencat > .pill { min-width: 9.5em; justify-content: center; }
+.gen .chiplist { flex-wrap: wrap; gap: 4px; align-items: center; }
+.gen .chiplist input.box.sm { padding-block: .2em; }
+.gen .genusers { flex-wrap: wrap; gap: 6px; align-items: center; }
+.gen .genpick { width: 12em; }
 .gen .genuser label { gap: .3rem; cursor: pointer; }
+.gen .genactions { display: flex; gap: 12px; align-items: center; }
 .gen .gencard { display: grid; gap: 4px; }
 .gen .genbatch { border: var(--line); border-radius: var(--r); padding: 8px 10px; display: grid; gap: 6px; }
-.gen .gensubs { flex-wrap: wrap; gap: 6px 14px; } .gen .gensub { gap: 4px; }
+.gen .genwho { align-items: center; gap: 12px; }
+.gen .genwho .dropdown { width: 16em; }
+/* a dropdown in place of a select (dom.dropdown) */
+.dropdown { display: inline-block; min-width: 9em; }
+.dropdown > input.box { width: 100%; padding-right: 1.8em; cursor: pointer; }
+.dropdown > i { position: absolute; right: .65em; top: 50%; transform: translateY(-50%); font-size: .75em; color: var(--ink-soft); pointer-events: none; }
+/* lists under pickers and combos: padded, with the scrollbar kept inside the rounded corners */
+.picker .list { padding: 3px; clip-path: inset(0 round 12px); scrollbar-width: thin; }
+.combo .combolist { scrollbar-width: thin; }
+.picker .list button { border-radius: 8px; }
+.rd-q.back { opacity: .45; }
+.gen .picker .list, .dropdown .list { right: auto; min-width: 100%; width: max-content; max-width: 22em; }
+.gen .picker .list button, .dropdown .list button { white-space: nowrap; }

@@ -281,10 +281,17 @@ def generate(db, params):
     for r in bs:   # a toss-up's own bonus (same round and number)
         pairs[(r["set_name"], r["round"], r["num"], r["subject"])] = r
     used, out = set(), []
+    cycle = []
     for i in range(count * 4):
         if len(out) >= count:
             break
-        s = order[i % len(order)] if not params.get("random") else rnd.choice(order)
+        if params.get("random"):   # random order, but each category once per round of categories (balanced)
+            if not cycle:
+                cycle = list(order)
+                rnd.shuffle(cycle)
+            s = cycle.pop()
+        else:
+            s = order[i % len(order)]
         if want_tu and want_b:
             t = next((x for x in T[s] if x["id"] not in used), None)
             if not t:

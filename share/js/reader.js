@@ -35,9 +35,10 @@ export function renderPacket(panel, o) {
   const draw = () => {
     toggleAll.classList.toggle("solid", all);
     const nums = numbers(o.questions);
-    clear(list, o.questions.map((q, i) => question(q, nums[i])));
+    clear(list, o.questions.map((q, i) => question(q, nums[i], i)));
   };
-  const question = (q, n) => {
+  const back = new Set();   // questions given back (generated packets: marked unread again)
+  const question = (q, n, i) => {
     const tu = q.type === "TOSS-UP", one = singlePart(q);
     const open = shown.has(q.id) ? shown.get(q.id) : all;
     const head = h("div.rd-head",
@@ -49,7 +50,11 @@ export function renderPacket(panel, o) {
       s.authors === "initials" && q.author ? h("span.soft.sm", q.author.initials || q.author_initials || "NA") : null,
       s.ids ? h("span.soft.sm.mono", q.id) : null,
       btn("btn icon flat sm", "copy", null, "Copy", () => copyText(plainQuestion(q, n))),
-      o.details ? btn("btn icon flat sm", "circle-info", null, "Details", () => infoDialog(q, o.details(q))) : null);
+      o.details ? btn("btn icon flat sm", "circle-info", null, "Details", () => infoDialog(q, o.details(q))) : null,
+      o.giveBack && !back.has(q.id) ? btn("btn icon flat sm", "rotate-left", null, "Return rest", async () => {
+        const rest = o.questions.slice(i).map((x) => x.id).filter((id) => !back.has(id));
+        if (await o.giveBack(rest)) { rest.forEach((id) => back.add(id)); draw(); }
+      }) : null);
     const body = h("div.rd-body", { html: q.kind === "VISUAL" && !one ? renderText(q.stem) : "" });
     if (q.kind === "VISUAL") {
       const img = h("img.rd-img", { alt: "" });
@@ -59,9 +64,9 @@ export function renderPacket(panel, o) {
       if (one) body.append(part(one));
       else for (const p of q.parts) body.append(h("div.rd-part", h("b", `${p.label}) `), h("i", fmtName(p), " "), part(p)));
     } else body.append(part(q));
-    const ans = h("button.rd-ans" + (open ? ".open" : ""), { type: "button", title: "Answer", onclick: () => { shown.set(q.id, !open); draw(); } },
+    const ans = h("button.rd-ans" + (open ? ".open" : ""), { type: "button", "aria-label": "Answer", onclick: () => { shown.set(q.id, !open); draw(); } },
       open ? answers(q) : h("span.soft", icon("eye"), " ANSWER"));
-    return h("article.rd-q", { style: { "--acc": tu ? colors[0] : colors[1] } }, head, body, ans);
+    return h("article.rd-q" + (back.has(q.id) ? ".back" : ""), { style: { "--acc": tu ? colors[0] : colors[1] } }, head, body, ans);
   };
   const part = (x) => {
     const el = h("div", { html: renderText(x.stem) });
@@ -82,7 +87,7 @@ export function renderPacket(panel, o) {
       h("div.col", h("h1", o.title), h("div.soft", [o.school, o.level, s.difficulty ? o.difficulty : null, o.date && s.date ? o.date.slice(0, 10) : null].filter(Boolean).join(" · ")),
         s.tags && o.tags?.length ? h("div.row", o.tags.map((t) => h("span.pill.sm.tint", "#" + t))) : null,
         s.toptext ? h("div.soft", s.toptext) : null,
-        s.discord && o.contacts?.length ? h("div.soft.sm", icon("discord"), " ", o.contacts.join(", ")) : null),
+        s.discord && o.contacts?.length ? h("div.soft.sm", h("span", { title: "Discord" }, icon("discord")), " ", o.contacts.join(", ")) : null),
       h("span.grow"),
       h("div.row.rd-tools", toggleAll,
         o.link ? btn("btn icon", "link", null, "Copy link", () => copyText(o.link)) : null,

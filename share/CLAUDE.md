@@ -300,12 +300,19 @@ imported at the end of api.py), `js/gen.js`; migration 0012.
 * The bank: the repository's CSV files fetched into `gen/bank.sqlite` on the Volume (`gen.sync`, nightly and on first
   use; queried with sqlite3, no Turso reads), with each question's round stage (the bank's own rule: RR, early/mid/late
   DE, other), style and difficulty. Visual bonus pictures are fetched when needed and kept as PNG (`gen/img`).
-* Generating: count, TU/B/VB, the category sequence or random, filters (banks, sets, level, round stage, style, per
-  category subcategories) and the people it is for, each with "Unread only" (their read list is left out). A toss-up
-  takes its own bonus from the same round when it can. The packet's questions go on everyone's read list.
+* Generating: pairs (24 by default), TU/B/VB, the six categories (each on its own line, on by default; when on, its
+  subcategories), filters (banks, sets, level, round stage, style) and the people it is for (listed your school's
+  captains, your school, other schools' captains, everyone else: `gen.peopleOptions`), each with "Unread only" (their read
+  list is left out). Categories always come in random order, balanced (each once per round of categories). A toss-up
+  takes its own bonus from the same round when it can. The packet's questions go on everyone's read list. The gear is
+  "PDF settings". No wand icons here (the wand means AI elsewhere).
+* Generate and both web versions are pages of their own (`app.bareShell`, `body.bare`): white, full width, with only who
+  is signed in and Sign out; no tabs or panel card.
 * Generated packets (`gen_packets`): web version (`#/gen/read/<id>`, `reader.renderPacket`, details with set and round),
   PDF (same TeX pipeline, cached in `gen/pdf`, dropped each new season by `genapi.season_cleanup`), other exports, shared
-  with anyone by the owner; deleting can take its questions off the read lists ("Mark unread").
+  with anyone by the owner; deleting can take its questions off the read lists ("Mark unread"). In the web version each
+  question's Return rest (`POST /api/gen/packets/{id}/unread`) takes it and every later question off the read lists the
+  packet put them on, so unused questions can come up again (they are dimmed).
 * Read lists (`gen_batches`, `gen_read_items`): additions of whole rounds of a set or question IDs (typed or a file), for
   yourself, anyone, or (captains) the school or a group; each shows who added it and when, and can be removed whole or
   in part (by the person whose list it is, or whoever added it).
@@ -333,7 +340,11 @@ imported at the end of api.py), `js/gen.js`; migration 0012.
   printed with the request in the Modal logs as `ERR <ref> ...`).
 * Tooltips: every `title` becomes `data-tip` as soon as it reaches the page (a MutationObserver in dom.js) and shows as
   a small ink pill, never the browser's own; only the innermost one shows. A tooltip says more than the
-  label or isn't there (`btn`, `seg` and `toggle` drop a title equal to the label); a count's tooltip names it ("39 suggestions").
+  label or isn't there (`btn`, `seg` and `toggle` drop a title equal to the label; never a tooltip that repeats text on the
+  page, e.g., none on the web version's ANSWER button; the Discord icon's is "Discord"); a count's tooltip names it ("39 suggestions").
+  A wide element's tip (a full-width row or button) is centered over its content, not over the element.
+* Dropdowns on new screens are `dom.dropdown` (the pickers' list, with the choice in the box), not `<select>`; the preset
+  dropdowns use it too. Picker lists keep their scrollbar inside the rounded corners.
 * AI at work shows a pulsing purple dot (`span.pulse`); the spinner is for everything else. Hints (`hint()`) are off for
   the admin and on read-only screens (`hints.off`).
 * Refused input: the button shakes red and the fields at fault get a red outline (`shake(button, fields)`).
@@ -397,7 +408,7 @@ imported at the end of api.py), `js/gen.js`; migration 0012.
 `New school year` · `Complete pairs with blank questions` · `Fill gaps with blank pairs` · `Created {n}` · `Removed {n}` ·
 `Most recently viewed by you` · `Most recently edited by you` · `Most recently edited` · `This week` · `This month` ·
 `This year` · `{n} empty questions` · `3–10 lowercase letters` (username tooltip) · `Groups ({n})` · `Import feedback` ·
-`Please allow microphone` · `Single question?` · `Download?` · `Web version` · `Copy link` · `Created {n} blanks` · `Removed {n} blanks` · `{n} retries left` (`1 retry left`) · `Feed to AI` · `New question` (voice mode). Style: no articles, "e.g.,", Oxford commas.
+`Please allow microphone` · `Single question?` · `Download?` · `Web version` · `Copy link` · `Return rest` · `PDF settings` · `Created {n} blanks` · `Removed {n} blanks` · `{n} retries left` (`1 retry left`) · `Feed to AI` · `New question` (voice mode). Style: no articles, "e.g.,", Oxford commas.
 
 ## Working on it
 

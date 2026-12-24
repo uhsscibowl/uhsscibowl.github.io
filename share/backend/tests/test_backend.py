@@ -779,13 +779,16 @@ def test_generate(client, monkeypatch, tmp_path):
     assert all(q["round"] in ("RR1", "RR2") for q in qs)
     reads = c.get("/api/gen/reads", headers=H(cap)).json()
     assert reads["count"] == 6 and reads["batches"][0]["source"].startswith("packet:")
+    # the rest given back (web version's Return rest): off the read list again
+    assert c.post(f"/api/gen/packets/{r['id']}/unread", json={"qids": [q["id"] for q in qs[4:]] + ["nope"]}, headers=H(cap)).json()["count"] == 2
+    assert c.get("/api/gen/reads", headers=H(cap)).json()["count"] == 4
     # unread only: a second packet never repeats them; a whole round on the read list counts too
     c.post("/api/gen/reads", json={"rounds": [{"set": "Test Open 2025", "round": "RR2"}]}, headers=H(cap))
     r2 = c.post("/api/gen/packets", json={"params": {"count": 10, "types": {"tu": True}, "stages": ["rr"]}}, headers=H(cap))
     ids2 = [q["id"] for q in c.get(f"/api/gen/packets/{r2.json()['id']}", headers=H(cap)).json()["questions"]] if r2.status_code == 200 else []
-    assert not set(ids2) & {q["id"] for q in qs} and all(not i.startswith("RR2") for i in ids2)
+    assert not set(ids2) & {q["id"] for q in qs[:4]} and all(not i.startswith("RR2") for i in ids2)
     # deleting with unread takes its questions off the read list
     before = c.get("/api/gen/reads", headers=H(cap)).json()["count"]
     c.delete(f"/api/gen/packets/{r['id']}?unread=1", headers=H(cap))
-    not_rr2 = sum(1 for q in qs if not q["id"].startswith("RR2"))   # those in RR2 stay read (the whole round is on the list)
+    not_rr2 = sum(1 for q in qs[:4] if not q["id"].startswith("RR2"))   # those in RR2 stay read (the whole round is on the list)
     assert c.get("/api/gen/reads", headers=H(cap)).json()["count"] == before - not_rr2

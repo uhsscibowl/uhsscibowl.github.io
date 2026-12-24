@@ -404,6 +404,40 @@ export function picker(placeholder, getOptions, onPick, current = null) {
   return h("div.picker", inp, list);
 }
 
+/** A dropdown in place of a select: the box shows the chosen option; a click lists every option (typing filters them),
+ *  like the pickers.  options: [{key, label, icon}]; onPick(option).  `el.set(key)` changes the choice. */
+export function dropdown(getOptions, current, onPick, title = null) {
+  const inp = h("input.box", { title, "aria-label": title || undefined, autocomplete: "off" });
+  const list = h("div.list", { hidden: true });
+  let cur = current, hi = 0, shown = [], typed = false;
+  const reset = () => { inp.value = getOptions().find((o) => o.key === cur)?.label ?? ""; typed = false; };
+  const render = () => {
+    const q = typed ? inp.value.trim().toLowerCase() : "";
+    shown = getOptions().filter((o) => !q || o.label.toLowerCase().includes(q)).slice(0, 80);
+    if (!typed) hi = Math.max(0, shown.findIndex((o) => o.key === cur));
+    hi = Math.min(hi, Math.max(0, shown.length - 1));
+    clear(list, shown.map((o, i) => h("button" + (i === hi ? ".hi" : ""), { type: "button", onmousedown: (e) => { e.preventDefault(); pick(o); } },
+      o.key === cur ? icon("check") : o.icon ? icon(o.icon) : null, o.label)));
+    list.hidden = !shown.length || document.activeElement !== inp;
+    if (!list.hidden) list.querySelector(".hi")?.scrollIntoView({ block: "nearest" });
+  };
+  const pick = (o) => { cur = o.key; reset(); list.hidden = true; inp.blur(); onPick(o); };
+  inp.addEventListener("input", () => { typed = true; render(); });
+  inp.addEventListener("focus", () => { inp.select(); render(); });
+  inp.addEventListener("click", () => { if (list.hidden) render(); });
+  inp.addEventListener("blur", () => setTimeout(() => { list.hidden = true; if (document.activeElement !== inp) reset(); }, 100));
+  inp.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown") { hi = Math.min(hi + 1, shown.length - 1); render(); e.preventDefault(); }
+    else if (e.key === "ArrowUp") { hi = Math.max(hi - 1, 0); render(); e.preventDefault(); }
+    else if (e.key === "Enter" && shown[hi]) { pick(shown[hi]); e.preventDefault(); }
+    else if (e.key === "Escape" && !list.hidden) { list.hidden = true; reset(); e.stopPropagation(); }
+  });
+  reset();
+  const el = h("div.picker.dropdown", inp, icon("chevron-down"), list);
+  el.set = (k) => { cur = k; reset(); };
+  return el;
+}
+
 export function toggle(label, ic, on, onChange, title) {
   const b = h("button.toggle", { type: "button", "aria-pressed": String(!!on), title: title && title !== label ? title : undefined, "aria-label": title || label },
     h("i.knob"), ic ? icon(ic) : null, label);
@@ -468,8 +502,15 @@ document.addEventListener("mouseover", (e) => {
   tipFor = el;
   tipTimer = setTimeout(() => {
     if (tipFor !== el || !el.isConnected || !el.dataset.tip) return;
-    const r = el.getBoundingClientRect();
+    let r = el.getBoundingClientRect();
     if (!r.width && !r.height) return;   // hidden or being redrawn: no tip in a corner
+    // a wide element (a full-width row or button) gets its tip over what it shows, not over the middle of the page
+    if (r.width > 160) {
+      const rg = document.createRange();
+      rg.selectNodeContents(el);
+      const c = rg.getBoundingClientRect();
+      if (c.width && c.width < r.width) r = { top: r.top, bottom: r.bottom, left: c.left, width: c.width };
+    }
     const host = [...document.querySelectorAll("dialog[open]")].pop() || document.body;
     tipEl = h("div.tip", { role: "tooltip" }, el.dataset.tip);
     host.append(tipEl);
