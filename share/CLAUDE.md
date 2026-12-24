@@ -291,6 +291,25 @@ share/
   only (`util.DEFAULT_SETTINGS`; migration 0010 removed the stored copies); the admin's Discord is the one dashboard setting. Question counts read "55/151"
   with the tooltip "55 written/151 total".
 
+## Generate (`#/gen`, not linked from the tabs)
+
+Practice packets from an outside public question bank (a GitHub repository whose owner allows this and asks for no
+attribution: the site never names or links it). Kept apart from Roundshare: its questions never enter the editor or a
+Roundshare packet. `backend/roundshare/gen.py` (the bank, filters, generating), `genapi.py` (routes `/api/gen/...`,
+imported at the end of api.py), `js/gen.js`; migration 0012.
+* The bank: the repository's CSV files fetched into `gen/bank.sqlite` on the Volume (`gen.sync`, nightly and on first
+  use; queried with sqlite3, no Turso reads), with each question's round stage (the bank's own rule: RR, early/mid/late
+  DE, other), style and difficulty. Visual bonus pictures are fetched when needed and kept as PNG (`gen/img`).
+* Generating: count, TU/B/VB, the category sequence or random, filters (banks, sets, level, round stage, style, per
+  category subcategories) and the people it is for, each with "Unread only" (their read list is left out). A toss-up
+  takes its own bonus from the same round when it can. The packet's questions go on everyone's read list.
+* Generated packets (`gen_packets`): web version (`#/gen/read/<id>`, `reader.renderPacket`, details with set and round),
+  PDF (same TeX pipeline, cached in `gen/pdf`, dropped each new season by `genapi.season_cleanup`), other exports, shared
+  with anyone by the owner; deleting can take its questions off the read lists ("Mark unread").
+* Read lists (`gen_batches`, `gen_read_items`): additions of whole rounds of a set or question IDs (typed or a file), for
+  yourself, anyone, or (captains) the school or a group; each shows who added it and when, and can be removed whole or
+  in part (by the person whose list it is, or whoever added it).
+
 ## UI rules (from the owner)
 
 * Visible text says "category" (the code's `subject`) and "subcategory". On phones (700 px and less) the card shows the

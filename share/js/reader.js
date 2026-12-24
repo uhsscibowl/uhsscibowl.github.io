@@ -53,8 +53,8 @@ export function renderPacket(panel, o) {
     const body = h("div.rd-body", { html: q.kind === "VISUAL" && !one ? renderText(q.stem) : "" });
     if (q.kind === "VISUAL") {
       const img = h("img.rd-img", { alt: "" });
-      if (q.image) imageURL(q.image).then((u) => (img.src = u)).catch(() => {});
-      else if (q.image_url) img.src = q.image_url;
+      if (o.imageUrl) o.imageUrl(q).then((u) => (img.src = u)).catch(() => {});
+      else if (q.image) imageURL(q.image).then((u) => (img.src = u)).catch(() => {});
       body.append(img);
       if (one) body.append(part(one));
       else for (const p of q.parts) body.append(h("div.rd-part", h("b", `${p.label}) `), h("i", fmtName(p), " "), part(p)));

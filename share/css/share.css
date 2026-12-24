@@ -723,3 +723,11 @@ input.box.initials.wide { width: 7em; }
 .rd-ans { display: block; width: 100%; text-align: left; border: 0; border-top: 1.5px dashed color-mix(in srgb, var(--acc) 40%, white); background: none; padding: 8px 14px; font: inherit; color: inherit; cursor: pointer; }
 .rd-ans.open { background: color-mix(in srgb, var(--acc) 8%, white); }
 .rd-ans .sm { font-size: .88rem; }
+/* ---------------------------------------------------------------- Generate */
+.gen .genfilters { gap: 6px; margin: 8px 0; }
+.gen .genfilters .label, .gen .label { min-width: 5.5em; font: 700 .72rem var(--mono); letter-spacing: .06em; color: var(--ink-soft); text-transform: uppercase; }
+.gen .chiplist { flex-wrap: wrap; gap: 4px; }
+.gen .genuser label { gap: .3rem; cursor: pointer; }
+.gen .gencard { display: grid; gap: 4px; }
+.gen .genbatch { border: var(--line); border-radius: var(--r); padding: 8px 10px; display: grid; gap: 6px; }
+.gen .gensubs { flex-wrap: wrap; gap: 6px 14px; } .gen .gensub { gap: 4px; }

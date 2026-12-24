@@ -97,7 +97,7 @@ export const api = {
   post: (p, b, o) => req("POST", p, b ?? {}, o),
   put: (p, b) => req("PUT", p, b ?? {}),
   patch: (p, b) => req("PATCH", p, b ?? {}),
-  del: (p) => req("DELETE", p),
+  del: (p, b) => req("DELETE", p, b),
   raw: (method, p, b, o = {}) => req(method, p, b, { ...o, raw: true }),
 };
 

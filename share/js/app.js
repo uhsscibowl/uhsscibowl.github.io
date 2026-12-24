@@ -15,6 +15,7 @@ const routes = {
   all: () => import("./admin.js").then((m) => m.allPacketsScreen),
   ai: () => import("./admin.js").then((m) => m.aiScreen),
   read: () => import("./reader.js").then((m) => m.readerScreen),
+  gen: () => import("./gen.js").then((m) => m.genScreen),   // not in the tabs
 };
 
 const root = document.getElementById("app");

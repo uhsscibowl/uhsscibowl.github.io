@@ -83,7 +83,10 @@ def rollover(db):
 
 def nightly(db):
     out = {}
-    for name, fn in (("backup", backup), ("images", clean_images)):
+    def gen_bank(db):   # Generate: the outside bank fetched again if it changed; generated PDFs dropped at a new season
+        from . import gen, genapi
+        return {"sync": gen.sync(), "season_cleanup": genapi.season_cleanup(db)}
+    for name, fn in (("backup", backup), ("images", clean_images), ("gen", gen_bank)):
         try:
             out[name] = fn(db)
         except Exception as e:

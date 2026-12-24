@@ -2537,3 +2537,7 @@ def rotate_admin(request: Request):
 @app.get("/api/health")
 def health():
     return {"ok": True, "at": iso()}
+
+
+# Generate (#/gen): its routes live in their own module
+from . import genapi  # noqa: E402,F401

@@ -738,3 +738,54 @@ def test_presets_releases_tags(client):
     c.put(f"/api/packets/{pid}/release", json={"entries": [{"school_id": s2}]}, headers=H(b))
     assert c.get(f"/api/packets/{pid}", headers=H(bs[1]["code"])).status_code == 200
     assert c.put(f"/api/packets/{pid}/release", json={"entries": []}, headers=H(a)).status_code == 409   # not for its own school
+
+
+def test_generate(client, monkeypatch, tmp_path):
+    """Generate: a small stand-in bank, a generated packet (pairs from one round), read lists, deleting with unread."""
+    from roundshare import gen, storage
+    monkeypatch.setattr(storage, "ROOT", str(tmp_path / "data"))
+    head = "id,set,year,level,round,num,type,subject,format,question,w,x,y,z,answer,accept,reject,notes,subcategory\n"
+    rows = []
+    for rnd in ("RR1", "RR2", "DE1"):
+        for n in range(1, 5):
+            for t in ("TOSS-UP", "BONUS"):
+                subj = "Physics" if n % 2 else "Biology"
+                rows.append(f"{rnd}{n}{t[0]},Test Open 2025,2025,HS,{rnd},{n},{t},{subj},Short Answer,Question {rnd} {n} {t}?,,,,,ANSWER {n},,,,Mechanics")
+    files = {"questions.csv": head + "\n".join(rows) + "\n", "doe-questions.csv": head, "practice-questions.csv": head,
+             "visual-bonuses.csv": head.strip() + ",image\n", "difficulty.csv": "id,d\nRR11T,3.5\n"}
+
+    class R:
+        def __init__(self, text): self.text, self.headers, self.status_code = text, {"etag": str(len(text))}, 200
+
+    class C:
+        def __init__(self, **k): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def head(self, url): return R(files[url.rsplit("/", 1)[1]])
+        def get(self, url): return R(files[url.rsplit("/", 1)[1]])
+    monkeypatch.setattr(gen.httpx, "Client", C)
+    gen._conn.clear()
+    c = client
+    sid = c.post("/api/admin/schools", json={"name": "Gen"}, headers=H(c.admin)).json()["id"]
+    cap = c.post("/api/admin/captains", json={"school_id": sid, "username": "gencap", "discord": "gc"}, headers=H(c.admin)).json()["code"]
+    m = c.get("/api/gen/meta", headers=H(cap)).json()
+    assert m["count"] == 24 and m["sets"][0]["rounds"][0]["round"] == "RR1" and m["sets"][0]["rounds"][-1]["stage"] == "early"
+    r = c.post("/api/gen/packets", json={"name": "P", "params": {"count": 3, "types": {"tu": True, "b": True}, "subjects": ["Physics", "Biology"],
+                                                                   "stages": ["rr"]}}, headers=H(cap)).json()
+    assert r["count"] == 6
+    p = c.get(f"/api/gen/packets/{r['id']}", headers=H(cap)).json()
+    qs = p["questions"]
+    assert [q["type"] for q in qs] == ["TOSS-UP", "BONUS"] * 3 and qs[0]["round"] == qs[1]["round"] and qs[0]["num"] == qs[1]["num"]
+    assert all(q["round"] in ("RR1", "RR2") for q in qs)
+    reads = c.get("/api/gen/reads", headers=H(cap)).json()
+    assert reads["count"] == 6 and reads["batches"][0]["source"].startswith("packet:")
+    # unread only: a second packet never repeats them; a whole round on the read list counts too
+    c.post("/api/gen/reads", json={"rounds": [{"set": "Test Open 2025", "round": "RR2"}]}, headers=H(cap))
+    r2 = c.post("/api/gen/packets", json={"params": {"count": 10, "types": {"tu": True}, "stages": ["rr"]}}, headers=H(cap))
+    ids2 = [q["id"] for q in c.get(f"/api/gen/packets/{r2.json()['id']}", headers=H(cap)).json()["questions"]] if r2.status_code == 200 else []
+    assert not set(ids2) & {q["id"] for q in qs} and all(not i.startswith("RR2") for i in ids2)
+    # deleting with unread takes its questions off the read list
+    before = c.get("/api/gen/reads", headers=H(cap)).json()["count"]
+    c.delete(f"/api/gen/packets/{r['id']}?unread=1", headers=H(cap))
+    not_rr2 = sum(1 for q in qs if not q["id"].startswith("RR2"))   # those in RR2 stay read (the whole round is on the list)
+    assert c.get("/api/gen/reads", headers=H(cap)).json()["count"] == before - not_rr2
