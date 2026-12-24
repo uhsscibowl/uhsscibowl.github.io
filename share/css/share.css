@@ -273,7 +273,7 @@ button.busy::after {
 @keyframes spin { to { transform: rotate(360deg); } }
 #blocker { display: none; }
 body.busy-all #blocker { display: block; position: fixed; inset: 0; z-index: 1000; cursor: progress; }
-body.busy-all dialog { pointer-events: none; }
+body.busy-all dialog.frozen { pointer-events: none; }
 button.shake { background: var(--red) !important; border-color: var(--red) !important; color: var(--white) !important; animation: shake .45s; }
 @keyframes shake { 20%, 60% { transform: translateX(-5px); } 40%, 80% { transform: translateX(5px); } }
 
@@ -564,7 +564,11 @@ li.sortable-fallback .snip .fa-bolt { color: var(--purple); margin-right: .35em;
 .aitable { font-size: .82rem; }
 .aitable td.mono { white-space: nowrap; }
 /* round 17: shelf groups, tag editor */
-.season.sub { font-size: .95rem; opacity: .8; }
+/* a time group stands out; "Private" inside it is a smaller, indented line */
+.season:not(.sub) { font-size: 1rem; color: var(--ink); }
+.season:not(.sub)::after { border-top: 2px solid var(--ink); }
+.season.sub { font-size: .78rem; margin: 10px 0 8px 1.2rem; }
+.season.sub::after { border-top-style: dotted; }
 .tageditor { gap: 6px; min-width: 14em; }
 .codebox.copyable { cursor: pointer; border: 0; font: inherit; }
 td.groups .tageditor { min-width: 10em; flex-direction: row; flex-wrap: wrap; align-items: center; }
@@ -636,7 +640,7 @@ textarea.itembox { resize: none; overflow: hidden; min-height: 2.25em; line-heig
 /* the packet's statistics */
 table.stats { width: 100%; margin: 8px 0; }
 table.stats td.indent { padding-left: 1.6em; }
-table.stats tr.subj td { border-top: 2px solid var(--ink); }
+table.stats tr:has(+ tr.subj) td { border-bottom-color: var(--ink); }   /* the line above each category, darker (not a second border) */
 /* the phone's big paste button in the import window */
 .btn.bigpaste { width: 100%; justify-content: center; font-size: 1.3rem; padding: .9em; margin-top: 6px; background: var(--purple); color: var(--white); border-color: var(--purple); }
 @media (max-width: 900px) {
@@ -683,7 +687,7 @@ label.singleq { gap: .4rem; align-items: center; cursor: pointer; font-size: .9r
 .capsph::placeholder { text-transform: uppercase; letter-spacing: .04em; }
 @media (max-width: 700px) { .answer-row { grid-template-columns: 1fr; } .answer-row > .label { display: none; } }
 /* voice mode: everything heard for this question (scrolls), and the transcript as a table */
-.voice .vheard { white-space: normal; max-height: 4.8em; overflow-y: auto; text-overflow: clip; }
+.voice .vheard { white-space: normal; text-overflow: clip; line-height: 1.45; height: 4.35em; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; }
 .voice .vlogwrap { margin: 4px 14px; max-height: 32vh; overflow: auto; background: var(--well); border-radius: 10px; padding: 6px 8px; }
 .voice table.vlog { border-collapse: collapse; font-size: .78rem; width: 100%; }
 .voice table.vlog td { padding: 2px 6px; vertical-align: top; border-bottom: 1px solid rgba(27, 21, 48, .08); }
@@ -694,3 +698,10 @@ label.singleq { gap: .4rem; align-items: center; cursor: pointer; font-size: .9r
   .topbar button[aria-label="Voice mode"] { display: none; }   /* the round button at the bottom instead */
   .shell:has(.voicefab) { padding-bottom: 96px; }
 }
+/* nothing in a card pushes it wider than the screen: long dropdown values, long lint rows */
+.qcard select, .qcard textarea, .qcard input.box { max-width: 100%; }
+.qcard .lint { flex-wrap: wrap; }
+.qcard .lint .pill { white-space: normal; }
+input.box.initials.wide { width: 7em; }
+.rail li:has(.num.when) .snip { font-size: .8rem; }
+.chips .pill.picked { outline: 2px solid var(--blue); background: var(--blue-tint); }

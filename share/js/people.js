@@ -109,7 +109,7 @@ export async function peopleScreen(panel) {
       h("td", gradeSel(p)), h("td.n", actions(p))))));
 
   let deleted = null;
-  if (cap && r.deleted?.length) deleted = h("section.section", h("h3", icon("user-slash")), h("div.row", r.deleted.map((p) =>
+  if (cap && r.deleted?.length) deleted = h("section.section", { style: { marginTop: "16px" } }, h("h3", icon("user-slash")), h("div.row", r.deleted.map((p) =>
     h("span.pill", p.username, btn("btn flat sm icon", "rotate-left", null, "Undelete", async () => {
       try { showCode((await api.post(`/api/people/${p.id}/undelete`)).code, p.username); reload(); } catch (e) { fail(e); }
     }), p.role === "student" ? btn("btn flat sm icon", "eraser", null, "Erase", async () => {

@@ -38,6 +38,12 @@ async def timing(request, call_next):
     trips = TRIPS.get()
     try:
         response = await call_next(request)
+    except Exception as e:   # noqa: BLE001  an unexpected error still answers with JSON and CORS headers (else the
+        response = _err(request, 500, "server_error", repr(e)[:300])   # browser reports a CORS failure and looks offline
+        origin = request.headers.get("origin", "")
+        if origin in ORIGINS or re.match(r"^http://(localhost|127\.0\.0\.1)(:\d+)?$", origin):
+            response.headers["Access-Control-Allow-Origin"] = origin
+            response.headers["Vary"] = "Origin"
     finally:
         TRIPS.reset(tok)
     response.headers["Server-Timing"] = f"app;dur={1000 * (time.time() - t0):.0f}, db;desc=\"{trips[0]} trips\""
@@ -140,6 +146,8 @@ def join(request: Request, data: dict = Body(default={})):
     if db.one("SELECT 1 FROM people WHERE username = ?", u):
         raise ApiError(409, "taken")
     initials = check_initials(data.get("initials"))
+    if not initials:
+        raise ApiError(400, "bad_initials")
     pid = db.run("INSERT INTO people (school_id, username, role, grade, initials, created_at) VALUES (?, ?, 'student', ?, ?, ?)",
                  s["id"], u, grade_of(data.get("grade")), initials, iso()).rowid
     return {"code": auth.issue_code(db, pid), "username": u}
@@ -1835,6 +1843,9 @@ def export(request: Request, data: dict = Body(default={})):
         for p in pkts:
             files[f"{names[p['id']]}.csv"] = exporter.csv_bytes([r for r in rows if r["round"] == names[p["id"]]])
         return download(exporter.bundle(files), f"packets-{day}.zip", "application/zip")
+    if fmt == "json":   # every field, for AI chats and scripts
+        nm = f"{names[pkts[0]['id']]}.json" if len(pkts) == 1 else f"packets-{day}.json"
+        return download(exporter.json_bytes(pkts), nm, "application/json; charset=utf-8")
     if fmt == "plaintex":   # one standard LaTeX document for any editor
         nm = f"{names[pkts[0]['id']]}.tex" if len(pkts) == 1 else f"packets-{day}.tex"
         return download(exporter.plain_tex_document(pkts).encode("utf-8"), nm, "application/x-tex; charset=utf-8")
@@ -1879,6 +1890,10 @@ def export_questions(request: Request, data: dict = Body(default={})):
     if data.get("format") in ("zip", "tex"):
         return download(exporter.tex_zip(db, pkts, exporter.clean_settings(jload(me.p.get("prefs"), {}))),
                         f"questions-{pt_day()}.zip", "application/zip")
+    if data.get("format") == "json":
+        return download(exporter.json_bytes(pkts), f"questions-{pt_day()}.json", "application/json; charset=utf-8")
+    if data.get("format") == "plaintex":
+        return download(exporter.plain_tex_document(pkts).encode("utf-8"), f"questions-{pt_day()}.tex", "application/x-tex; charset=utf-8")
     rows, _, _ = exporter.build_rows(pkts)
     return download(exporter.csv_bytes(rows), f"questions-{pt_day()}.csv", "text/csv; charset=utf-8")
 

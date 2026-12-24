@@ -71,6 +71,7 @@ class Voice {
     this.status = "off";
     this.started = 0;
     this.settled = new Set();   // questions already written: a different type, category or format starts a new one
+    this.closed = new Set();    // questions finished here: any new question text goes to the next question
     const q0 = ed.q();
     if (q0 && hasContent(q0)) this.settled.add(q0.id);
   }
@@ -104,7 +105,7 @@ class Voice {
     ed.preview = true;   // the question typeset under the boxes (math as math)
     window.shareVoice = this;   // for debugging from the console
     // typing and tapping in the question: noted per field, and told to the model a moment later
-    this.cardHost.addEventListener("input", (e) => { const f = fieldOf(e.target); if (f) { this.typed[f] = Date.now(); this.tellSoon(); } }, true);
+    this.cardHost.addEventListener("input", (e) => { const f = fieldOf(e.target); if (f) { this.typed[f] = Date.now(); this.closed.delete(this.ed.cur); this.tellSoon(); } }, true);
     this.cardHost.addEventListener("change", () => this.tellSoon(), true);
     this.cardHost.addEventListener("focusin", (e) => { const f = fieldOf(e.target); if (f && f !== this.focus) { this.setFocus(f); this.note(`The person selected the ${f}.`); } });
     this.keys = (e) => { if (e.key === "Escape" && !document.querySelector("dialog[open]")) { e.stopPropagation(); this.close(); } };
@@ -202,11 +203,11 @@ class Voice {
   }
 
   /** Everything heard for this question so far (so a misheard word can be found), the latest piece still coming in. */
+  /** Like captions: the words wrap, the newest line at the bottom, at most three lines (older lines move up and out). */
   heardText(piece = "") {
     const t = [this.heardAll || "", piece].filter(Boolean).join(" ");
-    this.heard.textContent = t;
+    clear(this.heard, h("span", t));
     this.heard.classList.toggle("on", !!t);
-    this.heard.scrollTop = this.heard.scrollHeight;
   }
 
   addLog(kind, text) {
@@ -422,7 +423,10 @@ class Voice {
     // a question already written (there when voice mode opened or moved to, or finished) whose type, category or format
     // is now said differently: that's a new question, in the next empty slot
     const subj = a.subject ? subjectFor(a.subject) || String(a.subject).trim() : null;
-    if (!force && this.settled.has(q.id) && hasContent(q) && ((a.type && a.type !== q.type) || (subj && subj !== q.subject) || (a.kind && a.kind !== q.kind))) {
+    // ... and a finished question gets no new text at all: dictating on after Finish starts the next question
+    const starts = a.stem != null || a.type || a.subject || a.kind || Array.isArray(a.options);
+    if (!force && hasContent(q) && ((this.closed.has(q.id) && starts) ||
+        (this.settled.has(q.id) && ((a.type && a.type !== q.type) || (subj && subj !== q.subject) || (a.kind && a.kind !== q.kind))))) {
       this.blank();
       q = this.q();
       this.addLog("editor", "New question (type, category or format differs)");
@@ -432,7 +436,12 @@ class Voice {
     const caps = (s) => (/[$\\]/.test(s) ? s : s.toUpperCase());
     if (a.type && !fresh("type") && ["TOSS-UP", "BONUS"].includes(a.type) && q.kind !== "VISUAL") q.type = a.type;
     if (a.subject && !fresh("subject")) q.subject = subjectFor(a.subject) || text(a.subject).trim();
-    if (a.subcategory != null && !fresh("subcategory")) q.subcategory = text(a.subcategory).trim();
+    if (a.subcategory != null && !fresh("subcategory")) {
+      // one of the category's subcategories (its own spelling), or a short name; never a whole list
+      const v = text(a.subcategory).trim(), list = (state.me.subcategories || {})[q.subject] || [];
+      const known = list.find((x) => x.toLowerCase() === v.toLowerCase());
+      if (known || (v.length <= 40 && !v.includes(","))) q.subcategory = known || v;
+    }
     if (a.kind && !fresh("kind") && KINDS.some((k) => k.value === a.kind) && a.kind !== q.kind && !(a.kind === "VISUAL" && q.type !== "BONUS" && !a.type)) {
       if (a.kind === "VISUAL") q.type = "BONUS";
       this.setKind(q, a.kind);
@@ -447,7 +456,7 @@ class Voice {
     if (a.answer != null && !fresh("answer")) {
       const t = text(a.answer).trim();
       if (q.kind === "MC") { const L = t.toUpperCase().match(/[WXYZ]/)?.[0]; if (L) { q.answer = L; q.answer_text = ""; } }
-      else if (q.kind === "IDENTIFY" || q.kind === "ORDER") { const u = t.toUpperCase(); q.answer = /^(ALL|NONE)$/.test(u) ? u : u.replace(/\D/g, ""); }
+      else if (q.kind === "IDENTIFY" || q.kind === "ORDER") q.answer = listAnswer(t, q.kind);
       else if (q.kind === "SA") q.answer = caps(t);
     }
     for (const f of ["accept", "reject"]) if (Array.isArray(a[f]) && !fresh(f) && q.kind !== "MC") q[f] = a[f].map((x) => caps(text(x).trim())).filter(Boolean);
@@ -468,7 +477,7 @@ class Voice {
     if (back && kind !== "VISUAL" && from !== "VISUAL" && !options) { Object.assign(q, structuredClone(back)); return; }
     if (kind === "SA") { q.options = []; q.answer = from === "SA" ? q.answer : ""; }
     else if (kind === "MC") { q.options = (options || q.options).slice(0, 4); while (q.options.length < 4) q.options.push(""); q.answer = ""; }
-    else if (kind === "IDENTIFY" || kind === "ORDER") { q.options = options || (q.options.length ? q.options : ["", "", ""]); q.answer = ""; }
+    else if (kind === "IDENTIFY" || kind === "ORDER") { q.options = options || (q.options.length ? q.options : ["", "", ""]); q.answer = from === "SA" ? listAnswer(q.answer, kind) : ""; }
     else if (kind === "VISUAL") { q.options = []; q.answer = ""; q.type = "BONUS"; if (!q.parts.length) q.parts = [emptyPart(0)]; }
     q.answer_text = "";
     if (from === "VISUAL" && kind !== "VISUAL") { q.parts = []; q.image = null; }
@@ -505,6 +514,7 @@ class Voice {
     const q = this.q();
     if (!q) return;
     this.settled.add(q.id);
+    this.closed.add(q.id);
     this.nudge = false;
     await this.ed.save();
     this.redraw();
@@ -572,6 +582,7 @@ class Voice {
     this.ed.cur = id;
     this.pending = null; this.sugBox.hidden = true;
     this.heardAll = ""; this.heardText();
+    this.closed.delete(id);   // picked on purpose: talking edits it
     if (hasContent(this.q())) this.settled.add(id);
     this.draw();
     this.context("The person moved to another question.");
@@ -603,6 +614,14 @@ class Voice {
     window.shareVoice = null;
     this.ed.draw();
   }
+}
+
+/** An IDENTIFY or ORDER answer as the site writes it: "ALL", "NONE" (IDENTIFY only) or item numbers ("all of them" is ALL). */
+function listAnswer(t, kind) {
+  const u = String(t || "").toUpperCase();
+  if (kind === "IDENTIFY" && /\bALL\b/.test(u)) return "ALL";
+  if (kind === "IDENTIFY" && /\bNONE\b/.test(u)) return "NONE";
+  return u.replace(/\D/g, "");
 }
 
 /** Which question field an element of the card belongs to. */

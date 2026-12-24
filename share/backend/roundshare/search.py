@@ -96,7 +96,7 @@ def search(db, packet_ids, q, limit=200):
     for r in rows:
         chk = check_info(r)
         state = "none" if not chk or chk["stale"] else {"Verified": "verified", "Minor Issues": "minor",
-                                                        "Major Issues": "major"}[chk["verdict"]]
+                                                        "Major Issues": "major"}.get(chk["verdict"], "none")   # neg-bait only: none
         if any((state.startswith(v[:3])) == neg for neg, v in post):
             continue
         q = from_row(r)

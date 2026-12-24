@@ -57,7 +57,10 @@ export function settingsControls(s, onChange) {
           h("span.row.authorseg", { title: "Authors" }, seg([{ value: "none", icon: "user-slash", title: "Hide authors" },
             { value: "usernames", icon: "user", title: "Author usernames" }, { value: "initials", icon: "signature", title: "Author initials" }],
           s.authors || "none", (v) => set("authors", v), "sm")),
-          toggle("Answers", "key", s.answers !== false, (v) => set("answers", v), "Show answers")),
+          // answers under each question, as a key at the end of the packet, or not at all
+          h("span.row.authorseg", { title: "Answers" }, seg([{ value: true, icon: "key", title: "Show answers" },
+            { value: "end", icon: "list-ol", title: "Answer key" }, { value: false, icon: "eye-slash", title: "Hide answers" }],
+          s.answers === "end" ? "end" : s.answers !== false, (v) => set("answers", v), "sm"))),
         colors)));
 
   /** A TU or B pill in the chosen color; clicking it opens the color picker. */
@@ -72,7 +75,7 @@ export function settingsControls(s, onChange) {
 
 /** The factory settings (what "Reset to default" restores). */
 export const DEFAULTS = { logo: null, discord: true, toptext: "", font: "serif1", size: 11, paper: "white", greyscale: false, ids: false, date: false, difficulty: false,
-  tags: false, answers: true, authors: "none", subcategories: true,
+  tags: false, answers: true, authors: "initials", subcategories: false,
   color1: "674EA7", color2: "0B5394" };
 
 export const GRADES = ["", "6", "7", "8", "9", "10", "11", "12", "unc"];

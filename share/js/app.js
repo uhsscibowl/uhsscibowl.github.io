@@ -160,13 +160,14 @@ function signinScreen(err) {
     const user = h("input.box", { placeholder: "Username", autocomplete: "off", maxlength: 10, title: "3–10 lowercase letters",
       oninput: (e) => { const v = e.target.value.toLowerCase().replace(/[^a-z]/g, ""); if (v !== e.target.value) e.target.value = v; } });
     // initials (printed in PDFs when chosen): set once here; later only a captain changes them
-    const initials = h("input.box.mono.initials", { placeholder: "Initials", maxlength: 3, size: 3, title: "1–3 letters",
+    const initials = h("input.box.mono.initials.wide", { placeholder: "Initials", maxlength: 3, size: 6, title: "Your initials (no periods)",
       oninput: (e) => { const v = e.target.value.replace(/[^\p{L}]/gu, ""); if (v !== e.target.value) e.target.value = v; } });
     const grade = h("select.box", { title: "Grade" }, ["", "6", "7", "8", "9", "10", "11", "12"].map((g) => h("option", { value: g }, g || "Grade")));
     const err = h("span.pill.bad", { hidden: true });
     const go = btn("btn solid icon", "check", null, "Join", async (e) => {
       const u = user.value.trim().toLowerCase();
       if (!/^[a-z]{3,10}$/.test(u)) { shake(e.currentTarget, user); return; }
+      if (!initials.value.trim()) { shake(e.currentTarget, initials); return; }   // initials are required
       try {
         const r = await api.post("/api/join", { code: join, username: u, grade: grade.value || null, initials: initials.value.trim() || null });
         const d = showCode(r.code, r.username);

@@ -1,6 +1,7 @@
 """Export: CSV (§10.2), TeX ZIP (§10.3-10.4) and PDF (§10.5)."""
 import csv
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -23,7 +24,7 @@ EXTRA = ["author", "difficulty", "neg_bait", "check"]
 FONTS = [f"{fam}{n}" for fam in ("serif", "sans") for n in range(1, 6)]
 DEFAULT_SETTINGS = dict(logo=None, discord=True, toptext="", font="serif1", size=11, paper="white",
                         greyscale=False, ids=False, date=False, difficulty=False, tags=False, answers=True,
-                        authors="none", subcategories=True,
+                        authors="initials", subcategories=False,
                         color1="674EA7", color2="0B5394")
 hooks = {"compile": None}   # app.py: run LaTeX in the TeX image (tex_compile.remote)
 
@@ -34,8 +35,9 @@ def clean_settings(s):
     s["size"] = 12 if str(s["size"]) == "12" else 11
     s["paper"] = "cream" if s["paper"] == "cream" else "white"
     s["toptext"] = str(s["toptext"] or "").replace("\n", " ")[:300]
-    for k in ("discord", "greyscale", "ids", "date", "difficulty", "tags", "answers", "subcategories"):
+    for k in ("discord", "greyscale", "ids", "date", "difficulty", "tags", "subcategories"):
         s[k] = bool(s[k])
+    s["answers"] = "end" if s["answers"] == "end" else bool(s["answers"])   # under each question, a key at the end, or none
     s["authors"] = s["authors"] if s["authors"] in ("none", "usernames", "initials") else "none"
     s["logo"] = s["logo"] if isinstance(s["logo"], int) else None
     for k in ("color1", "color2"):
@@ -164,6 +166,21 @@ def question_snippets(q, packet=None, num="1"):
     return SB.question_tex(row), buf.getvalue().rstrip("\n")
 
 
+def json_bytes(pkts):
+    """Packets as JSON, every field of every question (numbered as in the packet), readable by people and AI alike."""
+    from .questions import numbers as nums
+    keep = ("id", "type", "subject", "subcategory", "kind", "stem", "options", "answer", "answer_text", "accept", "reject",
+            "notes", "parts")
+    out = []
+    for p in pkts:
+        qs = p["questions"]
+        out.append({"name": p["name"], "school": p.get("school_name"), "level": p.get("level"), "difficulty": p.get("difficulty"),
+                    "tags": p.get("tags") or [], "questions": [{"number": n, **{k: q.get(k) for k in keep},
+                                                               "author": q.get("author_name"), "has_image": bool(q.get("image"))}
+                                                              for q, n in zip(qs, nums(qs))]})
+    return json.dumps({"packets": out}, ensure_ascii=False, indent=1).encode("utf-8")
+
+
 def plain_tex_document(pkts):
     """Whole packets in plain TeX: one standard LaTeX document (amsmath, mhchem), a section per packet."""
     from .questions import numbers as nums
@@ -239,7 +256,7 @@ def pdf_meta(pkts):
 
 def main_tex(s, rounds=None, pkts=None):
     opts = ["unbolded"]
-    if not s.get("answers", True):
+    if s.get("answers", True) is not True:   # none, or a key at the end of each packet instead
         opts.append("noanswers")
     if s["size"] == 12:
         opts.append("12pt")
@@ -268,6 +285,24 @@ def main_tex(s, rounds=None, pkts=None):
     return "\n".join(L) + "\n"
 
 
+def answer_key(rows):
+    """LaTeX for a packet's answer key: "TOSS-UP 1  ANSWER (ACCEPT: ...)" per question, list answers with their items."""
+    import re
+    out = ["\\par\\clearpage", "{\\Large\\bfseries ANSWER KEY}\\par\\medskip"]
+    for r in rows:
+        ans = r["answer"]
+        items = dict(re.findall(r"^\s*(\d+)\)\s*(.+)$", r["question"] or "", re.M))
+        if items and re.fullmatch(r"[1-9]+", ans or ""):   # "213" -> "2 (B), 1 (A), 3 (C)"
+            ans = ", ".join(f"{d} ({items[d].upper()})" if d in items else d for d in ans)
+        line = f"\\noindent\\textbf{{{r['type']} {r['num']}}}\\quad {SB.tex_text(ans)}"
+        if r.get("accept"):
+            line += f" {{\\small(ACCEPT: {SB.tex_text(r['accept'])})}}"
+        if r.get("reject"):
+            line += f" {{\\small(DO NOT ACCEPT: {SB.tex_text(r['reject'])})}}"
+        out.append(line + "\\par\\smallskip")
+    return "\n" + "\n".join(out) + "\n"
+
+
 def write_project(db, folder, pkts, s):
     """Write Main.tex, the class, Packets/*.tex, vb/*.png and logo.png into `folder`.
     Returns {round: packet}."""
@@ -289,6 +324,12 @@ def write_project(db, folder, pkts, s):
         SB.csv2tex(std, os.path.join(folder, "Packets"), [], titles=titles, contacts=contacts, difficulties=diffs)
     finally:
         sys.stderr = old_err
+    if s.get("answers") == "end":   # each packet's answers, numbered, after its last question
+        for rnd in rounds:
+            f = os.path.join(folder, "Packets", f"{rnd}.tex")
+            if os.path.exists(f):
+                with open(f, "a", encoding="utf-8") as fh:
+                    fh.write(answer_key([r for r in rows if r["round"] == rnd]))
     for rnd, p in rounds.items():   # a packet with no questions still gets a (blank) first page
         f = os.path.join(folder, "Packets", f"{rnd}.tex")
         if not os.path.exists(f):

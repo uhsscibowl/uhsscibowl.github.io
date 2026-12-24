@@ -37,13 +37,16 @@ const jobs = new Set();          // {el, level}
 let starting = 0, pausers = 0;
 const blocker = () => document.getElementById("blocker") || document.body.appendChild(Object.assign(document.createElement("div"), { id: "blocker" }));
 function sync() {
-  let on = false;
-  for (const j of jobs) { const live = j.level >= pausers; if (live) on = true; j.el?.classList.toggle("busy", live); }
+  let on = false, since = Infinity;
+  for (const j of jobs) { const live = j.level >= pausers; if (live) { on = true; since = Math.min(since, j.at); } j.el?.classList.toggle("busy", live); }
   document.body.classList.toggle("busy-all", on);
   if (on) blocker();
+  // only windows that were open before the running job are frozen: one it opened itself (a confirmation) stays usable
+  // even if the counting of pausing windows goes wrong (a window closing while another opens)
+  document.querySelectorAll("dialog[open]").forEach((d) => d.classList.toggle("frozen", on && (d._at || 0) < since));
 }
-export async function busy(el, promise, level = pausers) {
-  const job = { el, level };
+export async function busy(el, promise, level = pausers, at = performance.now()) {
+  const job = { el, level, at };
   jobs.add(job);
   if (el) el.disabled = true;
   sync();
@@ -60,12 +63,14 @@ function pause() {
 }
 function busyWrap(el, fn) {
   return (e) => {
-    if (document.body.classList.contains("busy-all")) { e.preventDefault(); return; }
-    const level = pausers;
+    // while a job runs, only a window it opened itself (a confirmation, not frozen) takes clicks
+    const win = el?.closest?.("dialog");
+    if (document.body.classList.contains("busy-all") && !(win && win.open && !win.classList.contains("frozen"))) { e.preventDefault(); return; }
+    const level = pausers, at = performance.now();
     starting++;
     let r;
     try { r = fn(e); } finally { starting--; }
-    if (r && typeof r.then === "function") busy(el, r, level);
+    if (r && typeof r.then === "function") busy(el, r, level, at);
   };
 }
 /** Input that JS refused: the button turns red and shakes; `fields` (inputs) get a red outline until edited. */
@@ -243,6 +248,7 @@ document.addEventListener("keydown", (e) => { if (e.key === "Enter") lastPressed
 // ---------------------------------------------------------------- dialogs
 export function dialog(...kids) {
   const d = h("dialog", ...kids);
+  d._at = performance.now();
   document.body.append(d);
   const resume = pause();
   d.addEventListener("close", () => { d.remove(); resume(); });

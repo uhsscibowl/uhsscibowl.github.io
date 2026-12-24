@@ -184,7 +184,8 @@ def test_api_flow(client):
     jc = c.get("/api/school", headers=H(cap)).json()["school"]["join_code"]
     assert jc.startswith("JOIN") and len(jc) == 10
     assert c.post("/api/join/check", json={"code": jc}).json()["school"] == "Hunter High"
-    joined = c.post("/api/join", json={"code": jc, "username": "newbie", "grade": "9"}).json()
+    assert c.post("/api/join", json={"code": jc, "username": "noinit", "grade": "9"}).status_code == 400   # initials required
+    joined = c.post("/api/join", json={"code": jc, "username": "newbie", "grade": "9", "initials": "NB"}).json()
     jm = c.post("/api/signin", json={"code": joined["code"]}).json()["person"]
     assert jm["role"] == "student" and jm["school_id"] == sid and jm["username"] == "newbie"
     assert c.post("/api/join", json={"code": jc, "username": "newbie"}).status_code == 409
@@ -467,6 +468,8 @@ def test_pdf_compile_one_packet(tmp_path):
     named = {**pkt, "questions": [{**q, "subcategory": "Mechanics", "author_name": "ctimothy", "author_initials": "TÉC"}
                                   for q in pkt["questions"]]}
     assert exporter.compile_pdfs(db, [named], exporter.clean_settings({"authors": "initials", "ids": True}))[1][:4] == b"%PDF"
+    # the answer key at the end of the packet
+    assert exporter.compile_pdfs(db, [pkt], exporter.clean_settings({"answers": "end"}))[1][:4] == b"%PDF"
 
 
 @pytest.mark.skipif(not TEX, reason="needs TeX Live (runs in the Modal image)")
@@ -565,11 +568,14 @@ def test_pdf_settings_authors_subcategories(tmp_path):
         d = tmp_path / str(len(list(tmp_path.iterdir())))
         exporter.write_project(db, str(d), [pkt], exporter.clean_settings(settings))
         return "".join(f.read_text(encoding="utf-8") for f in (d / "Packets").glob("*.tex"))
-    plain = tex({})
+    plain = tex({"subcategories": True, "authors": "none"})
     assert "subcategory={Mechanics}" in plain and "author=" not in plain
     assert "subcategory=" not in tex({"subcategories": False})
     assert "author={ctimothy}" in tex({"authors": "usernames"}) and "author={NA}" in tex({"authors": "initials"})
     assert exporter.clean_settings({"authors": "junk"})["authors"] == "none"
+    # the answer key at the end: no answers under the questions, a numbered key after them
+    key = tex({"answers": "end"})
+    assert "ANSWER KEY" in key and exporter.main_tex(exporter.clean_settings({"answers": "end"})).count("noanswers") == 1
     back = SB.tex_to_rows(plain)
     assert back[0]["subcategory"] == "Mechanics"
 

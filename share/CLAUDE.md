@@ -258,13 +258,14 @@ share/
 * Deleted questions move to their school's **Deleted** packet (`packets.kind = 'deleted'`, made on first use, captains
   only; `questions.deleted_at`), newest first with how long ago ("3d"); blank questions are not kept (deleting them is for good); moving one out restores it (and drops its tombstone), deleting
   it there is for good. Deleting a packet sends its non-empty questions there too. Leaderboard and search skip them.
-* Export: CSV (standard columns + author, difficulty, neg_bait, check), plain TeX (one standard LaTeX document,
+* Export: JSON (`exporter.json_bytes`: every field, numbered; for AI chats), CSV (standard columns + author, difficulty, neg_bait, check), plain TeX (one standard LaTeX document,
   `exporter.plain_tex_document`), Markdown (made in the browser by `js/markdown.js`), TeX ZIP (`Main.tex` + class +
   `Packets/*.tex` + images), PDF (compiled in the TeX image, cached on the Volume for published packets).
   PDF options: logo, info text, font (10), size, paper, toss-up and bonus colors, color on/off, Discord names,
-  IDs, date (`\PacketDate`), difficulty, tags (`\PacketTags`), answers (class option `noanswers` leaves them out),
-  subcategories (on by default; the question key `subcategory`, printed after the subject) and authors (`authors`: none,
-  usernames or initials; the question key `author`, printed at the right of the title line before the ID). The PDF's
+  IDs, date (`\PacketDate`), difficulty, tags (`\PacketTags`), answers (under each question, `"end"`: `noanswers` plus an
+  answer key after each packet's questions written by `exporter.answer_key`, or none: `noanswers`),
+  subcategories (off by default; the question key `subcategory`, printed after the subject) and authors (`authors`: none,
+  usernames or initials, initials by default; the question key `author`, printed at the right of the title line before the ID). The PDF's
   document properties (title, schools and authors, keywords, real creation and change dates) come from `exporter.pdf_meta`.
   Published packets' cards download their snapshot directly. The ZIP download is the TeX project (uploads to Overleaf as is). Publishing
   makes a PDF snapshot with the publisher's settings (`packets.snapshot`); viewers download it unless they change a
@@ -308,7 +309,9 @@ share/
   A question's ⋯ menu, the export window and the import window copy the site's own prompt (`/api/prompt`)
   for use in any AI chat; the import box accepts that chat's JSON reply.
 * Every button with an async action turns purple with a spinner and blocks the page until it finishes
-  (`busy()` in `js/dom.js`); refused client-side input shakes the button red (`shake()`).
+  (`busy()` in `js/dom.js`); refused client-side input shakes the button red (`shake()`). Only windows open before the
+  running job are frozen (`dialog.frozen`); a window the job opened (a confirmation) keeps taking clicks. An unexpected
+  server error still answers with CORS headers (the timing middleware), so the page never mistakes it for being offline.
 * First-time hints: `hint(el, key)` (dom.js) makes a control pulse until it is clicked once (`share.seen.<key>`): the
   bolt pills, the check button, the model pill, reasoning, packet review, go-through-suggestions, sort, export settings, the import's Copy prompt.
 * The tutorial (`tutorial.md`) is the one place where long text is expected; the owner edits it. Demo panels carry a

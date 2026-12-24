@@ -566,8 +566,8 @@ export function newId() {
 /** The number of items a list question says it has: the number word right after "following" ("Identify all of the
  *  following four ...", "Order the following three ..."), or null.  Other number words ("three-body") don't count. */
 export function statedCount(stem) {
-  const m = (stem || "").toLowerCase().match(/\bfollowing\s+([a-z]+)\b/);
-  const i = m ? COUNT.indexOf(m[1]) : -1;
+  const m = (stem || "").toLowerCase().match(/\bfollowing\s+([a-z]+|\d+)\b/);   // a word ("four") or a number ("4")
+  const i = !m ? -1 : /^\d+$/.test(m[1]) ? Number(m[1]) : COUNT.indexOf(m[1]);
   return i > 1 ? i : null;
 }
 

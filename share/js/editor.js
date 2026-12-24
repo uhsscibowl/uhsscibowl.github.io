@@ -433,7 +433,7 @@ export class Editor {
             onclick: (e) => { e.stopPropagation(); this.orderPop(e.currentTarget, probs[i]); } }, icon("star")) : null),
         h("span.snipwrap",
           // the subject's letter (Energy is N; a custom subject's first letter in lowercase), not in the Dump (it shows the name)
-          dump ? null : h("span.cat", { title: q.subject + (q.subcategory ? `: ${q.subcategory}` : "") }, catLetter(q.subject)),
+          this.p.kind === "dump" ? null : h("span.cat", { title: q.subject + (q.subcategory ? `: ${q.subcategory}` : "") }, catLetter(q.subject)),
           q.stem.trim() ? h("span.snip", pend.has(q.id) ? icon("bolt") : null, auto.has(q.id) && this.walk ? h("span.robot", { title: "AI-edited" }, icon("robot")) : null, q.stem.replace(/\$([A-Za-z])\$/g, "$1").replace(/\$[^$]*\$/g, "…").slice(0, 60)) : h("span.snip.empty")),
         badge,
         q._conflict || q._locked ? h("span", { title: "Problem", style: { color: "var(--red)" } }, icon("circle-exclamation"))
@@ -688,9 +688,11 @@ export class Editor {
     const qs = ids.map((id) => this.qs.find((q) => q.id === id));
     const saved = qs.filter((q) => q.version != null);
     const filled = saved.filter((q) => hasContent(q));
-    const extra = filled.length ? h("div.col", h("p", "Export first?"), h("div.row",
-      btn("btn", "file-csv", "CSV", "CSV", () => this.exportQuestions(saved.map((q) => q.id), "csv")),
-      btn("btn", "file-zipper", "ZIP", "ZIP", () => this.exportQuestions(saved.map((q) => q.id), "zip")))) : null;
+    // "Export first?" with every format on the same line
+    const ex = (f, ic, lab, title) => btn("btn sm", ic, lab, title, () => (f === "md" ? this.copyMarkdown(saved) : this.exportQuestions(saved.map((q) => q.id), f)));
+    const extra = filled.length ? h("div.row.exportfirst", h("span.soft", "Export first?"),
+      ex("csv", "file-csv", "CSV", "CSV"), ex("zip", "file-zipper", "ZIP", "ZIP (Overleaf)"), ex("plaintex", "file-lines", "TeX", "Plain TeX"),
+      ex("md", "paragraph", "MD", "Markdown"), ex("json", "code", "JSON", "JSON")) : null;
     const nums = numbers(this.qs);
     const labels = h("div.row", qs.map((q) => h("span.pill.sm", label(q, nums[this.qs.indexOf(q)]))));
     // from the Deleted packet a question goes for good; from anywhere else it waits in the school's Deleted packet
@@ -703,6 +705,13 @@ export class Editor {
       this.cur = this.qs[0]?.id || null;
       this.drawRail(); this.drawCard(); this.status();
     } catch (e) { fail(e); }
+  }
+
+  /** These questions as one Markdown file (made here, like the export window's Markdown). */
+  async copyMarkdown(qs) {
+    const { questionMarkdown } = await import("./markdown.js");
+    const nums = numbers(this.qs);
+    download(new Blob([qs.map((q) => questionMarkdown(q, nums[this.qs.indexOf(q)] || 1)).join("\n---\n\n")], { type: "text/markdown" }), `questions.md`);
   }
 
   async exportQuestions(ids, format) {
@@ -1027,7 +1036,8 @@ export class Editor {
           x.answer = [...strip.children].map((c) => c.dataset.k).join(""); digits.value = x.answer; pill.textContent = x.answer; drawStrip(); this.changed();
         } }), 0);
       }
-      clear(box, items, h("div.row", add), order ? h("div.row", strip, digits) : null, h("div.row", pill));
+      // the answer on the same line as "+", to take less room
+      clear(box, items, h("div.row", add, pill), order ? h("div.row", strip, digits) : null);
       sortable(items, { handle: ".handle", onEnd: (ev) => {
         if (ev.oldIndex === ev.newIndex) return;
         const perm = [...Array(n).keys()];
@@ -1160,28 +1170,54 @@ export class Editor {
     return out;
   }
 
+  /** ACCEPT or REJECT answers as chips.  Enter (or leaving the box) adds what's typed; a click selects a chip; with the
+   *  box empty, Ctrl+A selects them all, Ctrl+C copies the selected ones ("A; B"), Backspace/Delete removes the
+   *  selected ones (or, with none selected, Backspace the last); Ctrl+V adds pasted answers split at ";" or new lines.
+   *  Chips drag within a box and between ACCEPT and REJECT. */
   chips(x, field, cls, sign, onCount) {
-    const box = h("div.chips." + cls, { title: field === "accept" ? "Accept" : "Reject" });
-    const commit = (inp) => {
-      const v = inp.value.trim();
-      if (!v) return false;
-      x[field].push(convertText(v).text);
-      inp.value = "";
+    const box = h("div.chips." + cls, { title: field === "accept" ? "Accept" : "Reject", "data-field": field });
+    const picked = new Set();
+    const add = (text) => {
+      const vals = String(text).split(/\s*(?:;|\n)\s*/).map((v) => convertText(v.trim()).text).filter(Boolean);
+      if (!vals.length) return false;
+      x[field].push(...vals);
       this.changed();
       onCount(x[field].length);
       return true;
     };
+    const commit = (inp) => { const v = inp.value.trim(); if (!v || !add(v)) return false; inp.value = ""; return true; };
     const draw = () => {
       const inp = h("input.pending.capsph", { placeholder: x[field].length ? "" : field === "accept" ? "Accept" : "Reject", onkeydown: (e) => {
+        const mod = e.ctrlKey || e.metaKey, empty = !e.target.value;
         if (e.key === "Enter") { e.preventDefault(); if (commit(e.target)) { draw(); box.querySelector("input").focus(); } }
+        else if (mod && e.key.toLowerCase() === "a" && empty && x[field].length) { e.preventDefault(); x[field].forEach((_, i) => picked.add(i)); mark(); }
+        else if (mod && e.key.toLowerCase() === "c" && picked.size) { e.preventDefault(); navigator.clipboard?.writeText([...picked].sort((a, b) => a - b).map((i) => x[field][i]).join("; ")); }
+        else if ((e.key === "Backspace" || e.key === "Delete") && empty && (picked.size || (e.key === "Backspace" && x[field].length))) {
+          e.preventDefault();
+          const gone = picked.size ? [...picked] : [x[field].length - 1];
+          x[field] = x[field].filter((_, i) => !gone.includes(i));
+          picked.clear(); this.changed(); onCount(x[field].length); draw(); box.querySelector("input").focus();
+        } else if (!mod && e.key.length === 1 && picked.size) { picked.clear(); mark(); }
+      }, onpaste: (e) => {
+        const t = e.clipboardData.getData("text");
+        if (!t || (!/[;\n]/.test(t) && e.target.value)) return;   // a plain word into a half-typed answer: the browser's own paste
+        e.preventDefault();
+        if (add(t)) { draw(); box.querySelector("input").focus(); }
       }, onblur: (e) => { if (commit(e.target)) draw(); } });
       inp.commit = () => commit(inp);
-      clear(box, x[field].map((a, i) => h("span.pill.sm", { "data-i": i }, h("span", { html: renderText(a) }),
-        h("button", { type: "button", title: "Remove", onclick: () => { x[field].splice(i, 1); this.changed(); onCount(x[field].length); draw(); } }, "×"))), inp);
-      sortable(box, { draggable: ".pill", onEnd: (ev) => {
-        const [m] = x[field].splice(ev.oldDraggableIndex, 1); x[field].splice(ev.newDraggableIndex, 0, m); this.changed(); draw();
+      clear(box, x[field].map((a, i) => h("span.pill.sm", { "data-i": i, onclick: (e) => { if (e.target.closest("button")) return; picked.has(i) ? picked.delete(i) : picked.add(i); mark(); box.querySelector("input").focus(); } },
+        h("span", { html: renderText(a) }),
+        h("button", { type: "button", title: "Remove", onclick: () => { x[field].splice(i, 1); picked.clear(); this.changed(); onCount(x[field].length); draw(); } }, "×"))), inp);
+      mark();
+      sortable(box, { draggable: ".pill", group: { name: "chips-" + chipGroup(x) }, onEnd: (ev) => {
+        const to = ev.to.dataset.field, from = ev.from.dataset.field;
+        const [m] = x[from].splice(ev.oldDraggableIndex, 1);
+        x[to].splice(ev.newDraggableIndex, 0, m);
+        this.changed();
+        if (to !== from) this.drawCard(); else draw();   // between ACCEPT and REJECT: both boxes redraw
       } });
     };
+    const mark = () => box.querySelectorAll(".pill").forEach((p) => p.classList.toggle("picked", picked.has(Number(p.dataset.i))));
     draw();
     return box;
   }
@@ -1955,7 +1991,7 @@ export class Editor {
         else fail(e);
       }
     });
-    const d = dialog({ class: "wide" }, h("div.row", h("h2", { style: { margin: 0 } }, icon("paste")), h("span.grow"),
+    const d = dialog({ class: "wide" }, h("div.row", { style: { marginBottom: "10px" } }, h("h2", { style: { margin: 0 } }, icon("paste")), h("span.grow"),
       btn("btn icon", "robot", null, "Copy AI prompt", async () => {
         try { await copyText((await api.post("/api/prompt", { kind: "review", packet_id: this.p.id, settings: reviewSettings() })).text); } catch (e) { fail(e); }
       })),
@@ -1986,11 +2022,12 @@ export class Editor {
       const s = by[subj];
       return [h("tr.subj", h("td", h("b", subj)), h("td.n", { title: `${s.n} questions` }, h("b", s.n)),
         h("td.n.soft", s.blank ? h("span", { title: `${s.blank} blank` }, icon("square", "regular"), " ", s.blank) : null)),
-      ...Object.entries(s.subs).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k, n]) =>
-        h("tr", h("td.indent.soft", k), h("td.n", n), h("td")))];
+      // subcategories only where some are set (a category with none is one row)
+      ...(Object.keys(s.subs).some((k) => k !== "–") ? Object.entries(s.subs).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k, n]) =>
+        h("tr", h("td.indent.soft", k), h("td.n", n), h("td"))) : [])];
     }))),
     top.length ? h("div.row", icon("trophy"), top.map(([name, n], i) => h("span.pill.sm", { title: `${n} questions` }, h("b", `${i + 1}`), " ", name, " ", h("span.soft", n)))) : null,
-    this.p.created_at ? h("div.row.soft", icon("calendar"), " ", ptTime(this.p.created_at)) : null);
+    this.p.created_at ? h("div.row.soft", { title: "Created", style: { marginTop: "10px" } }, icon("calendar"), " ", ptTime(this.p.created_at)) : null);
   }
 
   /** A packet review's steps: while it runs (redrawn as it goes), or after it failed (with the error and its code). */
@@ -2397,7 +2434,7 @@ export class Editor {
     const fmt = (f, ic, lab, title) => btn("btn sm", ic, lab, title, async () => (await import("./exportdlg.js")).exportDialog([this.p], this.dirty(), { format: f }));
     const extra = hasAny ? h("div.col.exportfirst", h("span.soft", "Export first?"), h("div.row",
       fmt("pdf", "file-pdf", "PDF", "PDF"), fmt("zip", "file-zipper", "ZIP", "ZIP (Overleaf)"), fmt("csv", "file-csv", "CSV", "CSV"),
-      fmt("plaintex", "file-lines", "TeX", "Plain TeX"), fmt("md", "paragraph", "MD", "Markdown"))) : null;
+      fmt("plaintex", "file-lines", "TeX", "Plain TeX"), fmt("md", "paragraph", "MD", "Markdown"), fmt("json", "code", "JSON", "JSON"))) : null;
     if (!(await confirm([icon("trash"), " ", this.p.name], extra, "purple"))) return;
     try { await api.del(`/api/packets/${this.p.id}`); this.qs = []; this.loadedOrder = ""; location.hash = "#/packets"; } catch (e) { fail(e); }
   }
@@ -2494,6 +2531,10 @@ export function unfinished(q) {
 }
 
 const esc = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+// one drag group per question (or part), so chips move between its ACCEPT and REJECT only (kept off the object itself)
+const chipGroups = new WeakMap();
+const chipGroup = (x) => { if (!chipGroups.has(x)) chipGroups.set(x, newId()); return chipGroups.get(x); };
 
 /** A subject as one letter for the rail: B, C, E, P, M, N (Energy); another subject's first letter in lowercase. */
 export function catLetter(subject) {

@@ -164,7 +164,7 @@ Search covers every question you can see. Type some words, and narrow things dow
 |---|---|
 | `author:` | `author:ctimothy` |
 | `contributor:` | `contributor:yrc` |
-| `sub:` (category) | `sub:chem` |
+| `sub:` (category) | `sub:chemistry` |
 | `cat:` (subcategory) | `cat:"organic chemistry"` |
 | `type:` | `type:tu`, `type:b` |
 | `kind:` | `kind:mc`, `kind:identify` |

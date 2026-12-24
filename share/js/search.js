@@ -4,7 +4,7 @@ import { directory, state } from "./app.js";
 import { btn, clear, debounce, download, fail, h, icon, popover } from "./dom.js";
 import { SUBJECTS, previewHTML } from "./text.js";
 
-const KEYS = [["author:", "author:ctimothy"], ["contributor:", "contributor:yrc"], ["sub:", "sub:chem"], ["cat:", 'cat:"organic chemistry"'],
+const KEYS = [["author:", "author:ctimothy"], ["contributor:", "contributor:yrc"], ["sub:", "sub:chemistry"], ["cat:", 'cat:"organic chemistry"'],
   ["type:", "type:tu"], ["kind:", "kind:mc"], ["packet:", 'packet:"Dec 3"'], ["school:", "school:hunter"], ["tag:", "tag:practice"],
   ["season:", "season:2026-27"], ["level:", "level:ms"], ["check:", "check:verified"], ["published:", "published:yes"]];
 
@@ -51,7 +51,7 @@ export async function searchScreen(panel) {
       const { results } = await api.post("/api/search", { q });
       last = results;
       csv.disabled = !results.length;
-      clear(out, results.length ? results.map(result) : h("span.soft", "∅"));
+      clear(out, results.length ? results.map(result) : null);
     } catch (e) { fail(e); }
   }, 300);
   inp.addEventListener("input", () => { suggest(); run(); });
