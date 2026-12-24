@@ -705,3 +705,21 @@ label.singleq { gap: .4rem; align-items: center; cursor: pointer; font-size: .9r
 input.box.initials.wide { width: 7em; }
 .rail li:has(.num.when) .snip { font-size: .8rem; }
 .chips .pill.picked { outline: 2px solid var(--blue); background: var(--blue-tint); }
+.pubpdf { border: var(--line); border-radius: var(--r); padding: 10px; margin-top: 12px; } .presetrow { justify-content: flex-end; margin-top: 8px; }
+/* ---------------------------------------------------------------- the web version of a packet (reader.js) */
+.rd { max-width: 900px; margin: 0 auto; }
+.rd-top { display: flex; gap: 1rem; align-items: flex-start; flex-wrap: wrap; margin-bottom: 14px; }
+.rd-top h1 { margin: 0; font-size: 1.6rem; }
+.rd-list { display: grid; gap: 14px; }
+.rd-q { border: 2px solid var(--acc); border-radius: var(--r); overflow: hidden; background: var(--white); }
+.rd-head { display: flex; gap: .3rem; align-items: center; flex-wrap: wrap; padding: 6px 12px; background: color-mix(in srgb, var(--acc) 16%, white); border-bottom: 2px solid var(--acc); }
+.rd-head b { color: var(--acc); }
+.rd-head .sm { font-size: .8rem; }
+.rd-body { padding: 10px 14px; line-height: 1.55; }
+.rd-choices { display: grid; gap: 2px; margin-top: 6px; }
+.rd-items { margin: 6px 0 0; padding-left: 1.6em; }
+.rd-img { display: block; max-width: 100%; max-height: 420px; margin: 8px auto; border-radius: 8px; }
+.rd-part { margin-top: 8px; }
+.rd-ans { display: block; width: 100%; text-align: left; border: 0; border-top: 1.5px dashed color-mix(in srgb, var(--acc) 40%, white); background: none; padding: 8px 14px; font: inherit; color: inherit; cursor: pointer; }
+.rd-ans.open { background: color-mix(in srgb, var(--acc) 8%, white); }
+.rd-ans .sm { font-size: .88rem; }

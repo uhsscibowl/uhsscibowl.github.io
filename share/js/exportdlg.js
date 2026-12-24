@@ -2,7 +2,7 @@
 import { api, fetchFile } from "./api.js";
 import { state } from "./app.js";
 import { btn, clear, copyText, dialog, download, fail, h, hint, icon, seg, toast } from "./dom.js";
-import { DEFAULTS, settingsControls } from "./settings.js";
+import { DEFAULTS, packetPreset, presetRow, presetSettings, presets, settingsControls } from "./settings.js";
 
 // Pairing problems are listed under "Invalid packet order"; counts (unchecked, major issues, empty,
 // long lists) are separate pills with tooltips.
@@ -21,6 +21,7 @@ export async function exportDialog(packets, unsaved = false, opts = {}) {
   if (format === "tex") format = "zip";
   let csvMode = "combined";
   const overrides = {};
+  let touched = false;   // a published packet downloads its snapshot unless a setting is changed here
   const warnBox = h("div.col");
   const settingsBox = h("div", { hidden: true });
   const go = btn("btn solid", "download", null, "Download", async () => {
@@ -38,7 +39,8 @@ export async function exportDialog(packets, unsaved = false, opts = {}) {
         const name = (packets.length === 1 ? packets[0].name : "packets").replace(/[^\w .-]+/g, "_") + ".md";
         download(new Blob([parts.join("\n\n")], { type: "text/markdown" }), name);
       } else {
-        const { blob, name } = await fetchFile("/api/export", { packet_ids: packets.map((p) => p.id), format, csv_mode: csvMode, settings: overrides });
+        const { blob, name } = await fetchFile("/api/export", { packet_ids: packets.map((p) => p.id), format, csv_mode: csvMode,
+          settings: packets.every((p) => p.published_at) && !touched ? undefined : overrides });
         download(blob, name);
       }
       d.close();
@@ -61,15 +63,18 @@ export async function exportDialog(packets, unsaved = false, opts = {}) {
   const gear = hint(btn("btn icon", "gear", null, "Settings", () => { settingsBox.hidden = !settingsBox.hidden; }), "export-settings");
   gear.hidden = format !== "pdf" && format !== "zip";
   d.querySelector(".row").append(gear);
-  const drawSettings = (base) => clear(settingsBox, settingsControls({ ...base, ...overrides }, (k, v) => (overrides[k] = v)),
-    h("div.row", { style: { justifyContent: "flex-end", marginTop: "6px" } },
-      // the factory settings for this download (Set as default then keeps them)
-      btn("btn sm", "arrow-rotate-left", "Reset to default", "Reset to default", () => { for (const k of Object.keys(overrides)) delete overrides[k]; Object.assign(overrides, DEFAULTS); drawSettings(DEFAULTS); }),
-      state.me.admin ? null : btn("btn sm", "thumbtack", "Set as default", "Set as default", async () => {
-        try { const r = await api.put("/api/me/prefs", { prefs: { ...state.me.prefs, ...overrides } }); state.me.prefs = r.prefs; toast("Saved", "ok", 1200); }
-        catch (e) { fail(e); }
-      })));
-  drawSettings(state.me.prefs);
+  // the settings for this download, from a preset (the packet's tag's or school's, else your own); the row below changes
+  // which preset, puts one in, or keeps these as one
+  const P = state.me.admin ? { presets: {}, can_edit: false } : await presets();
+  const tags = [...new Set(packets.flatMap((p) => p.tags || []))];
+  const startKey = packets.length === 1 && packets[0].pdf_settings ? "mine" : packetPreset(tags, P);
+  const drawSettings = (base) => {
+    for (const k of Object.keys(overrides)) delete overrides[k];
+    Object.assign(overrides, base);
+    clear(settingsBox, settingsControls({ ...base }, (k, v) => { overrides[k] = v; touched = true; }),
+      state.me.admin ? null : presetRow(P, { tags, start: startKey, get: () => ({ ...overrides }), put: (st) => { drawSettings(st); touched = true; } }));
+  };
+  drawSettings(packets.length === 1 && packets[0].pdf_settings ? { ...DEFAULTS, ...packets[0].pdf_settings } : presetSettings(startKey, P));
   go.hidden = true;
   const n = await fillProblems(warnBox, packets);
   go.hidden = false;

@@ -14,6 +14,7 @@ const routes = {
   admin: () => import("./admin.js").then((m) => m.adminScreen),
   all: () => import("./admin.js").then((m) => m.allPacketsScreen),
   ai: () => import("./admin.js").then((m) => m.aiScreen),
+  read: () => import("./reader.js").then((m) => m.readerScreen),
 };
 
 const root = document.getElementById("app");
@@ -242,12 +243,12 @@ export async function route() {
   }
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   let key = parts[0] || (state.me.admin ? "admin" : "packets");
-  if (state.me.admin) { if (!["admin", "all", "ai", "p"].includes(key)) key = "admin"; }
+  if (state.me.admin) { if (!["admin", "all", "ai", "p", "read"].includes(key)) key = "admin"; }
   else if (key === "admin" || key === "all" || key === "ai" || !routes[key]) key = "packets";
   hints.off = !!state.me.admin;
   setContact(state.me.admin_discord);
   const screen = await routes[key]();
-  const panel = shell(key === "p" ? (state.me.admin ? "all" : "packets") : key);
+  const panel = shell(key === "p" || key === "read" ? (state.me.admin ? "all" : "packets") : key);
   if (!state.me.admin && (state.justSignedIn || !localStorage.getItem("share.tutorialSeen"))) {
     state.justSignedIn = false;
     if (!localStorage.getItem("share.tutorialSeen")) openTutorial();

@@ -211,6 +211,12 @@ export class Editor {
       m && !p.community && !dump ? btn("btn icon", "user-group", null, "Share", () => this.shareDialog()) : null,
       m && !dump ? btn("btn icon" + (p.published_at ? " purple" : ""), "bullhorn", null, p.published_at ? "Audience" : "Publish", () => this.publishDialog()) : null,
       p.published_at ? h("span.pill.sm", { title: "Published" }, icon("lock"), publishedOn(p)) : null,
+      // its web version: open it, or copy its link
+      p.published_at ? h("a.btn.icon", { href: `#/read/${p.id}`, title: "Web version" }, icon("globe")) : null,
+      // another school's published packet: its captain can let people of their own school read it
+      p.published_at && state.me.person?.role === "captain" && state.me.person.school_id && state.me.person.school_id !== p.school_id
+        ? btn("btn icon" + ((p.released || []).length ? " purple" : ""), "share-from-square", null, "Release", () => this.releaseDialog()) : null,
+      p.published_at ? btn("btn icon", "link", null, "Copy link", async () => copyText((await import("./reader.js")).readLink(p.id))) : null,
       p.published_at && p.contacts.length ? h("span.pill.sm", { title: "Discord" }, icon("discord"), p.contacts.join(", ")) : null,
       review,
       review ? btn("btn icon", "paste", null, "Import feedback", () => this.importFeedback()) : null,
@@ -2330,7 +2336,7 @@ export class Editor {
 
   /** Schools and people as pills with a remove button, plus a picker to add more.  `onPill(entry, school)`, if
    *  given, makes the pills of other schools clickable (the share window transfers ownership that way). */
-  async entryPicker(entries, onChange, onPill = null) {
+  async entryPicker(entries, onChange, onPill = null, ownOnly = false) {
     const dir = await directory();
     const list = h("div.row");
     const name = (e) => e.name || (e.group_id ? (dir.groups || []).find((g) => g.id === e.group_id)?.name : e.school_id ? dir.schools.find((s) => s.id === e.school_id)?.name : dir.people.find((p) => p.id === e.person_id)?.username) || "?";
@@ -2353,7 +2359,7 @@ export class Editor {
         ...ppl.filter((p) => p.role === "captain").map((p) => ({ key: "p" + p.id, label: p.username, icon: "star", e: { person_id: p.id, name: p.username } })),
         ...ppl.filter((p) => p.role !== "captain").map((p) => ({ key: "p" + p.id, label: p.username, icon: "user", e: { person_id: p.id, name: p.username } }))];
     };
-    const opts = () => [
+    const opts = () => (ownOnly ? dir.schools.filter((s) => s.id === mine).flatMap((s) => block(s, true)).filter((o) => !has(o.e)) : null) || [
       ...dir.schools.filter((s) => s.id === mine).flatMap((s) => block(s, true)),
       ...[...dir.schools].filter((s) => s.id !== mine).sort(by("name")).flatMap((s) => block(s, false)),
       ...dir.people.filter((p) => !p.school_id).sort(by("username")).map((p) => ({ key: "p" + p.id, label: p.username, icon: "user", e: { person_id: p.id, name: p.username } })),
@@ -2388,35 +2394,59 @@ export class Editor {
     d.guard = () => { if (!changed() || warned) return false; warned = true; unsaved.hidden = false; shake(save); return true; };
   }
 
+  /** Publishing: the audience, the PDF it is published with (the Published tab's Download and the web version use it; it
+   *  starts from the packet's tag preset or the school's), and Download? (on: the PDF downloads once it is made). */
   async publishDialog() {
     let audience = this.p.audience || "everyone";
     const entries = (this.p.viewers || []).map((e) => ({ ...e }));
     const box = await this.entryPicker(entries, () => {});
     box.hidden = audience !== "chosen";
     const problems = h("div.col");
+    const { DEFAULTS, packetPreset, presetRow, presetSettings, presets, settingsControls } = await import("./settings.js");
+    const P = await presets();
+    const start = packetPreset(this.p.tags, P);
+    let pdf = this.p.pdf_settings ? { ...DEFAULTS, ...this.p.pdf_settings } : presetSettings(start, P);
+    const pdfBox = h("div.pubpdf");
+    const drawPdf = () => clear(pdfBox, settingsControls(pdf, (k, v) => (pdf[k] = v)),
+      presetRow(P, { tags: this.p.tags || [], start, get: () => ({ ...pdf }), put: (st) => { pdf = { ...st }; drawPdf(); } }));
+    drawPdf();
+    const dl = h("input", { type: "checkbox", checked: !this.p.published_at });
     let pub;
-    const d = dialog(h("h2", icon("bullhorn")),
+    const d = dialog({ class: "wide" }, h("h2", icon("bullhorn")),
       seg([{ value: "everyone", icon: "globe", label: "Everyone" }, { value: "captains", icon: "star", label: "Captains" },
         { value: "chosen", icon: "user-check", label: "Chosen" }], audience, (v) => { audience = v; box.hidden = v !== "chosen"; }),
       h("div", { style: { marginTop: "10px" } }, box),
       this.p.published_at ? null : problems,
+      pdfBox,
       h("div.actions",
         // a published packet is unpublished from here (it then becomes editable again)
         this.p.published_at ? btn("btn icon", "lock-open", null, "Unpublish", async () => { d.close(); await this.unpublish(); }) : null,
         h("span.grow"),
+        h("label.row.check", dl, "Download?"),
         btn("btn icon", "xmark", null, "Cancel", () => d.close()),
         pub = btn("btn solid", "bullhorn", null, "Publish", async () => {
           if (!this.p.published_at && this.dirty() && !(await confirm("Discard changes?"))) return;
-          const first = !this.p.published_at;
           try {
-            await api.put(`/api/packets/${this.p.id}/publish`, { audience, viewers: entries });
+            await api.put(`/api/packets/${this.p.id}/publish`, { audience, viewers: entries, pdf_settings: pdf, wait: dl.checked });
             d.close(); this.qs.forEach((q) => (q._orig = canon(q)));
             await this.load();
-            if (first) (await import("./exportdlg.js")).exportDialog([this.p], false, { format: "pdf", published: true });
+            if (dl.checked) { const { blob, name } = await fetchFile("/api/export", { packet_ids: [this.p.id], format: "pdf" }); download(blob, name); }
           }
           catch (e) { fail(e); }
         }, { hidden: !this.p.published_at })));
     if (!this.p.published_at) { await (await import("./exportdlg.js")).fillProblems(problems, [this.p]); pub.hidden = false; }
+  }
+
+  /** Release: people of your own school (all of it, its groups, or some people) may read this packet too. */
+  async releaseDialog() {
+    const entries = (this.p.released || []).map((e) => ({ ...e }));
+    const box = await this.entryPicker(entries, () => {}, null, true);
+    const d = dialog(h("h2", icon("share-from-square")), box,
+      h("div.actions", btn("btn icon", "xmark", null, "Cancel", () => d.close()),
+        btn("btn solid icon", "check", null, "Release", async () => {
+          try { await api.put(`/api/packets/${this.p.id}/release`, { entries }); this.p.released = entries; d.close(); this.topbarRefresh(); toast("Saved", "ok", 1200); }
+          catch (e) { fail(e); }
+        })));
   }
 
   async unpublish() {

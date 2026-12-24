@@ -85,7 +85,9 @@ export async function packetsScreen(panel) {
     const tags = [...new Set(groups[tab].flatMap((p) => p.tags))].sort();
     clear(chips,
       tab !== "own" ? ["HS", "MS"].map((l) => h("button.pill.sm" + (filters.level === l ? ".tu" : ""), { type: "button", onclick: () => { filters.level = filters.level === l ? null : l; draw(); } }, l)) : null,
-      tags.map((t) => h("button.pill.sm" + (filters.tag === t ? ".b" : ""), { type: "button", onclick: () => { filters.tag = filters.tag === t ? null : t; draw(); } }, "#" + t)));
+      tags.map((t) => h("button.pill.sm" + (filters.tag === t ? ".b" : ""), { type: "button", onclick: () => { filters.tag = filters.tag === t ? null : t; draw(); } }, "#" + t)),
+      // the chosen tag's settings (captains): rename it everywhere, and its PDF preset
+      filters.tag && captain ? btn("btn icon sm", "gear", null, "Settings", () => tagDialog(filters.tag, () => packetsScreen(panel))) : null);
     const cards = (ps) => ps.map((p) => card(p, tab === "published"));
     let body;
     orderSeg.hidden = tab === "published";
@@ -138,6 +140,7 @@ export async function packetsScreen(panel) {
         h("span.grow"),
         // a published packet's PDF was made when it was published, so it downloads right away
         pdf ? h("button.btn.sm", { type: "button", onclick: (e) => { e.preventDefault(); e.stopPropagation(); downloadPdf(e.currentTarget, p); } }, "Download ", icon("file-pdf")) : null,
+        pdf ? h("button.btn.sm.icon", { type: "button", title: "Web version", onclick: (e) => { e.preventDefault(); e.stopPropagation(); location.hash = `#/read/${p.id}`; } }, icon("globe")) : null,
         p.published_at && !pdf ? h("span.lock", icon("lock")) : null,
         h("span.count", { title: `${p.filled} written/${p.count} total` }, `${p.filled}/${p.count}`)));
   };
@@ -175,6 +178,30 @@ export async function packetsScreen(panel) {
     }
   };
   document.addEventListener("keydown", keys);
+}
+
+/** A tag's settings: its name (renamed everywhere, merging into a tag that already has the new name, after asking) and
+ *  the school's PDF preset for packets with it. */
+async function tagDialog(tag, reload) {
+  const { presets, presetSettings, settingsControls } = await import("./settings.js");
+  const P = await presets(true);
+  let all = [];
+  try { all = (await api.get("/api/tags")).tags; } catch { /* none */ }
+  const name = h("input.box", { value: tag, style: { flex: "1" } });
+  const st = presetSettings("#" + tag, P);
+  const keep = async () => {
+    try { const r = await api.put("/api/presets", { tag, settings: st }); P.presets[tag.toLowerCase()] = r.settings; savedLater(); } catch (e) { fail(e); }
+  };
+  const d = dialog({ class: "wide" }, h("div.row", h("h2", { style: { margin: 0 } }, icon("hashtag"), " ", tag), h("span.grow"),
+    btn("btn icon flat", "xmark", null, "Close", () => d.close())),
+  h("div.row", { style: { margin: "8px 0 12px" } }, name, btn("btn", "pen", "Rename", null, async (e) => {
+    const nu = name.value.trim().replace(/^#/, "");
+    if (!nu || nu === tag) { shake(e.currentTarget, name); return; }
+    const other = all.find((t) => t.toLowerCase() === nu.toLowerCase() && t.toLowerCase() !== tag.toLowerCase());
+    if (other && !(await confirm(null, h("div.row", h("span.pill.tint", "#" + tag), icon("code-merge"), h("span.pill.tint", "#" + other))))) return;   // merging: asked first
+    try { await api.put("/api/tags/rename", { old: tag, new: nu }); d.close(); reload(); } catch (er) { fail(er); }
+  })),
+  h("div.pubpdf", settingsControls(st, () => keep())));
 }
 
 /** Today, This week, This month, This year, then the school year ("2024–25"); never: "–". */

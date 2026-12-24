@@ -23,12 +23,12 @@ PACKET_SQL = ("SELECT p.*, s.active AS school_active, s.name AS school_name, s.s
 class Perms:
     def __init__(self, db, me):
         self.db, self.me = db, me
-        self.ed, self.aud, self.caps = {}, {}, {}
+        self.ed, self.aud, self.caps, self.rel = {}, {}, {}, {}
 
     def _load(self, where="", args=()):
         """Packets matching `where`, plus their access lists and the owning schools' captains."""
         sub = f"SELECT id FROM packets p {where}" if where else "SELECT id FROM packets"
-        pk, eds, aud, caps, allc = self.db.many([
+        pk, eds, aud, caps, allc, rel = self.db.many([
             (PACKET_SQL + (" " + where if where else ""), args),
             (f"SELECT packet_id, school_id, person_id, group_id FROM packet_editors WHERE packet_id IN ({sub})", args),
             (f"SELECT packet_id, school_id, person_id, group_id FROM packet_audience WHERE packet_id IN ({sub})", args),
@@ -36,7 +36,10 @@ class Perms:
              f"(SELECT school_id FROM packets p {where})" if where else
              "SELECT id, school_id FROM people WHERE role = 'captain' AND deleted_at IS NULL", args),
             ("SELECT id FROM people_groups WHERE kind = 'allcaptains'", ()),
+            (f"SELECT packet_id, by_school, school_id, person_id, group_id FROM packet_releases WHERE packet_id IN ({sub})", args),
         ])
+        for r in rel:
+            self.rel.setdefault(r["packet_id"], []).append(r)
         self.allcaps = allc[0]["id"] if allc else None
         for r in eds:
             self.ed.setdefault(r["packet_id"], []).append(r)
@@ -75,8 +78,10 @@ class Perms:
             elif p["published_at"]:
                 # "captains": every captain of every school (including captains added later), and the publishing
                 # school's own students
+                # ... or released to them by a captain of their own school
                 view = (manage or p["audience"] == "everyone" or (caps_only and (me.captain or me.school_id == p["school_id"]))
-                        or self._hit(aud, me.id, me.school_id))
+                        or self._hit(aud, me.id, me.school_id)
+                        or self._hit([r for r in self.rel.get(p["id"], []) if r["by_school"] == me.school_id], me.id, me.school_id))
             else:
                 view = editor or manage
             if p.get("kind") == "deleted":   # a school's deleted questions: its captains only (the admin can look)

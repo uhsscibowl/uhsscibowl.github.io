@@ -101,6 +101,8 @@ share/
   publish, tag, rename and delete; at least one captain must stay on the list. A published packet is
   read-only and visible to its audience (everyone, or chosen schools and people) plus its managers; published to
   "Captains" it is also visible to the publishing school's students (and never shows as Private to its own school).
+* **Releases** (`packet_releases`): a captain who can read a packet another school published lets people of their own
+  school read it (the whole school, its groups or people; `PUT /api/packets/{id}/release`, the Release button).
 * Rosters are visible to all members of a school; the leaderboard has All / own school.
 
 ## Questions and packets
@@ -258,6 +260,17 @@ share/
 * Deleted questions move to their school's **Deleted** packet (`packets.kind = 'deleted'`, made on first use, captains
   only; `questions.deleted_at`), newest first with how long ago ("3d"); blank questions are not kept (deleting them is for good); moving one out restores it (and drops its tombstone), deleting
   it there is for good. Deleting a packet sends its non-empty questions there too. Leaderboard and search skip them.
+* **PDF presets** (`pdf_presets`, by school and tag name, '' for the school's own): captains set them in Settings (a dropdown:
+  Mine, the school, any tag), in a tag's settings on the shelf (gear next to the chosen tag; it also renames the tag
+  everywhere, merging into an existing name after asking, `PUT /api/tags/rename`), or with the preset row under any PDF
+  settings (Site / Mine / School / #tags with Reset to default and Set as default). A packet starts from its first tag
+  with a preset, else the school's, else your own. Publishing shows the PDF settings (kept as `packets.pdf_settings`, used
+  for the snapshot and the web version) and Download? (on: the snapshot is made at once and downloaded); no export window
+  opens afterwards.
+* **Web version** (`js/reader.js`, `#/read/<id>`, signed in, for anyone who can see the published packet; the globe button
+  and Copy link in the editor and on Published cards): the packet with its PDF settings as a page: per question a copy
+  button and details, answers shown or hidden (all, or one by clicking it; shown by default when the PDF shows them),
+  Download PDF (the snapshot) and the export window. `renderPacket` is also for generated packets.
 * Export: JSON (`exporter.json_bytes`: every field, numbered; for AI chats), CSV (standard columns + author, difficulty, neg_bait, check), plain TeX (one standard LaTeX document,
   `exporter.plain_tex_document`), Markdown (made in the browser by `js/markdown.js`), TeX ZIP (`Main.tex` + class +
   `Packets/*.tex` + images), PDF (compiled in the TeX image, cached on the Volume for published packets).
@@ -365,7 +378,7 @@ share/
 `New school year` · `Complete pairs with blank questions` · `Fill gaps with blank pairs` · `Created {n}` · `Removed {n}` ·
 `Most recently viewed by you` · `Most recently edited by you` · `Most recently edited` · `This week` · `This month` ·
 `This year` · `{n} empty questions` · `3–10 lowercase letters` (username tooltip) · `Groups ({n})` · `Import feedback` ·
-`Please allow microphone` · `Single question?` · `Created {n} blanks` · `Removed {n} blanks` · `{n} retries left` (`1 retry left`) · `Feed to AI` · `New question` (voice mode). Style: no articles, "e.g.,", Oxford commas.
+`Please allow microphone` · `Single question?` · `Download?` · `Web version` · `Copy link` · `Created {n} blanks` · `Removed {n} blanks` · `{n} retries left` (`1 retry left`) · `Feed to AI` · `New question` (voice mode). Style: no articles, "e.g.,", Oxford commas.
 
 ## Working on it
 

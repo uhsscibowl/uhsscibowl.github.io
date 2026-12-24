@@ -1,7 +1,7 @@
 // Settings (spec §10.4): export defaults and the Lint toggle; captains also set their Discord name.
 import { api, imageURL } from "./api.js";
 import { state } from "./app.js";
-import { btn, clear, fail, h, icon, savedLater, seg, toast, toggle } from "./dom.js";
+import { btn, clear, fail, h, icon, savedLater, seg, shake, toast, toggle } from "./dom.js";
 import { uploadImage } from "./images.js";
 
 export const FONTS = [
@@ -80,6 +80,51 @@ export const DEFAULTS = { logo: null, discord: true, toptext: "", font: "serif1"
 
 export const GRADES = ["", "6", "7", "8", "9", "10", "11", "12", "unc"];
 
+// ---------------------------------------------------------------- PDF presets
+// Besides your own defaults ("Mine"), a school has a preset of its own and one per tag (captains set them); "Site" is
+// the site's own settings.  The presets come from /api/presets (kept for the page's life).
+let presetCache = null;
+export async function presets(force = false) {
+  if (!presetCache || force) {
+    try { presetCache = await api.get("/api/presets"); } catch { presetCache = { presets: {}, can_edit: false }; }
+  }
+  return presetCache;
+}
+/** The settings a preset holds: "site", "mine", "school" or "#tag" (a tag without its own falls back to the school's). */
+export function presetSettings(key, P) {
+  if (key === "site") return { ...DEFAULTS };
+  if (key === "mine") return { ...DEFAULTS, ...state.me.prefs };
+  const p = P.presets || {};
+  if (key === "school") return { ...DEFAULTS, ...(p[""] || state.me.prefs) };
+  return { ...DEFAULTS, ...(p[key.slice(1).toLowerCase()] || p[""] || state.me.prefs) };
+}
+/** Which preset a packet starts from: the first of its tags with a preset, else the school's (else your own). */
+export function packetPreset(tags, P) {
+  const t = (tags || []).find((x) => (P.presets || {})[x.toLowerCase()]);
+  return t ? "#" + t : (P.presets || {})[""] ? "school" : "mine";
+}
+/** A preset dropdown with Reset to default (puts that preset's settings in) and Set as default (keeps the current ones as
+ *  that preset: yours, or for captains the school's or a tag's).  `get()` gives the current settings, `put(s)` shows them. */
+export function presetRow(P, { tags = [], start = "mine", get, put, onKey = null }) {
+  const me = state.me;
+  const keys = [["site", "Site"], ["mine", "Mine"], ...(me.person?.school_id ? [["school", me.person.school_name || "School"]] : []),
+    ...tags.map((t) => ["#" + t, "#" + t])];
+  let key = keys.some(([k]) => k === start) ? start : "mine";
+  const sel = h("select.box.presetsel", { title: "Preset", onchange: (e) => { key = e.target.value; onKey?.(key); } },
+    keys.map(([k, l]) => h("option", { value: k, selected: k === key }, l)));
+  const canSet = () => key === "mine" || ((key === "school" || key.startsWith("#")) && P.can_edit);
+  return h("div.row.presetrow", sel,
+    btn("btn sm", "arrow-rotate-left", "Reset to default", "Reset to default", () => put(presetSettings(key, P))),
+    me.admin ? null : btn("btn sm", "thumbtack", "Set as default", "Set as default", async (e) => {
+      if (!canSet()) { shake(e.currentTarget); return; }
+      try {
+        if (key === "mine") { const r = await api.put("/api/me/prefs", { prefs: { ...me.prefs, ...get() } }); me.prefs = r.prefs; }
+        else { const r = await api.put("/api/presets", { tag: key === "school" ? "" : key.slice(1), settings: get() }); P.presets[key === "school" ? "" : key.slice(1).toLowerCase()] = r.settings; }
+        toast("Saved", "ok", 1200);
+      } catch (er) { fail(er); }
+    }));
+}
+
 /** Your own grade (anyone can set it). */
 export function myGrade(me, onSaved) {
   return h("select.box", { title: "Grade", onchange: async (e) => {
@@ -100,8 +145,26 @@ export async function settingsScreen(panel) {
     await save();
     return settingsScreen(panel);
   });
+  // captains choose which preset they edit: their own, the school's, or a tag's
+  const P = cap ? await presets(true) : null;
+  let which = "mine";
+  const body = h("div");
+  const drawBody = () => {
+    if (which === "mine") { clear(body, settingsControls(prefs, () => save())); return; }
+    const tag = which === "school" ? "" : which.slice(1);
+    const st = presetSettings(which, P);
+    const keep = async () => {
+      try { const r = await api.put("/api/presets", { tag, settings: st }); P.presets[tag.toLowerCase()] = r.settings; savedLater(); } catch (e) { fail(e); }
+    };
+    clear(body, settingsControls(st, () => keep()));
+  };
+  let allTags = [];
+  if (cap) { try { allTags = (await api.get("/api/tags")).tags; } catch { /* none */ } }
+  const pick = cap ? h("select.box.presetsel", { title: "Preset", onchange: (e) => { which = e.target.value; drawBody(); } },
+    [["mine", "Mine"], ["school", me.person.school_name || "School"], ...allTags.map((t) => ["#" + t, "#" + t])].map(([k, l]) => h("option", { value: k }, l))) : null;
+  drawBody();
   clear(panel, h("div.sections",
-    h("section.section.wide", h("h3", icon("file-pdf"), "Customizations", h("span.grow"), reset), settingsControls(prefs, () => save())),
+    h("section.section.wide", h("h3", icon("file-pdf"), "Customizations", pick, h("span.grow"), reset), body),
     h("section.section", h("h3", icon("pen"), "Editor"), h("div.row", toggle("Lint", "spell-check", prefs.lint !== false, (v) => { prefs.lint = v; save(); }))),
     h("section.section", h("h3", icon("graduation-cap"), "Grade"), h("div.row", myGrade(me))),
     cap ? h("section.section", h("h3", icon("discord"), "Discord"),

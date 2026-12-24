@@ -248,6 +248,89 @@ def tags(request: Request):
     return {"tags": [r["name"] for r in get_db().all("SELECT name FROM tags ORDER BY name")]}
 
 
+@app.put("/api/tags/rename")
+def rename_tag(request: Request, data: dict = Body(default={})):
+    """A captain renames a tag everywhere (published packets too).  To a name that exists: the two merge (the page asks
+    first); the school's PDF preset for the old name follows unless the new name has one."""
+    me = me_of(request)
+    require_captain(me)
+    db = get_db()
+    old = str(data.get("old") or "").strip().lstrip("#")
+    new = re.sub(r"\s+", " ", str(data.get("new") or "")).strip().lstrip("#")[:40]
+    a = db.one("SELECT id, name FROM tags WHERE lower(name) = lower(?)", old)
+    if not a or not new:
+        raise ApiError(404 if not a else 400, "not_found" if not a else "bad_name")
+    b = db.one("SELECT id FROM tags WHERE lower(name) = lower(?) AND id != ?", new, a["id"])
+    with db.tx() as tx:
+        if b:   # merge into the existing tag
+            tx.many([("INSERT OR IGNORE INTO packet_tags (packet_id, tag_id) SELECT packet_id, ? FROM packet_tags WHERE tag_id = ?", (b["id"], a["id"])),
+                     ("DELETE FROM packet_tags WHERE tag_id = ?", (a["id"],)), ("DELETE FROM tags WHERE id = ?", (a["id"],)),
+                     ("UPDATE tags SET name = ? WHERE id = ?", (new, b["id"]))])
+        else:
+            tx.run("UPDATE tags SET name = ? WHERE id = ?", new, a["id"])
+        tx.many([("UPDATE OR IGNORE pdf_presets SET tag = ? WHERE tag = ?", (new.lower(), a["name"].lower())),
+                 ("DELETE FROM pdf_presets WHERE tag = ?", (a["name"].lower(),))] if a["name"].lower() != new.lower() else [])
+    return {"ok": True, "merged": bool(b)}
+
+
+# ================================================================ PDF presets (a school's own, and one per tag)
+@app.get("/api/presets")
+def get_presets(request: Request):
+    """The PDF presets of your school: its own ("") and each tag's, as complete settings."""
+    me = me_of(request)
+    require_person(me)
+    rows = get_db().all("SELECT tag, settings FROM pdf_presets WHERE school_id = ?", me.school_id or 0)
+    return {"presets": {r["tag"]: exporter.prefs_settings(r["settings"]) for r in rows}, "can_edit": bool(me.captain and me.school_id)}
+
+
+@app.put("/api/presets")
+def put_preset(request: Request, data: dict = Body(default={})):
+    """A captain sets the school's preset (tag "") or a tag's; settings null removes it."""
+    me = me_of(request)
+    require_captain(me)
+    db = get_db()
+    tag = str(data.get("tag") or "").strip().lstrip("#").lower()[:40]
+    if data.get("settings") is None:
+        db.run("DELETE FROM pdf_presets WHERE school_id = ? AND tag = ?", me.school_id, tag)
+        return {"ok": True}
+    st = exporter.clean_settings(data["settings"])
+    db.run("INSERT INTO pdf_presets (school_id, tag, settings, updated_by, updated_at) VALUES (?, ?, ?, ?, ?) "
+           "ON CONFLICT(school_id, tag) DO UPDATE SET settings = excluded.settings, updated_by = excluded.updated_by, "
+           "updated_at = excluded.updated_at", me.school_id, tag, jdump(st), me.id, iso())
+    return {"settings": st}
+
+
+# ================================================================ releases (another school's published packet, to your own people)
+@app.put("/api/packets/{pid}/release")
+def release_packet(pid: int, request: Request, data: dict = Body(default={})):
+    """A captain who can read a packet another school published lets people of their own school read it too: the whole
+    school, its groups or its people (this list replaces the school's earlier one)."""
+    me = me_of(request)
+    require_captain(me)
+    db = get_db()
+    p = Perms(db, me).packet(pid)
+    if not p["published_at"] or p["school_id"] == me.school_id:
+        raise ApiError(409, "not_published" if not p["published_at"] else "own_packet")
+    rows = []
+    for e in data.get("entries") or []:
+        if e.get("school_id") and int(e["school_id"]) == me.school_id:
+            rows.append((me.school_id, None, None))
+        elif e.get("group_id"):
+            g = db.one("SELECT id FROM people_groups WHERE id = ? AND school_id = ?", int(e["group_id"]), me.school_id)
+            if g:
+                rows.append((None, None, g["id"]))
+        elif e.get("person_id"):
+            u = db.one("SELECT id FROM people WHERE id = ? AND school_id = ? AND deleted_at IS NULL", int(e["person_id"]), me.school_id)
+            if u:
+                rows.append((None, u["id"], None))
+    t = iso()
+    with db.tx() as tx:
+        tx.many([("DELETE FROM packet_releases WHERE packet_id = ? AND by_school = ?", (pid, me.school_id))] +
+                [("INSERT INTO packet_releases (packet_id, by_school, school_id, person_id, group_id, released_by, created_at) "
+                  "VALUES (?, ?, ?, ?, ?, ?, ?)", (pid, me.school_id, sc, pe, g, me.id, t)) for sc, pe, g in dict.fromkeys(rows)])
+    return {"ok": True}
+
+
 # ================================================================ packets
 def packet_summary(db, pkts, me):
     if not pkts:
@@ -413,7 +496,7 @@ def packet_detail(db, perms, p):
     apids = sorted({e["person_id"] for e in lists["ed"] if e["person_id"]})
     mk = lambda xs: ",".join("?" * len(xs)) or "NULL"
     rows, crows, rv, snames, pnames, authors, gnames, _v = db.many([
-        ("SELECT q.*, a.username AS author_name, u.username AS updated_name FROM questions q "
+        ("SELECT q.*, a.username AS author_name, a.initials AS author_initials, u.username AS updated_name FROM questions q "
          "LEFT JOIN people a ON a.id = q.author_id LEFT JOIN people u ON u.id = q.updated_by "
          "WHERE q.packet_id = ? ORDER BY q.position", (p["id"],)),
         ("SELECT c.question_id, a.username, a.id FROM contributors c JOIN people a ON a.id = c.person_id "
@@ -435,7 +518,7 @@ def packet_detail(db, perms, p):
     qs = []
     for r in rows:
         q = from_row(r)
-        q.update(position=r["position"], version=r["version"], deleted_at=r.get("deleted_at"), author={"id": r["author_id"], "name": r["author_name"]}
+        q.update(position=r["position"], version=r["version"], deleted_at=r.get("deleted_at"), author={"id": r["author_id"], "name": r["author_name"], "initials": r.get("author_initials")}
                  if r["author_id"] else None, contributors=contrib.get(r["id"], []), check=check_info(r),
                  checking=bool(r.get("check_started_at") and r["check_started_at"] > recent))
         qs.append(q)
@@ -458,6 +541,12 @@ def packet_detail(db, perms, p):
             out["review"]["progress"] = shared.get(f"rev:{rv['id']}")
     if me.captain and (p["can_manage"] or p["is_editor"]):
         out["authors"] = authors
+    if p["published_at"]:
+        out["pdf_settings"] = jload(p.get("pdf_settings"), None)
+        # another school's captain: who of their own school they have released it to
+        if me.captain and me.school_id and me.school_id != p["school_id"]:
+            rel = [r for r in perms.rel.get(p["id"], []) if r["by_school"] == me.school_id]
+            out["released"] = [entry(r, name_lookup(db, rel)) for r in rel]
     return out
 
 
@@ -647,13 +736,18 @@ def publish(pid: int, request: Request, data: dict = Body(default={})):
         allc = db.one("SELECT id FROM people_groups WHERE kind = 'allcaptains'")
         audience, viewers = "chosen", [(None, None, allc["id"])] if allc else []
     t = iso()
+    # the PDF settings it is published with (the Published tab's download, and the web version, use them)
+    pdf = jdump(exporter.clean_settings(data["pdf_settings"])) if isinstance(data.get("pdf_settings"), dict) else p.get("pdf_settings")
     with db.tx() as tx:
-        tx.many([("UPDATE packets SET audience = ?, published_at = COALESCE(published_at, ?), "
-                  "first_published_at = COALESCE(first_published_at, ?), updated_at = ? WHERE id = ?", (audience, t, t, t, pid)),
+        tx.many([("UPDATE packets SET audience = ?, published_at = COALESCE(published_at, ?), pdf_settings = ?, "
+                  "first_published_at = COALESCE(first_published_at, ?), updated_at = ? WHERE id = ?", (audience, t, pdf, t, t, pid)),
                  ("DELETE FROM packet_audience WHERE packet_id = ?", (pid,))] +
                 [("INSERT INTO packet_audience (packet_id, school_id, person_id, group_id) VALUES (?, ?, ?, ?)", (pid, sc, person, g))
                  for sc, person, g in viewers])
-    if not p["published_at"]:
+    changed = isinstance(data.get("pdf_settings"), dict) and pdf != p.get("pdf_settings")
+    if data.get("wait") and (not p["published_at"] or changed):   # "Download?": the snapshot is made now, then downloaded
+        precompile(pid, me.id if not me.admin else None)
+    elif not p["published_at"] or changed:
         try:
             jobs["precompile"](pid, me.id if not me.admin else None)
         except Exception as e:
@@ -671,8 +765,11 @@ def precompile(pid, person_id=None):
                    "WHERE p.id = ?", pid)
         if not p or not p["published_at"]:
             return
-        prefs = db.one("SELECT prefs FROM people WHERE id = ?", person_id) if person_id else None
-        s = exporter.prefs_settings(prefs["prefs"] if prefs else None)
+        if p.get("pdf_settings"):   # chosen when publishing
+            s = exporter.prefs_settings(p["pdf_settings"])
+        else:
+            prefs = db.one("SELECT prefs FROM people WHERE id = ?", person_id) if person_id else None
+            s = exporter.prefs_settings(prefs["prefs"] if prefs else None)
         pk = exporter.load_packets(db, [dict(p)])
         data = exporter.compile_pdfs(db, pk, s)[pid]
         rel = f"pdf/{pid}/snapshot.pdf"

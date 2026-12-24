@@ -704,3 +704,37 @@ def test_voice_session(client, monkeypatch):
     r = c.post("/api/voice/session", json={"handle": "h1"}, headers=H(cap)).json()
     assert sent[-1][1]["bidiGenerateContentSetup"]["sessionResumption"] == {"handle": "h1"}
     assert c.post("/api/voice/log", json={"lines": ["heard hello"]}, headers=H(cap)).json()["ok"]
+
+
+def test_presets_releases_tags(client):
+    """School and tag PDF presets, tag renames (merging), publishing with PDF settings, and releases to one's own school."""
+    from roundshare.db import get_db
+    c = client
+    s1 = c.post("/api/admin/schools", json={"name": "PubA"}, headers=H(c.admin)).json()["id"]
+    s2 = c.post("/api/admin/schools", json={"name": "PubB"}, headers=H(c.admin)).json()["id"]
+    a = c.post("/api/admin/captains", json={"school_id": s1, "username": "pubacap", "discord": "pa"}, headers=H(c.admin)).json()["code"]
+    b = c.post("/api/admin/captains", json={"school_id": s2, "username": "pubbcap", "discord": "pb"}, headers=H(c.admin)).json()["code"]
+    bs = c.post("/api/school/people", json={"usernames": ["pubbstu", "pubbtwo"]}, headers=H(b)).json()["people"]
+    assert c.put("/api/presets", json={"tag": "", "settings": {"font": "sans1"}}, headers=H(a)).json()["settings"]["font"] == "sans1"
+    c.put("/api/presets", json={"tag": "Practice", "settings": {"answers": "end"}}, headers=H(a))
+    pr = c.get("/api/presets", headers=H(a)).json()["presets"]
+    assert pr[""]["font"] == "sans1" and pr["practice"]["answers"] == "end"
+    pid = c.post("/api/packets", json={"name": "Pub", "preload": {"n": 1, "subjects": ["Physics"]}}, headers=H(a)).json()["id"]
+    c.put(f"/api/packets/{pid}/tags", json={"tags": ["Practice", "Old"]}, headers=H(a))
+    # renaming into an existing name merges; the preset follows the name
+    assert c.put("/api/tags/rename", json={"old": "Practice", "new": "Drill"}, headers=H(a)).json()["merged"] is False
+    assert c.get("/api/presets", headers=H(a)).json()["presets"]["drill"]["answers"] == "end"
+    assert c.put("/api/tags/rename", json={"old": "Old", "new": "drill"}, headers=H(a)).json()["merged"] is True
+    assert c.get(f"/api/packets/{pid}", headers=H(a)).json()["tags"] == ["drill"]
+    # published with its own PDF settings (kept on the packet)
+    c.put(f"/api/packets/{pid}/publish", json={"audience": "captains", "pdf_settings": {"ids": True}}, headers=H(a))
+    assert c.get(f"/api/packets/{pid}", headers=H(a)).json()["pdf_settings"]["ids"] is True
+    # another school's captain releases it to one student of their own school
+    assert c.get(f"/api/packets/{pid}", headers=H(bs[0]["code"])).status_code in (403, 404)
+    assert c.put(f"/api/packets/{pid}/release", json={"entries": [{"person_id": bs[0]["id"]}]}, headers=H(b)).status_code == 200
+    assert c.get(f"/api/packets/{pid}", headers=H(bs[0]["code"])).status_code == 200
+    assert c.get(f"/api/packets/{pid}", headers=H(bs[1]["code"])).status_code in (403, 404)
+    assert c.get(f"/api/packets/{pid}", headers=H(b)).json()["released"][0]["person_id"] == bs[0]["id"]
+    c.put(f"/api/packets/{pid}/release", json={"entries": [{"school_id": s2}]}, headers=H(b))
+    assert c.get(f"/api/packets/{pid}", headers=H(bs[1]["code"])).status_code == 200
+    assert c.put(f"/api/packets/{pid}/release", json={"entries": []}, headers=H(a)).status_code == 409   # not for its own school
