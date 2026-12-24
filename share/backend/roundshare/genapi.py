@@ -244,7 +244,7 @@ def gen_reads(request: Request, person_id: int = 0):
     db = get_db()
     pid = person_id or me.id
     bs = db.all("SELECT b.*, p.username AS by_name FROM gen_batches b LEFT JOIN people p ON p.id = b.added_by WHERE b.person_id = ? "
-                "ORDER BY b.id DESC", pid)
+                "ORDER BY b.created_at DESC, b.id DESC", pid)
     items = db.all(f"SELECT * FROM gen_read_items WHERE batch_id IN ({','.join('?' * len(bs)) or 'NULL'})", *[b["id"] for b in bs]) if bs else []
     out = []
     for b in bs:
