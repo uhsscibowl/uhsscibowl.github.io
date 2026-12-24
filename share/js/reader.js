@@ -9,6 +9,7 @@ import { LETTERS, composeAnswer, numbers, renderText, singlePart } from "./text.
 export async function readerScreen(panel, [id]) {
   const p = await api.get(`/api/packets/${id}`);
   renderPacket(panel, {
+    account: panel.account,
     title: p.name, school: p.school_name, level: p.level, difficulty: p.difficulty, tags: p.tags, date: p.first_published_at || p.published_at,
     contacts: p.contacts, questions: p.questions.filter((q) => q.stem.trim() || q.kind === "VISUAL"), settings: { ...DEFAULTS, ...(p.pdf_settings || {}) },
     link: readLink(p.id),
@@ -37,7 +38,6 @@ export function renderPacket(panel, o) {
     const nums = numbers(o.questions);
     clear(list, o.questions.map((q, i) => question(q, nums[i], i)));
   };
-  const back = new Set();   // questions given back (generated packets: marked unread again)
   const question = (q, n, i) => {
     const tu = q.type === "TOSS-UP", one = singlePart(q);
     const open = shown.has(q.id) ? shown.get(q.id) : all;
@@ -51,9 +51,9 @@ export function renderPacket(panel, o) {
       s.ids ? h("span.soft.sm.mono", q.id) : null,
       btn("btn icon flat sm", "copy", null, "Copy", () => copyText(plainQuestion(q, n))),
       o.details ? btn("btn icon flat sm", "circle-info", null, "Details", () => infoDialog(q, o.details(q))) : null,
-      o.giveBack && !back.has(q.id) ? btn("btn icon flat sm", "rotate-left", null, "Return rest", async () => {
-        const rest = o.questions.slice(i).map((x) => x.id).filter((id) => !back.has(id));
-        if (await o.giveBack(rest)) { rest.forEach((id) => back.add(id)); draw(); }
+      o.giveBack ? btn("btn icon flat sm", "rotate-left", null, "Return rest", async () => {
+        const rest = o.questions.slice(i).map((x) => x.id);
+        if (await o.giveBack(rest)) { o.questions = o.questions.slice(0, i); draw(); }
       }) : null);
     const body = h("div.rd-body", { html: q.kind === "VISUAL" && !one ? renderText(q.stem) : "" });
     if (q.kind === "VISUAL") {
@@ -66,7 +66,7 @@ export function renderPacket(panel, o) {
     } else body.append(part(q));
     const ans = h("button.rd-ans" + (open ? ".open" : ""), { type: "button", "aria-label": "Answer", onclick: () => { shown.set(q.id, !open); draw(); } },
       open ? answers(q) : h("span.soft", icon("eye"), " ANSWER"));
-    return h("article.rd-q" + (back.has(q.id) ? ".back" : ""), { style: { "--acc": tu ? colors[0] : colors[1] } }, head, body, ans);
+    return h("article.rd-q", { style: { "--acc": tu ? colors[0] : colors[1] } }, head, body, ans);
   };
   const part = (x) => {
     const el = h("div", { html: renderText(x.stem) });
@@ -82,20 +82,31 @@ export function renderPacket(panel, o) {
       x.reject?.length ? h("div.sm", { html: `<b>DO NOT ACCEPT:</b> ${x.reject.map(renderText).join("; ")}` }) : null)),
     q.notes ? h("div.sm.soft", { html: `<b>NOTE:</b> ${renderText(q.notes)}` }) : null);
   };
+  const pdfBtn = o.pdf ? btn("btn", "file-pdf", "PDF", "Download PDF", () => o.pdf()) : null;
   clear(panel, h("div.rd", { style: { "--c1": colors[0], "--c2": colors[1] } },
     h("header.rd-top",
-      h("div.col", h("h1", o.title), h("div.soft", [o.school, o.level, s.difficulty ? o.difficulty : null, o.date && s.date ? o.date.slice(0, 10) : null].filter(Boolean).join(" · ")),
+      h("div.col", h("h1", o.title), o.byline || h("div.soft", [o.school, o.level, s.difficulty ? o.difficulty : null, o.date && s.date ? o.date.slice(0, 10) : null].filter(Boolean).join(" · ")),
         s.tags && o.tags?.length ? h("div.row", o.tags.map((t) => h("span.pill.sm.tint", "#" + t))) : null,
         s.toptext ? h("div.soft", s.toptext) : null,
         s.discord && o.contacts?.length ? h("div.soft.sm", h("span", { title: "Discord" }, icon("discord")), " ", o.contacts.join(", ")) : null),
       h("span.grow"),
       h("div.row.rd-tools", toggleAll,
         o.link ? btn("btn icon", "link", null, "Copy link", () => copyText(o.link)) : null,
-        o.pdf ? btn("btn", "file-pdf", "PDF", "Download PDF", () => o.pdf()) : null,
-        o.exporter ? btn("btn icon", "download", null, "Export", () => o.exporter()) : null)),
+        pdfBtn,
+        o.exporter ? btn("btn icon", "download", null, "Export", () => o.exporter()) : null,
+        o.account || null)),
     list));
   draw();
+  printAs = pdfBtn ? () => pdfBtn.click() : null;
 }
+
+// Ctrl+P on a web version downloads its PDF instead of printing the page
+let printAs = null;
+document.addEventListener("keydown", (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "p" || !printAs || !document.querySelector(".rd")) return;
+  e.preventDefault();
+  printAs();
+}, true);
 
 const fmtName = (x) => ({ MC: "Multiple Choice", VISUAL: "Visual Bonus" }[x.kind] || "Short Answer");
 

@@ -219,11 +219,14 @@ const whoPill = (me) => me.admin ? h("span.pill", icon("user-shield"), "admin")
     me.person.school_name ? h("span.soft", `(${me.person.school_name})`) : null);
 const signOutBtn = () => btn("btn icon", "right-from-bracket", null, "Sign out", () => { code.clear(); state.me = null; location.hash = ""; route(); });
 
-/** Generate and the web versions: the page alone (white, full width), with only who is signed in and Sign out. */
+/** Generate and the web versions: the page alone (white, full width); who is signed in and Sign out go in the screen's own
+ *  top row (`panel.account`). */
 function bareShell() {
   const panel = h("main.barepanel");
   document.body.classList.add("bare");
-  clear(root, h("div.bare", h("div.baretop", h("span.grow"), cache.offline ? offButton() : null, whoPill(state.me), signOutBtn()), panel));
+  clear(root, h("div.bare", panel));
+  // the screen puts this among its own buttons (top right)
+  panel.account = h("span.row.account", cache.offline ? offButton() : null, whoPill(state.me), signOutBtn());
   return panel;
 }
 

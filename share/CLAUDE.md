@@ -301,18 +301,22 @@ imported at the end of api.py), `js/gen.js`; migration 0012.
   use; queried with sqlite3, no Turso reads), with each question's round stage (the bank's own rule: RR, early/mid/late
   DE, other), style and difficulty. Visual bonus pictures are fetched when needed and kept as PNG (`gen/img`).
 * Generating: pairs (24 by default), TU/B/VB, the six categories (each on its own line, on by default; when on, its
-  subcategories), filters (banks, sets, level, round stage, style) and the people it is for (listed your school's
+  subcategories), filters (sets, whose box also takes whole banks, listed first: a question of any chosen bank or set;
+  level, round stage, style) and the people it is for (listed your school's
   captains, your school, other schools' captains, everyone else: `gen.peopleOptions`), each with "Unread only" (their read
   list is left out). Categories always come in random order, balanced (each once per round of categories). A toss-up
   takes its own bonus from the same round when it can. The packet's questions go on everyone's read list. The gear is
   "PDF settings". No wand icons here (the wand means AI elsewhere).
-* Generate and both web versions are pages of their own (`app.bareShell`, `body.bare`): white, full width, with only who
-  is signed in and Sign out; no tabs or panel card.
+* Generate and both web versions are pages of their own (`app.bareShell`, `body.bare`): white, full width, no tabs or panel
+  card; who is signed in and Sign out sit among the page's own top buttons (`panel.account`). On a web version Ctrl+P
+  downloads the PDF instead of printing. Questions sit in the PDF's toss-up and bonus colored boxes. A generated
+  packet's web version names who made it and whom it is shared with (no school). Its files are named like other exports
+  (`util.slugify`).
 * Generated packets (`gen_packets`): web version (`#/gen/read/<id>`, `reader.renderPacket`, details with set and round),
   PDF (same TeX pipeline, cached in `gen/pdf`, dropped each new season by `genapi.season_cleanup`), other exports, shared
-  with anyone by the owner; deleting can take its questions off the read lists ("Mark unread"). In the web version each
-  question's Return rest (`POST /api/gen/packets/{id}/unread`) takes it and every later question off the read lists the
-  packet put them on, so unused questions can come up again (they are dimmed).
+  with anyone by the owner; deleting can take its questions off the read lists ("Mark unread"). In the web version the
+  owner's Return rest on a question (`POST /api/gen/packets/{id}/unread`) removes it and every later question from the
+  packet (count, web version, PDFs) and from the read lists the packet put them on, so they can come up again.
 * Read lists (`gen_batches`, `gen_read_items`): additions of whole rounds of a set or question IDs (typed or a file), for
   yourself, anyone, or (captains) the school or a group; each shows who added it and when, and can be removed whole or
   in part (by the person whose list it is, or whoever added it).

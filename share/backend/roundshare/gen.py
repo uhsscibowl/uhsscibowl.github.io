@@ -229,9 +229,20 @@ def candidates(params):
         if vals:
             where.append(f"{col} IN ({','.join('?' * len(vals))})")
             args.extend(vals)
-    any_of("bank", [b for b in params.get("banks") or ["tournament", "visual"] if b in FILES.values()])
+    # banks and sets are one choice: a question of any chosen bank or any chosen set (neither: the default banks)
+    banks = [b for b in params.get("banks") or [] if b in FILES.values()]
+    sets = [str(x) for x in params.get("sets") or []]
+    if not banks and not sets:
+        banks = ["tournament", "visual"]
+    ors = []
+    if banks:
+        ors.append(f"bank IN ({','.join('?' * len(banks))})")
+        args.extend(banks)
+    if sets:
+        ors.append(f"set_name IN ({','.join('?' * len(sets))})")
+        args.extend(sets)
+    where.append("(" + " OR ".join(ors) + ")")
     any_of("subject", params.get("subjects") or [])
-    any_of("set_name", params.get("sets") or [])
     any_of("stage", [s for s in params.get("stages") or [] if s in STAGES])
     styles = [s for s in params.get("styles") or [] if s in ("SA", "MC", "IDENTIFY", "ORDER")]
     if styles:

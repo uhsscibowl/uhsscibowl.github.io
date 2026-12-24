@@ -8,8 +8,8 @@ import { SUBJECTS } from "./text.js";
 
 const STAGES = [["rr", "RR"], ["early", "Early DE"], ["mid", "Mid DE"], ["late", "Late DE"], ["other", "Other"]];
 const STYLES = [["SA", "SA"], ["MC", "MC"], ["IDENTIFY", "Identify"], ["ORDER", "Order"]];
-const BANKS = [["tournament", "Tournaments"], ["doe", "DOE"], ["practice", "Practice"], ["visual", "Visual"]];
-const KEY = "share.gen.v2";   // the last choices, in this browser
+const BANKS = [["tournament", "Tournaments"], ["doe", "DOE"], ["practice", "Practice"]];   // whole banks, chosen among the sets
+const KEY = "share.gen.v3";   // the last choices, in this browser
 
 export async function genScreen(panel, parts) {
   if (parts[0] === "read" && parts[1]) return readGen(panel, parts[1]);
@@ -17,7 +17,7 @@ export async function genScreen(panel, parts) {
   const [meta, dir] = await Promise.all([api.get("/api/gen/meta"), directory()]);
   const me = state.me;
   const saved = JSON.parse(localStorage.getItem(KEY) || "null") || {};
-  const st = { count: 24, tu: true, b: true, vb: false, subjects: [...SUBJECTS], banks: ["tournament", "visual"], sets: [],
+  const st = { count: 24, tu: true, b: true, vb: false, subjects: [...SUBJECTS], sets: [],
     subcategories: {}, levels: ["HS"], stages: [], styles: [], ...saved, name: "" };
   const users = [{ id: me.person.id, name: me.person.username, unread: true }];
   const keep = () => localStorage.setItem(KEY, JSON.stringify({ ...st, name: undefined }));
@@ -36,7 +36,8 @@ export async function genScreen(panel, parts) {
       on && have.length ? chipList((st.subcategories[s] ||= []), () => have, keep) : null);
   }));
   drawCats();
-  const setNames = () => meta.sets.filter((x) => st.banks.includes(x.bank) || (x.bank === "visual" && st.vb)).map((x) => x.name);
+  // the Sets box also takes whole banks (listed first)
+  const setNames = () => [...BANKS.map(([, l]) => l), ...meta.sets.filter((x) => x.bank !== "visual" || st.vb).map((x) => x.name).sort((a, b) => a.localeCompare(b))];
   const name = h("input.box", { placeholder: "Name", style: { flex: "1", minWidth: "12em" }, oninput: (e) => (st.name = e.target.value) });
   const count = h("input.box.mono", { type: "number", min: 1, max: 200, value: st.count, title: "Pairs", style: { width: "6em" }, oninput: (e) => { st.count = Number(e.target.value) || 1; keep(); } });
   const userBox = h("div.row.genusers");
@@ -60,7 +61,8 @@ export async function genScreen(panel, parts) {
       const subjects = SUBJECTS.filter((x) => st.subjects.includes(x));
       const r = await api.post("/api/gen/packets", { name: st.name, users: users.map((u) => ({ id: u.id, unread: u.unread })), settings: pdf,
         params: { count: st.count, types: { tu: st.tu, b: st.b, vb: st.vb }, subjects, order: subjects, random: true,
-          banks: st.vb ? [...new Set([...st.banks, "visual"])] : st.banks.filter((b) => b !== "visual"), sets: st.sets,
+          banks: [...BANKS.filter(([, l]) => st.sets.includes(l)).map(([k]) => k), ...(st.vb ? ["visual"] : [])],
+          sets: st.sets.filter((x) => !BANKS.some(([, l]) => l === x)),
           subcategories: Object.fromEntries(subjects.map((x) => [x, st.subcategories[x] || []])),
           levels: st.levels, stages: st.stages, styles: st.styles } });
       toast(`${r.count} questions`, "ok", 1500);
@@ -74,19 +76,19 @@ export async function genScreen(panel, parts) {
     toggle("VB", null, st.vb, (v) => { st.vb = v; keep(); }, "Visual bonuses"));
   const line = (label, ...kids) => [h("span.label", label), h("div.genval", ...kids)];
   const genBox = h("section.gensec",
-    h("h2.genhead", "Generate", h("span.grow"), h("span.soft.sm", { title: "Questions" }, `${meta.count || 0}`)),
+    h("h2.genhead", "Generate", h("span.grow"), h("span.soft.sm", { title: "Questions" }, `${meta.count || 0}`), panel.account || null),
     h("div.row.genmain", name, count, typeRow),
     h("hr.gendiv"),
     h("div.genrows", line("Categories", catBox)),
     h("hr.gendiv"),
     h("div.genrows",
-      line("Banks", pills(BANKS.filter(([v]) => v !== "visual"), st.banks)),
       line("Sets", chipList(st.sets, setNames, keep)),
       line("Level", pills([["HS", "HS"], ["MS", "MS"], ["other", "Other"]], st.levels)),
       line("Round", pills(STAGES, st.stages)),
       line("Style", pills(STYLES, st.styles))),
     h("hr.gendiv"),
     h("div.genrows", line(icon("users"), userBox)),
+    h("hr.gendiv"),
     pdfBox,
     h("div.genactions", btn("btn icon", "gear", null, "PDF settings", () => { pdfBox.hidden = !pdfBox.hidden; }), h("span.grow"), go));
 
@@ -133,7 +135,7 @@ function chipList(list, all, onChange) {
   const draw = () => {
     const inp = h("input.box.sm", { placeholder: "+", size: 10 });
     clear(box, list.map((x, i) => h("span.pill.sm.tint", x, h("button.btn.flat.sm", { type: "button", title: "Remove", onclick: () => { list.splice(i, 1); onChange(); draw(); } }, "×"))),
-      combo(inp, () => all().filter((x) => !list.includes(x))));
+      combo(inp, () => all().filter((x) => !list.includes(x)), Infinity));
     inp.addEventListener("input", () => {
       const v = inp.value.trim(), hit = all().find((x) => x.toLowerCase() === v.toLowerCase());
       if (hit && !list.includes(hit)) { list.push(hit); onChange(); draw(); box.querySelector("input")?.focus(); }
@@ -227,17 +229,19 @@ async function readGen(panel, id) {
   const { renderPacket } = await import("./reader.js");
   const imgs = new Map();
   renderPacket(panel, {
-    title: p.name, school: p.school_name, questions: p.questions, settings: p.settings, link: `${location.origin}${location.pathname}#/gen/read/${p.id}`,
+    account: panel.account,
+    byline: h("div.row.soft", h("span", icon("user"), " ", p.owner), p.shared.length ? h("span", { title: "Shared" }, icon("user-group"), " ", p.shared.join(", ")) : null),
+    title: p.name, questions: p.questions, settings: p.settings, link: `${location.origin}${location.pathname}#/gen/read/${p.id}`,
     imageUrl: (q) => {
       if (!imgs.has(q.image_name)) imgs.set(q.image_name, api.raw("GET", `/api/gen/image/${q.image_name}`).then((r) => r.blob()).then((b) => URL.createObjectURL(b)));
       return imgs.get(q.image_name);
     },
     pdf: async () => { const { blob, name } = await fetchFile(`/api/gen/packets/${p.id}/pdf`, {}); download(blob, name); },
     exporter: () => genExport(p),
-    giveBack: async (rest) => {
+    giveBack: p.own && (async (rest) => {
       if (!(await confirm([icon("rotate-left"), " Return rest"], h("p", `${rest.length} questions`), "purple"))) return false;
       try { await api.post(`/api/gen/packets/${p.id}/unread`, { qids: rest }); return true; } catch (e) { fail(e); return false; }
-    },
+    }),
     details: (q) => [["ID", q.id], ["Set", q.set_name], ["Round", q.round], ["Number", q.num], ["Category", q.subject], ["Subcategory", q.subcategory],
       ["Level", q.level], ["Stage", (STAGES.find(([k]) => k === q.stage) || [])[1]], ["Difficulty", q.difficulty_d != null ? q.difficulty_d.toFixed(2) : null]],
   });

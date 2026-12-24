@@ -10,7 +10,7 @@ from . import exporter, gen, guards, storage
 from .access import require_person
 from .api import app, download, me_of
 from .db import get_db, jdump, jload
-from .util import ApiError, iso, pt_day, season_of, now
+from .util import ApiError, iso, now, pt_day, season_of, slugify
 
 
 def person(request):
@@ -90,9 +90,12 @@ def gen_packet(gid: int, request: Request):
     me = person(request)
     db = get_db()
     r = visible(db, me, gid)
+    shared = jload(r["shared"], [])
+    ids = [r["owner_id"], *shared]
+    names = {p["id"]: p["username"] for p in db.all(f"SELECT id, username FROM people WHERE id IN ({','.join('?' * len(ids))})", *ids)}
     return {"id": r["id"], "name": r["name"], "created_at": r["created_at"], "own": r["owner_id"] == me.id,
             "settings": jload(r["settings"], {}), "questions": gen.questions(jload(r["qids"], [])),
-            "school_name": me.p.get("school_name") or ""}
+            "owner": names.get(r["owner_id"], "?"), "shared": [names[i] for i in shared if i in names]}
 
 
 def pdf_packet(me, r):
@@ -117,7 +120,7 @@ def gen_pdf(gid: int, request: Request, data: dict = Body(default={})):
         pk = pdf_packet(me, r)
         pdf = exporter.compile_pdfs(db, [pk], s)[r["id"]]
         storage.write(rel, pdf)
-    return download(pdf, f"{r['name']}.pdf", "application/pdf")
+    return download(pdf, f"{slugify(r['name'])}.pdf", "application/pdf")
 
 
 @app.post("/api/gen/packets/{gid}/export")
@@ -130,13 +133,13 @@ def gen_export(gid: int, request: Request, data: dict = Body(default={})):
     fmt = data.get("format")
     s = exporter.clean_settings(data.get("settings") or jload(r["settings"], {}))
     if fmt == "json":
-        return download(exporter.json_bytes([pk]), f"{r['name']}.json", "application/json; charset=utf-8")
+        return download(exporter.json_bytes([pk]), f"{slugify(r['name'])}.json", "application/json; charset=utf-8")
     if fmt == "plaintex":
-        return download(exporter.plain_tex_document([pk]).encode("utf-8"), f"{r['name']}.tex", "application/x-tex; charset=utf-8")
+        return download(exporter.plain_tex_document([pk]).encode("utf-8"), f"{slugify(r['name'])}.tex", "application/x-tex; charset=utf-8")
     if fmt in ("zip", "tex"):
-        return download(exporter.tex_zip(db, [pk], s), f"{r['name']}.zip", "application/zip")
+        return download(exporter.tex_zip(db, [pk], s), f"{slugify(r['name'])}.zip", "application/zip")
     rows, _, _ = exporter.build_rows([pk])
-    return download(exporter.csv_bytes(rows), f"{r['name']}.csv", "text/csv; charset=utf-8")
+    return download(exporter.csv_bytes(rows), f"{slugify(r['name'])}.csv", "text/csv; charset=utf-8")
 
 
 @app.put("/api/gen/packets/{gid}")
@@ -180,17 +183,22 @@ def gen_delete(gid: int, request: Request, unread: int = 0):
 
 @app.post("/api/gen/packets/{gid}/unread")
 def gen_unread(gid: int, request: Request, data: dict = Body(default={})):
-    """Give back questions not used (the rest of a packet after where practice stopped): they come off the read lists the
-    packet put them on, so they can come up again."""
+    """Return the rest (the owner, where practice stopped): those questions leave the packet (its count, web version and
+    PDFs) and the read lists it put them on, so they can come up again."""
     me = person(request)
     db = get_db()
     r = visible(db, me, gid)
-    have = set(jload(r["qids"], []))
-    qids = [str(q) for q in data.get("qids") or [] if str(q) in have]
+    if r["owner_id"] != me.id:
+        raise ApiError(403, "no_access")
+    have = jload(r["qids"], [])
+    drop = {str(q) for q in data.get("qids") or []} & set(have)
     batches = jload(r["batches"], [])
-    if qids and batches:
-        db.many([(f"DELETE FROM gen_read_items WHERE batch_id IN ({','.join('?' * len(batches))}) AND qid = ?", (*batches, q)) for q in qids])
-    return {"count": len(qids)}
+    stmts = [("UPDATE gen_packets SET qids = ? WHERE id = ?", (jdump([q for q in have if q not in drop]), gid))]
+    if batches:
+        stmts += [(f"DELETE FROM gen_read_items WHERE batch_id IN ({','.join('?' * len(batches))}) AND qid = ?", (*batches, q)) for q in drop]
+    if drop:
+        db.many(stmts)
+    return {"count": len(drop), "left": len(have) - len(drop)}
 
 
 # ------------------------------------------------------------------ read lists

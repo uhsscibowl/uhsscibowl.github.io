@@ -10,7 +10,7 @@ export function h(tag, attrs, ...kids) {
     if (k === "onclick" && name === "button") el.addEventListener("click", busyWrap(el, v));
     else if (k.startsWith("on")) el.addEventListener(k.slice(2).toLowerCase(), v);
     else if (k === "class") el.className += (el.className ? " " : "") + v;
-    else if (k === "style" && typeof v === "object") Object.assign(el.style, v);
+    else if (k === "style" && typeof v === "object") for (const [sk, sv] of Object.entries(v)) { if (sk.startsWith("--")) el.style.setProperty(sk, sv); else el.style[sk] = sv; }
     else if (k === "value") el.value = v;
     else if (k === "checked" || k === "disabled" || k === "readOnly" || k === "selected") el[k] = !!v;
     else if (k === "html") el.innerHTML = v;
@@ -351,12 +351,12 @@ export function sortable(el, opts) {
 
 /** An input with the site's own suggestion list (instead of the browser's datalist): matching options show under it
  *  while it has focus; a click (or Enter on the highlighted one) puts the option in the box. */
-export function combo(inp, getOptions) {
+export function combo(inp, getOptions, max = 30) {
   const list = h("div.list.combolist", { hidden: true });
   let hi = -1, shown = [];
   const render = () => {
     const q = inp.value.trim().toLowerCase();
-    shown = getOptions().filter((o) => !q || o.toLowerCase().includes(q)).slice(0, 30);
+    shown = getOptions().filter((o) => !q || o.toLowerCase().includes(q)).slice(0, max);
     if (shown.length === 1 && shown[0].toLowerCase() === q) shown = [];
     hi = Math.min(hi, shown.length - 1);
     clear(list, shown.map((o, i) => h("button" + (i === hi ? ".hi" : ""), { type: "button", onmousedown: (e) => { e.preventDefault(); take(o); } }, o)));

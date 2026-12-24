@@ -782,6 +782,8 @@ def test_generate(client, monkeypatch, tmp_path):
     # the rest given back (web version's Return rest): off the read list again
     assert c.post(f"/api/gen/packets/{r['id']}/unread", json={"qids": [q["id"] for q in qs[4:]] + ["nope"]}, headers=H(cap)).json()["count"] == 2
     assert c.get("/api/gen/reads", headers=H(cap)).json()["count"] == 4
+    assert len(c.get(f"/api/gen/packets/{r['id']}", headers=H(cap)).json()["questions"]) == 4   # they leave the packet
+    assert [x["count"] for x in c.get("/api/gen/packets", headers=H(cap)).json()["packets"] if x["id"] == r["id"]] == [4]
     # unread only: a second packet never repeats them; a whole round on the read list counts too
     c.post("/api/gen/reads", json={"rounds": [{"set": "Test Open 2025", "round": "RR2"}]}, headers=H(cap))
     r2 = c.post("/api/gen/packets", json={"params": {"count": 10, "types": {"tu": True}, "stages": ["rr"]}}, headers=H(cap))

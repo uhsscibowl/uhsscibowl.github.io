@@ -727,10 +727,12 @@ input.box.initials.wide { width: 7em; }
 /* Generate and the web versions: the page alone, white, full width (app.bareShell) */
 body.bare { background: var(--white); }
 .bare { max-width: 1100px; margin: 0 auto; padding: 10px clamp(10px, 3vw, 28px) 48px; }
-.baretop { display: flex; gap: .5rem; align-items: center; margin-bottom: 6px; }
+.account { gap: .5rem; align-items: center; flex-wrap: nowrap; }
+.rd-tools { align-items: center; }
 .gen { display: grid; gap: 0; }
 .gen .gensec { display: grid; gap: 12px; padding: 6px 0; }
 .gen .genhead { display: flex; gap: .5rem; align-items: center; margin: 0; font-size: 1.5rem; }
+.gen .genhead .account, .gen .genhead > .soft { font-size: 1rem; }
 .gen hr.genbig { border: 0; border-top: 2px solid var(--ink); margin: 22px 0 14px; width: 100%; }
 .gen hr.gendiv { border: 0; border-top: 1px solid var(--ink-soft); margin: 4px 0; width: 100%; }
 @media (max-width: 700px) { .gen .genrows { grid-template-columns: 1fr; row-gap: 4px; } .gen .genrows > .genval { margin-bottom: 6px; } }
@@ -758,9 +760,9 @@ body.bare { background: var(--white); }
 .dropdown > input.box { width: 100%; padding-right: 1.8em; cursor: pointer; }
 .dropdown > i { position: absolute; right: .65em; top: 50%; transform: translateY(-50%); font-size: .75em; color: var(--ink-soft); pointer-events: none; }
 /* lists under pickers and combos: padded, with the scrollbar kept inside the rounded corners */
-.picker .list { padding: 3px; clip-path: inset(0 round 12px); scrollbar-width: thin; }
-.combo .combolist { scrollbar-width: thin; }
+.picker .list { padding: 3px; }
+/* their scrollbars: the site's own (purple), kept clear of the rounded corners (the track stops short of them) */
+.picker .list::-webkit-scrollbar-track, .combo .combolist::-webkit-scrollbar-track { margin: 10px 0; }
 .picker .list button { border-radius: 8px; }
-.rd-q.back { opacity: .45; }
 .gen .picker .list, .dropdown .list { right: auto; min-width: 100%; width: max-content; max-width: 22em; }
 .gen .picker .list button, .dropdown .list button { white-space: nowrap; }
