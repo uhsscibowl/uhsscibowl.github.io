@@ -104,11 +104,14 @@ def style_of(r):
     return "SA"
 
 
+BANK_V = 2   # the bank file's layout: a change rebuilds it at the next sync (2: full-text table)
+
+
 def sync(force=False):
     """Fetch the bank's CSV files and rebuild gen/bank.sqlite (only when the files changed, unless forced)."""
     with _lock:
         meta = json.loads(storage.read("gen/meta.json") or b"{}")
-        heads, changed = {}, force or not storage.read(BANK)
+        heads, changed = {}, force or not storage.read(BANK) or meta.get("v") != BANK_V
         with httpx.Client(timeout=120, follow_redirects=True) as c:
             for f in list(FILES) + ["difficulty.csv"]:
                 r = c.head(REPO + "data/" + f)
@@ -149,10 +152,13 @@ def sync(force=False):
                         st.get((r["set"], r["round"]), "other"), style_of(r), diff.get(r["id"])))
         for ix in ("subject", "set_name", "type", "bank"):
             db.execute(f"CREATE INDEX q_{ix} ON q({ix})")
+        # full text, for the plagiarism check (similar.py)
+        db.execute("CREATE VIRTUAL TABLE qfts USING fts5(id UNINDEXED, body)")
+        db.execute("INSERT INTO qfts (id, body) SELECT id, question || ' ' || w || ' ' || x || ' ' || y || ' ' || z || ' ' || answer FROM q")
         db.commit()
         db.close()
         os.replace(tmp, storage.path(BANK))
-        storage.write("gen/meta.json", json.dumps({**heads, "at": iso(), "count": len(seen)}).encode())
+        storage.write("gen/meta.json", json.dumps({**heads, "at": iso(), "count": len(seen), "v": BANK_V}).encode())
         _conn.clear()
         return {"changed": True, "count": len(seen)}
 
@@ -323,7 +329,93 @@ def generate(db, params):
     return [q for unit in out for q in unit]
 
 
-def questions(ids):
+def known_ids(ids):
+    """The bank's question IDs among these (any case), in order, once each."""
+    ids = list(dict.fromkeys(i.strip() for i in ids if i and i.strip()))
+    tries = list(dict.fromkeys(x for i in ids for x in (i, i.lower())))
+    have = set()
+    c = bank()
+    for k in range(0, len(tries), 500):
+        part = tries[k:k + 500]
+        have |= {r[0] for r in c.execute(f"SELECT id FROM q WHERE id IN ({','.join('?' * len(part))})", part)}
+    return list(dict.fromkeys(i if i in have else i.lower() for i in ids if i in have or i.lower() in have))
+
+
+# ------------------------------------------------------------------ math that can't break the PDF
+# The bank's math is written for KaTeX by many hands.  Text outside $...$ is escaped by the exporter anyway; a math
+# span that could stop LaTeX (unbalanced braces, an unknown command, a stray $) is printed as plain text instead.
+SAFE_CMDS = set("""frac dfrac tfrac cfrac sqrt times cdot div pm mp le leq ge geq ne neq lt gt approx sim simeq cong equiv propto
+infty int iint iiint oint sum prod lim limsup liminf log ln lg exp sin cos tan sec csc cot arcsin arccos arctan sinh cosh
+tanh coth max min sup inf det gcd lcm deg dim ker arg Pr partial nabla text textrm textbf textit textnormal textsf texttt
+mathrm mathbf mathit mathbb mathcal mathsf mathtt mathfrak boldsymbol operatorname left right big Big bigg Bigg bigl bigr
+Bigl Bigr middle circ rightarrow leftarrow leftrightarrow Rightarrow Leftarrow Leftrightarrow longrightarrow longleftarrow
+longleftrightarrow Longrightarrow rightleftharpoons leftrightharpoons uparrow downarrow updownarrow Uparrow Downarrow to
+gets mapsto implies iff overline underline hat bar vec dot ddot tilde widehat widetilde overrightarrow overleftarrow
+underbrace overbrace ce pu quad qquad binom dbinom tbinom choose pmod bmod mod angle measuredangle perp parallel cup cap
+bigcup bigcap in ni notin subset subseteq supset supseteq setminus emptyset varnothing forall exists nexists neg lnot
+wedge vee land lor oplus otimes odot ell hbar langle rangle lfloor rfloor lceil rceil cdots ldots dots vdots ddots prime
+ast star dagger ddagger triangle square boxed displaystyle textstyle scriptstyle begin end not ll gg ldots degree
+underset overset stackrel substack phantom hspace mid nmid vert Vert lvert rvert lVert rVert backslash colon cdotp
+alpha beta gamma delta epsilon varepsilon zeta eta theta vartheta iota kappa lambda mu nu xi pi varpi rho varrho sigma
+varsigma tau upsilon phi varphi chi psi omega Gamma Delta Theta Lambda Xi Pi Sigma Upsilon Phi Psi Omega
+Re Im aleph imath jmath top bot neq leqslant geqslant lesssim gtrsim approxeq because therefore checkmark""".split())
+SAFE_ENVS = {"matrix", "pmatrix", "bmatrix", "vmatrix", "Bmatrix", "array", "cases", "aligned", "align*", "gathered", "smallmatrix"}
+
+
+def _math_ok(m):
+    body = m[1:-1]
+    if not body.strip() or "$" in body.replace("\\$", ""):
+        return False
+    depth = 0
+    for i, ch in enumerate(body):
+        if ch == "{" and (i == 0 or body[i - 1] != "\\"):
+            depth += 1
+        elif ch == "}" and (i == 0 or body[i - 1] != "\\"):
+            depth -= 1
+            if depth < 0:
+                return False
+    if depth:
+        return False
+    for c in re.findall(r"\\([A-Za-z]+)", body.replace("\\\\", " ")):
+        if c not in SAFE_CMDS:
+            return False
+    for e in re.findall(r"\\(?:begin|end)\{([^}]*)\}", body):
+        if e not in SAFE_ENVS:
+            return False
+    if "&" in body.replace("\\&", "") and "\\begin" not in body:
+        return False
+    return True
+
+
+def texsafe(s, plain=False):
+    """A field with every math span LaTeX can take as it is (others, or all with `plain`, become text)."""
+    from .questions import convert_text
+    s, _ = convert_text(s or "")
+    parts = re.split(r"((?<!\\)\$.*?(?<!\\)\$)", s, flags=re.S)
+    out = []
+    for p in parts:
+        if len(p) > 1 and p.startswith("$") and p.endswith("$"):
+            p = p.replace("%", "\\%").replace("#", "\\#") if not plain else p
+            if plain or not _math_ok(p):
+                p = p[1:-1]
+        else:
+            p = p.replace("$", "\\$") if p.count("$") - p.count("\\$") else p   # a stray $ prints as one
+        out.append(p)
+    return "".join(out)
+
+
+def _safe_question(q, plain=False):
+    f = lambda x: texsafe(x, plain)
+    q.update(stem=f(q.get("stem")), options=[f(o) for o in q.get("options") or []], answer=f(q.get("answer")),
+             answer_text=f(q.get("answer_text")), accept=[f(a) for a in q.get("accept") or []],
+             reject=[f(a) for a in q.get("reject") or []], notes=f(q.get("notes")))
+    for p in q.get("parts") or []:
+        p.update(stem=f(p.get("stem")), options=[f(o) for o in p.get("options") or []], answer=f(p.get("answer")),
+                 accept=[f(a) for a in p.get("accept") or []], reject=[f(a) for a in p.get("reject") or []])
+    return q
+
+
+def questions(ids, plain=False):
     """The bank's rows as Roundshare question objects, in order (a visual bonus is one question with its picture)."""
     from .importer import row_to_question
     if not ids:
@@ -336,7 +428,7 @@ def questions(ids):
         if not r:
             continue
         d = {k: r[k] or "" for k in ("level", "round", "type", "subject", "format", "question", "w", "x", "y", "z", "answer",
-                                     "accept", "reject", "notes", "subcategory")}
+                                     "accept", "reject", "notes", "subcategory", "style")}
         if r["image"]:
             q, _ = row_to_question({**d, "format": "Short Answer"})
             q.update(kind="VISUAL", type="BONUS", image=None, image_name=r["image"], stem=r["question"], options=[], answer="", accept=[], reject=[],
@@ -346,7 +438,7 @@ def questions(ids):
             q, _ = row_to_question(d)
         q.update(id=r["id"], set_name=r["set_name"], round=r["round"], num=r["num"], stage=r["stage"], bank=r["bank"], level=r["level"],
                  difficulty_d=r["d"], check=None, author_name="", author_initials="")
-        out.append(q)
+        out.append(_safe_question(q, plain))
     return out
 
 

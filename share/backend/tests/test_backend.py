@@ -794,3 +794,25 @@ def test_generate(client, monkeypatch, tmp_path):
     c.delete(f"/api/gen/packets/{r['id']}?unread=1", headers=H(cap))
     not_rr2 = sum(1 for q in qs[:4] if not q["id"].startswith("RR2"))   # those in RR2 stay read (the whole round is on the list)
     assert c.get("/api/gen/reads", headers=H(cap)).json()["count"] == before - not_rr2
+
+
+def test_unicode_identify_texsafe():
+    from roundshare import gen
+    from roundshare.importer import row_to_question
+    assert convert_text("H₂O at 25℃, ½ ≤ x")[0] == "H$_{2}$O at 25$^\\circ\\text{C}$, $\\frac{1}{2}$ $\\le$ x"
+    assert convert_text("10⁻³")[0] == "10$^{-3}$" and convert_text("αβ")[0] == "$\\alpha\\beta$"
+    row = {"type": "Bonus", "subject": "Physics", "format": "Short Answer", "answer": "1 and 3 only",
+           "question": "Identify all of the following three forces that stay constant:\n1) Gravity\n2) Air Resistance\n3) Normal Force"}
+    q, _ = row_to_question(row)
+    assert q["kind"] == "IDENTIFY" and q["answer"] == "13" and q["options"] == ["Gravity", "Air Resistance", "Normal Force"]
+    q, _ = row_to_question({**row, "answer": "3, 2, 1", "question": "Order these by size:\n1) A\n2) B\n3) C"})
+    assert q["kind"] == "ORDER" and q["answer"] == "321"
+    assert gen.texsafe("$\\frac{1}{2}$ and $\\ket{0}$ and 5% of $x") == "$\\frac{1}{2}$ and \\ket{0} and 5% of \\$x"
+    assert gen.texsafe("$\\frac{1}{2$") == "\\frac{1}{2" and gen.texsafe("$x^2$", plain=True) == "x^2"
+
+
+def test_similar_packets(client):
+    c = client
+    from roundshare import similar
+    assert similar.score("a train is accelerating on a train track identify all", "A train is accelerating on a train track. Identify all of these") > 0.8
+    assert similar.score("the mitochondria is the powerhouse of the cell", "which planet has the highest density") < 0.3

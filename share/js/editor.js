@@ -270,6 +270,7 @@ export class Editor {
       bin ? null : btn("btn sm", null, "+TU", "Add toss-up", () => this.add(["TOSS-UP"])),
       bin ? null : btn("btn sm", null, "+B", "Add bonus", () => this.add(["BONUS"])),
       dump ? null : btn("btn sm", null, "+TU/B", "Add pair", () => this.add(["TOSS-UP", "BONUS"])),
+      bin ? null : btn("btn sm", null, "Dump", "Paste questions (any format)", () => this.dumpDialog()),
       h("span.grow"),
       this.drawerToggle,
       this.p.kind === "dump" || this.p.community || !this.p.id ? null : btn("btn sm icon", "box-archive", null, "Move to Dump", () => this.toDump()),
@@ -1314,6 +1315,7 @@ export class Editor {
           : await api.post("/api/questions/snippet", { question: q });
         await copyText(r.csv);
       }),
+      many ? null : item("magnifying-glass", "Plagiarism check", () => this.similarDialog(q)),
       item("robot", "Copy AI prompt", async () => {
         await copyText((await api.post("/api/prompt", many ? { kind: "check", questions: list, level: this.p.level } : { kind: "check", question: q, level: this.p.level })).text);
       }),
@@ -1326,6 +1328,54 @@ export class Editor {
 
   /** Move to: a place in this packet (an unsaved reorder, like dragging) or in another packet (moved at once; saved
    *  questions only), or into the Dump.  The place is the start, the end, or (Middle) any gap between two questions. */
+  /** Plagiarism check: the questions most like this one, from the outside bank and from packets you can see. */
+  async similarDialog(q) {
+    const { matches } = await api.post("/api/questions/similar", { question: q });
+    const row = (m) => h("div.simrow",
+      h("div.row", h("span.pill.sm" + (m.score >= 0.8 ? ".bad" : m.score >= 0.65 ? ".warn" : ""), `${Math.round(m.score * 100)}%`),
+        m.source === "packet" ? h("a", { href: `#/p/${m.packet_id}/q/${m.id}` }, icon("layer-group"), " ", m.where) : h("span.soft", icon("book-open"), " ", m.where),
+        h("span.grow"), h("span.soft.sm", `${m.type === "TOSS-UP" ? "TU" : "B"} · ${m.subject}`)),
+      h("div.simtext", { html: renderText(m.text) }),
+      m.answer ? h("div.sm.soft", { html: `<b>ANSWER:</b> ${renderText(m.answer)}` }) : null);
+    const d = dialog(h("div.row", h("h2", { style: { margin: 0 } }, icon("magnifying-glass"), " Plagiarism check"), h("span.grow"),
+      btn("btn icon flat", "xmark", null, "Close", () => d.close())),
+    matches.length ? h("div.col.simlist", matches.map(row)) : h("p.soft", "No questions match"));
+  }
+
+  /** Dump: text in any format, parsed by the fast AI into questions added after the current one (unsaved). */
+  dumpDialog() {
+    const ta = h("textarea.box", { rows: 12, placeholder: "Paste questions (any format)", style: { width: "100%" } });
+    const d = dialog(h("h2", icon("wand-magic-sparkles"), " Dump"), ta,
+      h("div.actions", btn("btn icon", "xmark", null, "Cancel", () => d.close()),
+        btn("btn solid", "wand-magic-sparkles", "Parse", null, async (e) => {
+          const text = ta.value.trim();
+          if (!text) { shake(e.currentTarget, ta); return; }
+          let rows;
+          try { rows = await (await import("./importer.js")).aiImport(text, false); }
+          catch (er) { if (er.code !== "cancelled") fail(er); return; }
+          const got = (rows || []).map((r) => r.q).filter((x) => x && hasContent(x));
+          if (!got.length) { toast("Couldn't parse", "warn"); return; }
+          d.close();
+          this.insertQuestions(got);
+          toast(`${got.length} questions`, "ok", 1500);
+        })));
+    setTimeout(() => ta.focus(), 0);
+  }
+
+  /** New, unsaved questions with this content, after the current one. */
+  insertQuestions(list) {
+    const i = this.cur ? this.qs.findIndex((q) => q.id === this.cur) : this.qs.length - 1;
+    const fresh = list.map((x) => {
+      const q = emptyQuestion(x.type === "BONUS" ? "BONUS" : "TOSS-UP", x.subject || "Biology");
+      Object.assign(q, { ...x, id: q.id, image: null }, { _orig: null, _checked: null, contributors: [] });
+      return q;
+    });
+    this.qs.splice(i + 1, 0, ...fresh);
+    this.cur = fresh[0].id;
+    this.noteChange();
+    this.drawRail(); this.drawCard(); this.status();
+  }
+
   async moveDialog(ids) {
     const moving = this.qs.filter((q) => ids.includes(q.id));
     if (!moving.length) return;

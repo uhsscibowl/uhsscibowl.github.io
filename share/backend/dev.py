@@ -46,7 +46,7 @@ def fake_ai():
     def call(model, m, system, user, image=None, temperature=0.2, max_tokens=1500, on_text=None, on_thought=None, key=0):
         if system.startswith("You are the head editor"):
             return review_reply(user), 9000, None
-        if system.startswith(("You split raw", "You convert raw")):   # AI import: one short answer per paragraph
+        if system.startswith(("You split raw", "You convert raw", "Convert raw")):   # AI import: one short answer per paragraph
             paras = [x.strip() for x in user.split("\n\n") if x.strip() and not x.startswith("===")]
             return json.dumps([{"type": "TOSS-UP", "subject": "Physics", "kind": "SA", "stem": x[:300], "answer": "NEWTON"}
                                for x in paras[-5:]]), 2000, None

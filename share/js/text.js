@@ -22,38 +22,77 @@ export function singlePart(q) {
 }
 
 // ---------------------------------------------------------------- §4.6 characters
-const PLAIN = { "\u201c": '"', "\u201d": '"', "\u201e": '"', "\u2018": "'", "\u2019": "'", "\u201a": "'", "\u2013": "-", "\u2014": "--",
-  "\u2026": "...", "\u00a0": " ", "\u2009": " ", "\u202f": " ", "\u2212": "-", "\r": "" };
-const MATHC = { "\u00d7": "\\times", "\u00b1": "\\pm", "\u2264": "\\le", "\u2265": "\\ge", "\u2260": "\\ne", "\u2192": "\\rightarrow",
-  "\u00b0": "^\\circ", "\u00b2": "^2", "\u00b3": "^3", "\u221a": "\\sqrt{}", "\u00b5": "\\mu", "\u00b7": "\\cdot", "\u2248": "\\approx", "\u221e": "\\infty" };
+const PLAIN = { "\u201c": '"', "\u201d": '"', "\u201e": '"', "\u2018": "'", "\u2019": "'", "\u201a": "'", "\u02bc": "'", "\u2032": "'", "\u2033": "''",
+  "\u2013": "-", "\u2014": "--", "\u2011": "-", "\u2010": "-", "\u2026": "...", "\u00a0": " ", "\u2009": " ", "\u202f": " ", "\u2002": " ", "\u2003": " ",
+  "\u2212": "-", "\u2022": "-", "\r": "", "\u2061": "" };
+// kept in step with backend questions.py MATHC
+const MATHC = { "×": "\\times", "±": "\\pm", "∓": "\\mp", "≤": "\\le", "≥": "\\ge", "≠": "\\ne", "÷": "\\div",
+  "→": "\\rightarrow", "←": "\\leftarrow", "↔": "\\leftrightarrow", "⇌": "\\rightleftharpoons", "⇒": "\\Rightarrow",
+  "⇔": "\\Leftrightarrow", "↑": "\\uparrow", "↓": "\\downarrow",
+  "°": "^\\circ", "º": "^\\circ", "˚": "^\\circ", "॰": "^\\circ", "℃": "^\\circ\\text{C}", "℉": "^\\circ\\text{F}",
+  "√": "\\sqrt{}", "∛": "\\sqrt[3]{}", "∜": "\\sqrt[4]{}", "µ": "\\mu", "·": "\\cdot", "⋅": "\\cdot", "∙": "\\cdot",
+  "∗": "\\ast", "≈": "\\approx", "≅": "\\cong", "∼": "\\sim", "≡": "\\equiv", "∝": "\\propto", "≪": "\\ll", "≫": "\\gg",
+  "∞": "\\infty", "∫": "\\int", "∬": "\\iint", "∮": "\\oint", "∑": "\\sum", "∏": "\\prod", "∂": "\\partial", "∇": "\\nabla",
+  "∆": "\\Delta", "Ω": "\\Omega", "ℓ": "\\ell", "ℏ": "\\hbar", "∈": "\\in", "∉": "\\notin", "⊂": "\\subset", "⊆": "\\subseteq",
+  "⊃": "\\supset", "⊇": "\\supseteq", "∪": "\\cup", "∩": "\\cap", "∅": "\\emptyset", "∀": "\\forall", "∃": "\\exists",
+  "¬": "\\neg", "∧": "\\wedge", "∨": "\\vee", "⊕": "\\oplus", "⊗": "\\otimes", "∠": "\\angle", "⊥": "\\perp",
+  "∥": "\\parallel", "∘": "\\circ", "†": "\\dagger", "⟨": "\\langle", "⟩": "\\rangle", "⌊": "\\lfloor", "⌋": "\\rfloor",
+  "⌈": "\\lceil", "⌉": "\\rceil", "ℕ": "\\mathbb{N}", "ℤ": "\\mathbb{Z}", "ℚ": "\\mathbb{Q}", "ℝ": "\\mathbb{R}",
+  "ℂ": "\\mathbb{C}", "½": "\\frac{1}{2}", "⅓": "\\frac{1}{3}", "⅔": "\\frac{2}{3}", "¼": "\\frac{1}{4}", "¾": "\\frac{3}{4}",
+  "⅕": "\\frac{1}{5}", "⅖": "\\frac{2}{5}", "⅗": "\\frac{3}{5}", "⅘": "\\frac{4}{5}", "⅙": "\\frac{1}{6}", "⅚": "\\frac{5}{6}",
+  "⅛": "\\frac{1}{8}", "⅜": "\\frac{3}{8}", "⅝": "\\frac{5}{8}", "⅞": "\\frac{7}{8}" };
 const greekLower = "αβγδεζηθικλμνξοπρστυφχψωςϕϑϵ";
 const greekLowerCmd = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi o pi rho sigma tau upsilon phi chi psi omega varsigma phi vartheta epsilon".split(" ");
 [...greekLower].forEach((c, i) => (MATHC[c] = greekLowerCmd[i] === "o" ? "o" : "\\" + greekLowerCmd[i]));
 "ΓΔΘΛΞΠΣΥΦΨΩ".split("").forEach((c, i) => (MATHC[c] = "\\" + "Gamma Delta Theta Lambda Xi Pi Sigma Upsilon Phi Psi Omega".split(" ")[i]));
 const GREEK_LATIN = Object.fromEntries([..."ΑΒΕΖΗΙΚΜΝΟΡΤΧ"].map((c, i) => [c, "ABEZHIKMNOPTX"[i]]));
+// runs of these become one subscript or superscript (H₂O -> H$_{2}$O, 10⁻³ -> 10$^{-3}$)
+const SUBS = Object.fromEntries([..."₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₒₓₙ"].map((c, i) => [c, "0123456789+-=()aeoxn"[i]]));
+const SUPS = Object.fromEntries([..."⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱ"].map((c, i) => [c, "0123456789+-=()ni"[i]]));
 
 const allowed = (ch) => { const o = ch.codePointAt(0); return ch === "\n" || ch === "\t" || (o >= 0x20 && o <= 0x7e) || (o >= 0xc0 && o <= 0x17f); };
 
 /** Returns {text, removed}. */
 export function convertText(s) {
   if (!s) return { text: s || "", removed: 0 };
-  let out = "", removed = 0, inMath = false;
+  const out = [];
+  let removed = 0, inMath = false, made = false;   // made: the text ends with a math span made here (the next joins it)
+  const putMath = (cmd) => {
+    if (inMath) { out.push(cmd); return; }
+    if (made && out[out.length - 1] === "$") {
+      out.pop();
+      if (/[A-Za-z]$/.test(out[out.length - 1] || "") && /^[A-Za-z]/.test(cmd)) cmd = " " + cmd;
+      out.push(cmd, "$");
+    } else out.push("$", cmd, "$");
+    made = true;
+  };
   const chars = [...s];
   for (let i = 0; i < chars.length; i++) {
     const ch = chars[i];
-    if (ch === "\\" && i + 1 < chars.length) { out += ch + chars[++i]; continue; }
-    if (ch === "$") { inMath = !inMath; out += ch; }
-    else if (ch in PLAIN) out += PLAIN[ch];
-    else if (ch in GREEK_LATIN) out += GREEK_LATIN[ch];
-    else if (ch in MATHC) {
+    if (ch in SUBS || ch in SUPS) {
+      const [table, mark] = ch in SUBS ? [SUBS, "_"] : [SUPS, "^"];
+      let j = i, run = "";
+      while (j < chars.length && chars[j] in table) run += table[chars[j++]];
+      putMath(`${mark}{${run}}`);
+      i = j - 1;
+      continue;
+    }
+    if (ch in MATHC) {
       let cmd = MATHC[ch];
       const nxt = chars[i + 1] || "";
       if (/[a-zA-Z]$/.test(cmd) && inMath && /[A-Za-z0-9]/.test(nxt)) cmd += " ";
-      out += inMath ? cmd : "$" + cmd + "$";
-    } else if (allowed(ch)) out += ch;
+      putMath(cmd);
+      continue;
+    }
+    made = false;
+    if (ch === "\\" && i + 1 < chars.length) { out.push(ch + chars[++i]); continue; }
+    if (ch === "$") { inMath = !inMath; out.push(ch); }
+    else if (ch in PLAIN) out.push(PLAIN[ch]);
+    else if (ch in GREEK_LATIN) out.push(GREEK_LATIN[ch]);
+    else if (allowed(ch)) out.push(ch);
     else removed++;
   }
-  return { text: out, removed };
+  return { text: out.join(""), removed };
 }
 
 // ---------------------------------------------------------------- answers

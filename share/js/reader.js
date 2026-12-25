@@ -49,7 +49,7 @@ export function renderPacket(panel, o) {
       s.authors === "usernames" && q.author?.name ? h("span.soft.sm", q.author.name) : null,
       s.authors === "initials" && q.author ? h("span.soft.sm", q.author.initials || q.author_initials || "NA") : null,
       s.ids ? h("span.soft.sm.mono", q.id) : null,
-      btn("btn icon flat sm", "copy", null, "Copy", () => copyText(plainQuestion(q, n))),
+      copyBtn(() => plainQuestion(q, n)),
       o.details ? btn("btn icon flat sm", "circle-info", null, "Details", () => infoDialog(q, o.details(q))) : null,
       o.giveBack ? btn("btn icon flat sm", "rotate-left", null, "Return rest", async () => {
         const rest = o.questions.slice(i).map((x) => x.id);
@@ -107,6 +107,18 @@ document.addEventListener("keydown", (e) => {
   e.preventDefault();
   printAs();
 }, true);
+
+/** Copy without a message: the icon turns into a check for a moment. */
+function copyBtn(text) {
+  const b = h("button.btn.icon.flat.sm", { type: "button", title: "Copy", "aria-label": "Copy" }, icon("copy"));
+  b.onclick = async () => {
+    try { await navigator.clipboard.writeText(text()); } catch { return copyText(text()); }
+    clear(b, icon("check"));
+    clearTimeout(b._t);
+    b._t = setTimeout(() => clear(b, icon("copy")), 1500);
+  };
+  return b;
+}
 
 const fmtName = (x) => ({ MC: "Multiple Choice", VISUAL: "Visual Bonus" }[x.kind] || "Short Answer");
 

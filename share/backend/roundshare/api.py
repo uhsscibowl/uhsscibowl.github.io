@@ -1219,6 +1219,24 @@ def ai_prompt(request: Request, data: dict = Body(default={})):
     return {"text": P.check + head + "\n".join(items) + "\n"}
 
 
+@app.post("/api/questions/similar")
+def questions_similar(request: Request, data: dict = Body(default={})):
+    """Plagiarism check: the outside bank's and visible packets' questions most like this one (unsaved text is fine)."""
+    me = me_of(request)
+    require_person(me)
+    db = get_db()
+    guards.require_reads(db)
+    q = data.get("question") if isinstance(data.get("question"), dict) else {}
+    from . import similar
+    pkts = [p["id"] for p in Perms(db, me).visible_packets()]
+    try:
+        bank = similar.bank_matches(q)
+    except Exception as e:   # noqa: BLE001  (the bank unreachable: packets only)
+        print(f"similar: bank failed {e!r}")
+        bank = []
+    return {"matches": sorted(similar.packet_matches(db, q, pkts) + bank, key=lambda x: -x["score"])[:12]}
+
+
 @app.post("/api/questions/snippet")
 def snippet(request: Request, data: dict = Body(default={})):
     me_of(request)

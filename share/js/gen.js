@@ -3,7 +3,7 @@
 // read, if asked); it gets a PDF and a web version.  Read lists record what everyone has read.  See backend gen.py.
 import { api, fetchFile } from "./api.js";
 import { directory, state } from "./app.js";
-import { btn, clear, combo, confirm, dialog, download, dropdown, fail, h, icon, picker, shake, toast, toggle } from "./dom.js";
+import { btn, clear, combo, confirm, copyText, dialog, download, dropdown, fail, h, icon, message, picker, shake, toast, toggle } from "./dom.js";
 import { SUBJECTS } from "./text.js";
 
 const STAGES = [["rr", "RR"], ["early", "Early DE"], ["mid", "Mid DE"], ["late", "Late DE"], ["other", "Other"]];
@@ -74,6 +74,7 @@ export async function genScreen(panel, parts) {
   const typeRow = h("div.row",
     toggle("TU", null, st.tu, (v) => { st.tu = v; keep(); }, "Toss-ups"), toggle("B", null, st.b, (v) => { st.b = v; keep(); }, "Bonuses"),
     toggle("VB", null, st.vb, (v) => { st.vb = v; keep(); }, "Visual bonuses"));
+  const setBox = chipList(st.sets, setNames, keep);
   const line = (label, ...kids) => [h("span.label", label), h("div.genval", ...kids)];
   const genBox = h("section.gensec",
     h("h2.genhead", "Generate", h("span.grow"), h("span.soft.sm", { title: "Questions" }, `${meta.count || 0}`), panel.account || null),
@@ -82,7 +83,18 @@ export async function genScreen(panel, parts) {
     h("div.genrows", line("Categories", catBox)),
     h("hr.gendiv"),
     h("div.genrows",
-      line("Sets", chipList(st.sets, setNames, keep)),
+      line("Sets", setBox, btn("btn icon flat sm", "copy", null, "Copy", () => copyText(st.sets.join("; "))),
+        btn("btn icon flat sm", "paste", null, "Paste", () => {
+          const ta = h("textarea.box", { rows: 8, style: { width: "100%" } });
+          const d = dialog(h("h2", icon("paste"), " Sets"), ta, h("div.actions", btn("btn icon", "xmark", null, "Cancel", () => d.close()),
+            btn("btn solid icon", "check", null, "Done", (e) => {
+              const { got, miss } = setsFrom(ta.value, setNames());
+              if (!got.length) { shake(e.currentTarget, ta); return; }
+              st.sets.splice(0, st.sets.length, ...got); keep(); setBox.redraw(); d.close();
+              if (miss.length) message(`${miss.length} unknown`, { kind: "warn", detail: miss.join("; ") });
+            })));
+          setTimeout(() => ta.focus(), 0);
+        })),
       line("Level", pills([["HS", "HS"], ["MS", "MS"], ["other", "Other"]], st.levels)),
       line("Round", pills(STAGES, st.stages)),
       line("Style", pills(STYLES, st.styles))),
@@ -129,6 +141,29 @@ function peopleOptions(dir) {
       label: p.school_id && p.school_id !== mine && school(p) ? `${p.username} (${school(p)})` : p.username }));
 }
 
+/** Question IDs from anything pasted or uploaded: a table's first column (CSV, TSV, a spreadsheet's copy), or every word
+ *  of a plain list; quotes and a header are fine (the server keeps only IDs the bank has). */
+function idsFrom(text) {
+  const lines = String(text || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const delim = ["\t", ",", ";", "|"].find((d) => lines.length > 1 && lines.filter((l) => l.includes(d)).length >= lines.length / 2);
+  const cells = delim ? lines.map((l) => l.split(delim)[0]) : lines.flatMap((l) => l.split(/[\s,;|]+/));
+  return [...new Set(cells.map((x) => x.trim().replace(/^["'\[(]+|["'\])]+$/g, "")).filter((x) => /^[A-Za-z0-9_-]{3,24}$/.test(x)))];
+}
+
+/** Sets (and whole banks) from a pasted list: one per line or separated by semicolons; names matched loosely. */
+function setsFrom(text, all) {
+  const key = (x) => String(x).toLowerCase().replace(/[^a-z0-9]+/g, "");
+  const byKey = new Map(all.map((x) => [key(x), x]));
+  const got = [], miss = [];
+  for (const piece of String(text || "").split(/\r?\n|;/).map((x) => x.trim()).filter(Boolean)) {
+    const hit = byKey.get(key(piece));
+    if (hit) { got.push(hit); continue; }
+    const subs = piece.split(",").map((x) => byKey.get(key(x))).filter(Boolean);   // a comma-separated list
+    if (subs.length) got.push(...subs); else miss.push(piece);
+  }
+  return { got: [...new Set(got)], miss };
+}
+
 /** Chips with suggestions (sets, subcategories): `list` is changed in place. */
 function chipList(list, all, onChange) {
   const box = h("span.row.chiplist");
@@ -142,6 +177,7 @@ function chipList(list, all, onChange) {
     });
   };
   draw();
+  box.redraw = draw;
   return box;
 }
 
@@ -178,7 +214,7 @@ async function readsPanel(meta, dir) {
   const drawPicked = () => clear(picked, rounds.map((r, i) => h("span.pill.sm.tint", `${r.set} ${r.round}`,
     h("button.btn.flat.sm", { type: "button", title: "Remove", onclick: () => { rounds.splice(i, 1); drawPicked(); drawRounds(); } }, "×"))));
   const ids = h("textarea.box", { rows: 2, placeholder: "Question IDs", style: { width: "100%" } });
-  const file = h("input", { type: "file", accept: ".txt,.csv", hidden: true, onchange: async (e) => { const f = e.target.files[0]; if (f) ids.value += (ids.value ? "\n" : "") + (await f.text()); } });
+  const file = h("input", { type: "file", hidden: true, onchange: async (e) => { const f = e.target.files[0]; if (f) ids.value += (ids.value ? "\n" : "") + (await f.text()); } });
   const tbox = h("div.row");
   const drawTargets = () => clear(tbox, targets.map((t, i) => h("span.pill.sm", icon(t.school_id ? "school" : t.group_id ? "users" : "user"), t.name,
     h("button.btn.flat.sm", { type: "button", title: "Remove", onclick: () => { targets.splice(i, 1); drawTargets(); } }, "×"))),
@@ -211,9 +247,14 @@ async function readsPanel(meta, dir) {
     h("div.row", combo(setInp, () => meta.sets.map((s) => s.name)), roundBox), picked,
     h("div.row.genids", ids, btn("btn icon", "upload", null, "Upload", () => file.click()), file),
     h("div.actions", btn("btn solid", "plus", "Add", null, async (e) => {
-      const q = ids.value.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
-      if (!rounds.length && !q.length) { shake(e.currentTarget, [setInp, ids]); return; }
-      try { await api.post("/api/gen/reads", { targets, rounds, qids: q }); rounds.splice(0); ids.value = ""; drawPicked(); drawRounds(); drawList(); toast("Saved", "ok", 1000); }
+      const q = idsFrom(ids.value), addBtn = e.currentTarget;
+      if (!rounds.length && !q.length) { shake(addBtn, [setInp, ids]); return; }
+      try {
+        const r = await api.post("/api/gen/reads", { targets, rounds, qids: q });
+        if (q.length && !r.ids && !rounds.length) { shake(addBtn, [ids]); return; }
+        rounds.splice(0); ids.value = ""; drawPicked(); drawRounds(); drawList();
+        toast(q.length ? `${r.ids} questions` : "Saved", "ok", 1200);
+      }
       catch (er) { fail(er); }
     })),
     h("hr.gendiv"),

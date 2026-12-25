@@ -122,7 +122,9 @@ share/
 * No autosave: Save writes all changed questions (three round trips). Packet metadata (name, difficulty,
   tags, access, audience) saves immediately.
 * Characters: only printable ASCII, tab, newline and accented Latin letters; curly quotes, dashes,
-  ×, ±, °, Greek… are converted (Python `questions.convert_text`, JS `text.convertText`, kept in step).
+  ×, ±, ÷, ≤, °, Greek, arrows, set and logic symbols, vulgar fractions (½), ℃, … become LaTeX, and runs of Unicode
+  subscripts or superscripts become one (H₂O → H$_{2}$O, 10⁻³ → 10$^{-3}$); math made next to other made math joins it
+  (never "$$") (Python `questions.convert_text`, JS `text.convertText`, kept in step).
 * House style lives in `backend/roundshare/prompts.py` (FORMATTING) and the local checks in `js/text.js`. The owner
   doesn't edit prompts: they ask for changes in chat. Every AI call stores its exact prompt (`ai_prompts`); the model
   pill on a check (and on a review) shows it.
@@ -196,6 +198,10 @@ share/
   a per-subject count and blanks) before it is applied; applying saves at once (blanks it removed are deleted on the
   server, new blanks and the order are saved). Scatter (with Fill gaps) spreads each subject's questions over the rounds
   instead of all first. The pairs box is red below the number of pairs the other choices make. Big reorders renumber positions (`Editor.positions`).
+* **Dump** (under the rail, next to +TU): text in any format, parsed by the fast AI models (the import job, not Hydrogen),
+  becomes unsaved questions after the current one (`Editor.dumpDialog`). **Plagiarism check** (a question's ⋯ menu,
+  `/api/questions/similar`, `similar.py`): the outside bank's and visible packets' questions most like it (full-text search
+  for candidates by rarer words, then the share of words in order they have in common; 80%+ red, 65%+ amber).
 * Lint fixes can be taken back with Ctrl+Z before typing again (`Editor.undo`); Delete deletes the selected questions;
   Escape clears the selection; right-click on the rail opens the question menu with Delete, for the whole selection when
   the question is in it (Copy CSV rows, a multi-question AI prompt; `/api/questions/snippet` and `/api/prompt` take
@@ -269,7 +275,7 @@ share/
   opens afterwards.
 * **Web version** (`js/reader.js`, `#/read/<id>`, signed in, for anyone who can see the published packet; the globe button
   and Copy link in the editor and on Published cards): the packet with its PDF settings as a page: per question a copy
-  button and details, answers shown or hidden (all, or one by clicking it; shown by default when the PDF shows them),
+  button (its icon turns into a check; no message) and details, answers shown or hidden (all, or one by clicking it; shown by default when the PDF shows them),
   Download PDF (the snapshot) and the export window. `renderPacket` is also for generated packets.
 * Export: JSON (`exporter.json_bytes`: every field, numbered; for AI chats), CSV (standard columns + author, difficulty, neg_bait, check), plain TeX (one standard LaTeX document,
   `exporter.plain_tex_document`), Markdown (made in the browser by `js/markdown.js`), TeX ZIP (`Main.tex` + class +
@@ -317,7 +323,15 @@ imported at the end of api.py), `js/gen.js`; migration 0012.
   with anyone by the owner; deleting can take its questions off the read lists ("Mark unread"). In the web version the
   owner's Return rest on a question (`POST /api/gen/packets/{id}/unread`) removes it and every later question from the
   packet (count, web version, PDFs) and from the read lists the packet put them on, so they can come up again.
-* Read lists (`gen_batches`, `gen_read_items`): additions of whole rounds of a set or question IDs (typed or a file), for
+* The bank's text is made safe for LaTeX when read (`gen.texsafe`): Unicode converted, and a math span with unbalanced
+  braces, a command outside `gen.SAFE_CMDS` or a stray $ prints as plain text; if a PDF still fails to compile, it is
+  compiled again with all math as plain text. Identify/Order questions are read from their numbered items and answers
+  like "1 and 3 only" or "3, 2, 1" (`importer.row_to_question`, with the bank's style as a hint). The bank file has a
+  full-text table (`qfts`, `gen.BANK_V` 2) for the plagiarism check.
+* Generated packets are visible to their owner, the people they were made for, and whom they are shared with.
+* Sets can be copied as one line ("MIT 2025; Texas 2025") and pasted back (names matched loosely, unknown ones listed).
+* Read lists (`gen_batches`, `gen_read_items`): additions of whole rounds of a set or question IDs (typed or a file; any
+  table's first column, quotes and headers fine, only IDs the bank has are kept), for
   yourself, anyone, or (captains) the school or a group; each shows who added it and when, and can be removed whole or
   in part (by the person whose list it is, or whoever added it).
 
@@ -412,7 +426,7 @@ imported at the end of api.py), `js/gen.js`; migration 0012.
 `New school year` · `Complete pairs with blank questions` · `Fill gaps with blank pairs` · `Created {n}` · `Removed {n}` ·
 `Most recently viewed by you` · `Most recently edited by you` · `Most recently edited` · `This week` · `This month` ·
 `This year` · `{n} empty questions` · `3–10 lowercase letters` (username tooltip) · `Groups ({n})` · `Import feedback` ·
-`Please allow microphone` · `Single question?` · `Download?` · `Web version` · `Copy link` · `Return rest` · `PDF settings` · `Created {n} blanks` · `Removed {n} blanks` · `{n} retries left` (`1 retry left`) · `Feed to AI` · `New question` (voice mode). Style: no articles, "e.g.,", Oxford commas.
+`Please allow microphone` · `Single question?` · `Download?` · `Web version` · `Copy link` · `Return rest` · `PDF settings` · `Plagiarism check` · `Created {n} blanks` · `Removed {n} blanks` · `{n} retries left` (`1 retry left`) · `Feed to AI` · `New question` (voice mode). Style: no articles, "e.g.,", Oxford commas.
 
 ## Working on it
 

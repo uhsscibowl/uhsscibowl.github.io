@@ -128,10 +128,13 @@ def row_to_question(row):
             flags.append("couldnt_parse")
     else:
         body, opts = SB.split_options(text)
-        a = q["answer"].upper()
-        if opts and (re.fullmatch(r"\d+", a) or a in ("NONE", "ALL")):
+        style = (row.get("style") or "").upper()   # a hint some sources give (IDENTIFY, ORDER)
+        if opts:
             stem = "\n".join(body)
-            q.update(kind="ORDER" if is_order(stem) else "IDENTIFY", stem=stem, options=opts)
+            order = style == "ORDER" or (style != "IDENTIFY" and is_order(stem))
+            la = list_answer(q["answer"], order)   # "2, 3, 1", "1 and 3 only", "NONE OF THEM" ...
+            if la and (la in ("NONE", "ALL") or all(1 <= int(d) <= len(opts) for d in la)):
+                q.update(kind="ORDER" if order else "IDENTIFY", stem=stem, options=opts, answer=la)
     obj, removed = clean(q)
     if removed:
         flags.append("removed_chars")

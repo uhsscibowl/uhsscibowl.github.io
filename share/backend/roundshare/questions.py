@@ -10,18 +10,34 @@ PART_KINDS = ("SA", "MC", "IDENTIFY", "ORDER")
 LETTERS = "WXYZ"
 
 # ------------------------------------------------------------ §4.6 characters
-PLAIN = {"“": '"', "”": '"', "„": '"', "‘": "'", "’": "'", "‚": "'",
-         "–": "-", "—": "--", "…": "...", " ": " ", " ": " ", " ": " ",
-         "−": "-", "\r": ""}
-MATHC = {"×": r"\times", "±": r"\pm", "≤": r"\le", "≥": r"\ge", "≠": r"\ne",
-         "→": r"\rightarrow", "°": r"^\circ", "²": "^2", "³": "^3", "√": r"\sqrt{}",
-         "µ": r"\mu", "·": r"\cdot", "≈": r"\approx", "∞": r"\infty"}
+# (kept in step with js/text.js convertText)
+PLAIN = {"“": '"', "”": '"', "„": '"', "‘": "'", "’": "'", "‚": "'", "ʼ": "'", "′": "'", "″": "''",
+         "–": "-", "—": "--", "‑": "-", "‐": "-", "…": "...", " ": " ", " ": " ", " ": " ", " ": " ", " ": " ",
+         "−": "-", "•": "-", "\r": "", "\u2061": ""}
+MATHC = {"×": r"\times", "±": r"\pm", "∓": r"\mp", "≤": r"\le", "≥": r"\ge", "≠": r"\ne", "÷": r"\div",
+         "→": r"\rightarrow", "←": r"\leftarrow", "↔": r"\leftrightarrow", "⇌": r"\rightleftharpoons", "⇒": r"\Rightarrow",
+         "⇔": r"\Leftrightarrow", "↑": r"\uparrow", "↓": r"\downarrow",
+         "°": r"^\circ", "º": r"^\circ", "˚": r"^\circ", "॰": r"^\circ", "℃": r"^\circ\text{C}", "℉": r"^\circ\text{F}",
+         "√": r"\sqrt{}", "∛": r"\sqrt[3]{}", "∜": r"\sqrt[4]{}", "µ": r"\mu", "·": r"\cdot", "⋅": r"\cdot", "∙": r"\cdot",
+         "∗": r"\ast", "≈": r"\approx", "≅": r"\cong", "∼": r"\sim", "≡": r"\equiv", "∝": r"\propto", "≪": r"\ll", "≫": r"\gg",
+         "∞": r"\infty", "∫": r"\int", "∬": r"\iint", "∮": r"\oint", "∑": r"\sum", "∏": r"\prod", "∂": r"\partial", "∇": r"\nabla",
+         "∆": r"\Delta", "Ω": r"\Omega", "ℓ": r"\ell", "ℏ": r"\hbar", "∈": r"\in", "∉": r"\notin", "⊂": r"\subset", "⊆": r"\subseteq",
+         "⊃": r"\supset", "⊇": r"\supseteq", "∪": r"\cup", "∩": r"\cap", "∅": r"\emptyset", "∀": r"\forall", "∃": r"\exists",
+         "¬": r"\neg", "∧": r"\wedge", "∨": r"\vee", "⊕": r"\oplus", "⊗": r"\otimes", "∠": r"\angle", "⊥": r"\perp",
+         "∥": r"\parallel", "∘": r"\circ", "†": r"\dagger", "⟨": r"\langle", "⟩": r"\rangle", "⌊": r"\lfloor", "⌋": r"\rfloor",
+         "⌈": r"\lceil", "⌉": r"\rceil", "ℕ": r"\mathbb{N}", "ℤ": r"\mathbb{Z}", "ℚ": r"\mathbb{Q}", "ℝ": r"\mathbb{R}",
+         "ℂ": r"\mathbb{C}", "½": r"\frac{1}{2}", "⅓": r"\frac{1}{3}", "⅔": r"\frac{2}{3}", "¼": r"\frac{1}{4}", "¾": r"\frac{3}{4}",
+         "⅕": r"\frac{1}{5}", "⅖": r"\frac{2}{5}", "⅗": r"\frac{3}{5}", "⅘": r"\frac{4}{5}", "⅙": r"\frac{1}{6}", "⅚": r"\frac{5}{6}",
+         "⅛": r"\frac{1}{8}", "⅜": r"\frac{3}{8}", "⅝": r"\frac{5}{8}", "⅞": r"\frac{7}{8}"}
 GREEK = dict(zip("αβγδεζηθικλμνξοπρστυφχψωςϕϑϵ",
                  r"\alpha \beta \gamma \delta \epsilon \zeta \eta \theta \iota \kappa \lambda \mu \nu \xi o \pi "
                  r"\rho \sigma \tau \upsilon \phi \chi \psi \omega \varsigma \phi \vartheta \epsilon".split()))
 GREEK.update(zip("ΓΔΘΛΞΠΣΥΦΨΩ", r"\Gamma \Delta \Theta \Lambda \Xi \Pi \Sigma \Upsilon \Phi \Psi \Omega".split()))
 GREEK_LATIN = dict(zip("ΑΒΕΖΗΙΚΜΝΟΡΤΧ", "ABEZHIKMNOPTX"))
 MATHC.update(GREEK)
+# runs of these become one subscript or superscript (H₂O -> H$_{2}$O, 10⁻³ -> 10$^{-3}$)
+SUBS = dict(zip("₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₒₓₙ", "0123456789+-=()aeoxn"))
+SUPS = dict(zip("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱ", "0123456789+-=()ni"))
 
 
 def allowed(ch):
@@ -34,8 +50,41 @@ def convert_text(s):
     if not s:
         return s or "", 0
     out, removed, in_math, i = [], 0, False, 0
+    made = False   # the text so far ends with a math span made here: the next one joins it (never "$$")
+
+    def put_math(cmd):
+        nonlocal made
+        if in_math:
+            out.append(cmd)
+            return
+        if made and out and out[-1] == "$":
+            out.pop()
+            if out[-1][-1:].isalpha() and cmd[:1].isalpha():
+                cmd = " " + cmd
+            out.extend([cmd, "$"])
+        else:
+            out.extend(["$", cmd, "$"])
+        made = True
+
     while i < len(s):
         ch = s[i]
+        if ch in SUBS or ch in SUPS:
+            table, mark = (SUBS, "_") if ch in SUBS else (SUPS, "^")
+            j = i
+            while j < len(s) and s[j] in table:
+                j += 1
+            put_math(mark + "{" + "".join(table[c] for c in s[i:j]) + "}")
+            i = j
+            continue
+        if ch in MATHC:
+            cmd = MATHC[ch]
+            nxt = s[i + 1] if i + 1 < len(s) else ""
+            if cmd[-1].isalpha() and (nxt.isalnum() and in_math):
+                cmd += " "
+            put_math(cmd)
+            i += 1
+            continue
+        made = False
         if ch == "\\" and i + 1 < len(s):
             out.append(s[i:i + 2])
             i += 2
@@ -47,12 +96,6 @@ def convert_text(s):
             out.append(PLAIN[ch])
         elif ch in GREEK_LATIN:
             out.append(GREEK_LATIN[ch])
-        elif ch in MATHC:
-            cmd = MATHC[ch]
-            nxt = s[i + 1] if i + 1 < len(s) else ""
-            if cmd[-1].isalpha() and (nxt.isalnum() and in_math):
-                cmd += " "
-            out.append(cmd if in_math else "$" + cmd + "$")
         elif allowed(ch):
             out.append(ch)
         else:

@@ -33,9 +33,9 @@ def gen_sync(request: Request):
 
 
 def visible(db, me, gid):
-    """A generated packet its owner made, or shared with this person."""
+    """A generated packet its owner made, made for this person, or shared with them."""
     r = db.one("SELECT * FROM gen_packets WHERE id = ?", gid)
-    if not r or not (r["owner_id"] == me.id or me.id in jload(r["shared"], [])):
+    if not r or not (r["owner_id"] == me.id or me.id in jload(r["shared"], []) or me.id in [u.get("id") for u in jload(r["users"], [])]):
         raise ApiError(404, "not_found")
     return r
 
@@ -51,7 +51,8 @@ def card(db, r, names):
 def gen_packets(request: Request):
     me = person(request)
     db = get_db()
-    rows = [r for r in db.all("SELECT * FROM gen_packets ORDER BY id DESC") if r["owner_id"] == me.id or me.id in jload(r["shared"], [])]
+    rows = [r for r in db.all("SELECT * FROM gen_packets ORDER BY id DESC")
+            if r["owner_id"] == me.id or me.id in jload(r["shared"], []) or me.id in [u.get("id") for u in jload(r["users"], [])]]
     ids = {r["owner_id"] for r in rows} | {u["id"] for r in rows for u in jload(r["users"], [])} | {i for r in rows for i in jload(r["shared"], [])}
     names = {p["id"]: p["username"] for p in db.all(f"SELECT id, username FROM people WHERE id IN ({','.join('?' * len(ids)) or 'NULL'})", *ids)} if ids else {}
     out = []
@@ -98,11 +99,11 @@ def gen_packet(gid: int, request: Request):
             "owner": names.get(r["owner_id"], "?"), "shared": [names[i] for i in shared if i in names]}
 
 
-def pdf_packet(me, r):
+def pdf_packet(me, r, plain=False):
     """A generated packet as the exporter's packet (the generating person's school on the title page; no source named)."""
     return {"id": r["id"], "name": r["name"], "level": "HS", "school_name": me.p.get("school_name") or "Practice", "school_slug": "gen",
             "first_published_at": None, "published_at": None, "contacts": [], "tags": [], "difficulty": None,
-            "questions": [q for q in gen.questions(jload(r["qids"], []))]}
+            "questions": gen.questions(jload(r["qids"], []), plain)}
 
 
 @app.post("/api/gen/packets/{gid}/pdf")
@@ -117,8 +118,10 @@ def gen_pdf(gid: int, request: Request, data: dict = Body(default={})):
     pdf = storage.read(rel)
     if not pdf:
         guards.require_compute(db)
-        pk = pdf_packet(me, r)
-        pdf = exporter.compile_pdfs(db, [pk], s)[r["id"]]
+        try:
+            pdf = exporter.compile_pdfs(db, [pdf_packet(me, r)], s)[r["id"]]
+        except Exception:   # some math LaTeX wouldn't take after all: again with all math as plain text
+            pdf = exporter.compile_pdfs(db, [pdf_packet(me, r, plain=True)], s)[r["id"]]
         storage.write(rel, pdf)
     return download(pdf, f"{slugify(r['name'])}.pdf", "application/pdf")
 
@@ -232,9 +235,10 @@ def gen_add_reads(request: Request, data: dict = Body(default={})):
     me = person(request)
     db = get_db()
     rounds = [(str(x.get("set") or ""), str(x.get("round") or "")) for x in data.get("rounds") or [] if x.get("set") and x.get("round")]
-    qids = [q for q in (str(x).strip() for x in (data.get("qids") or [])) if q][:5000]
+    raw = [q for q in (str(x).strip().strip('"\'') for x in (data.get("qids") or [])) if q][:20000]
+    qids = gen.known_ids(raw)   # anything else pasted along (headers, other columns' words) is left out
     who = targets(db, me, data)
-    return {"batches": gen.add_reads(db, who, me.id, rounds, qids)}
+    return {"batches": gen.add_reads(db, who, me.id, rounds, qids), "ids": len(qids), "unknown": len(set(raw)) - len(qids)}
 
 
 @app.get("/api/gen/reads")

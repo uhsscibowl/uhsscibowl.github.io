@@ -766,3 +766,7 @@ body.bare { background: var(--white); }
 .picker .list button { border-radius: 8px; }
 .gen .picker .list, .dropdown .list { right: auto; min-width: 100%; width: max-content; max-width: 22em; }
 .gen .picker .list button, .dropdown .list button { white-space: nowrap; }
+.simlist { gap: 10px; max-height: 65vh; overflow: auto; }
+.simrow { border: var(--line); border-radius: var(--r); padding: 8px 10px; display: grid; gap: 4px; }
+.simrow .row { align-items: center; gap: 8px; }
+.simtext { line-height: 1.45; }
