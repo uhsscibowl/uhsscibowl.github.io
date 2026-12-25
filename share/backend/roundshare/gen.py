@@ -166,13 +166,25 @@ def sync(force=False):
 def bank():
     """A read-only connection to the bank (fetched the first time)."""
     c = _conn.get("db")
-    if c:
+    if c and time.time() - _conn.get("checked", 0) < 600:
         return c
+    if c:   # every 10 minutes, reopened (a Volume reloads only with no open files): another container's sync is seen
+        with _lock:
+            if _conn.get("db") is c:
+                c.close()
+                _conn.pop("db", None)
+                try:
+                    storage.hooks.get("reload", lambda: None)()
+                except Exception:   # noqa: BLE001
+                    pass
+        c = _conn.get("db")
+        if c:
+            return c
     if not storage.read("gen/meta.json") or not os.path.exists(storage.path(BANK)):
         sync()
     c = sqlite3.connect(f"file:{storage.path(BANK)}?mode=ro", uri=True, check_same_thread=False)
     c.row_factory = sqlite3.Row
-    _conn["db"] = c
+    _conn.update(db=c, checked=time.time(), mtime=os.path.getmtime(storage.path(BANK)))
     return c
 
 
