@@ -347,7 +347,8 @@ def discuss(db, perms, p, me):
         cid = None
     if not cid:
         g = c["guild"]
-        over = [{"id": g, "type": 0, "deny": str(VIEW)}]
+        # hidden from everyone but the bot itself (it posts there and lets people in), captains and the packet's people
+        over = [{"id": g, "type": 0, "deny": str(VIEW)}, {"id": os.environ["DISCORD_APP_ID"], "type": 1, "allow": str(VIEW | SEND | HISTORY)}]
         if (c.get("roles") or {}).get("captain"):
             over.append({"id": c["roles"]["captain"], "type": 0, "allow": str(VIEW | SEND | HISTORY)})
         # everyone who can edit it (linked to Discord), and the person asking
