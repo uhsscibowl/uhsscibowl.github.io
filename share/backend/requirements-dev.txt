@@ -3,3 +3,4 @@ fastapi[standard]==0.115.*
 httpx==0.28.*
 pillow==11.*
 pytest==8.*
+pynacl==1.5.*
