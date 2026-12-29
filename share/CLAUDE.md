@@ -55,8 +55,9 @@ share/
   never show for an element that is hidden or redrawn away (no tip left in a corner).
   Offline packets are made in the same new-packet window (`createDialog({offline: true})`: rows of name and difficulty,
   pairs, sequence or random; no tags), whose card shows only while offline. When adding a JS file, add it to `sw.js` CORE.
-* One web container stays up during the admin setting `warm_hours` (Pacific, default "15-1", 3 PM to 1 AM; `keep_warm`, an
-  hourly cron that sets the web function's `min_containers`), about $5 a month of the Modal credit; empty turns it off.
+* One web container stays up during the admin setting `warm_hours` (Pacific, "0-24": all day, since Discord gives the bot
+  3 s to answer; `keep_warm`, an hourly cron that sets the web function's `min_containers`), about $12 a month of the
+  Modal credit; "15-1" would be 3 PM to 1 AM, empty turns it off.
 * **AI keys and overload:** each request goes to the least-used key that is free (so one Google project's daily allowance
   isn't spent while others sit idle); refused requests count toward the daily tallies too (Google counts them); a 429 for a
   daily quota rests that key until Pacific midnight; a 503 (overloaded) skips that model on every key for 45 s, so the

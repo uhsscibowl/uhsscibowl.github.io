@@ -139,7 +139,7 @@ DEFAULT_SETTINGS = {
     # who people contact about bugs and other technical problems (shown with errors and in the tutorial)
     "admin_discord": "timothyc.",
     # Pacific hours during which one web container stays up (app.py keep_warm); "" turns it off
-    "warm_hours": "15-1",   # 3 PM to 1 AM: after school
+    "warm_hours": "0-24",   # all day (the Discord bot must answer within 3 s), about $12 a month of the credit
     # Every model the site can call, with its free-tier limits (edit in the admin dashboard).
     "ai_models": {
         "gemma-4-31b-it": dict(provider="google", rpm=30, tpm=16000, rpd=14400, tpd=0, vision=True, reasoning=""),
