@@ -15,7 +15,7 @@ from fastapi import Body, FastAPI, File, Form, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
-from . import ai, auth, exporter, guards, importer, lenient, prompts, search, shared, storage
+from . import ai, auth, exporter, guards, importer, lenient, official, prompts, search, shared, storage
 from .access import Perms, require_admin, require_captain, require_person
 from .auth import Me
 from .db import DBError, get_db, jdump, jload
@@ -369,7 +369,9 @@ def packet_summary(db, pkts, me):
                     "community": p["community"], "contacts": caps.get(p["school_id"], []) if p["published_at"] else [],
                     "updated_at": p["updated_at"], "own": me.school_id == p["school_id"], "kind": p.get("kind"),
                     "snapshot": bool(p.get("snapshot")), "viewed_at": viewed.get(p["id"]), "edited_at": edited.get(p["id"]),
-                    "created_at": p.get("created_at")})
+                    "created_at": p.get("created_at"), "official": bool(p.get("official")), "official_date": p.get("official_date"),
+                    "name_detail": p.get("name_detail") or "",
+                    "official_number": official.number(db, p["official_date"]) if p.get("official") and p.get("official_date") else None})
     return out
 
 
@@ -602,6 +604,8 @@ def patch_packet(pid: int, request: Request, data: dict = Body(default={})):
     sets, args = [], []
     if "name" in data:
         not_dump(p)
+        if p.get("official"):   # official names are "School (detail) MM/DD/YYYY": change the detail or date instead
+            raise ApiError(409, "official_name")
         sets.append("name = ?")
         args.append(unique_name(db, p["school_id"], data["name"], pid))
     if "level" in data:
@@ -731,6 +735,13 @@ def publish(pid: int, request: Request, data: dict = Body(default={})):
     p = Perms(db, me).packet(pid, "manage")
     not_dump(p)
     audience = data.get("audience") if data.get("audience") in ("chosen", "captains") else "everyone"
+    if p.get("official"):   # always to every school's captains, and never with a blank question or any error
+        audience = "captains"
+        if not p["published_at"]:
+            qs = [from_row(r) for r in db.all("SELECT * FROM questions WHERE packet_id = ? ORDER BY position", pid)]
+            bad = official.problems(qs)
+            if bad:
+                raise ApiError(400, "official_problems", {"problems": bad})
     viewers = clean_entries(db, data.get("viewers"), me) if audience == "chosen" else []
     if audience == "captains":   # stored as the all-captains group, so captains added later see it too
         allc = db.one("SELECT id FROM people_groups WHERE kind = 'allcaptains'")
@@ -753,6 +764,87 @@ def publish(pid: int, request: Request, data: dict = Body(default={})):
         except Exception as e:
             print("precompile spawn failed", e)
     return {"ok": True}
+
+
+@app.put("/api/packets/{pid}/official")
+def set_official(pid: int, request: Request, data: dict = Body(default={})):
+    """Make a packet official (or not), with its roundshare date and the name's detail: the name becomes
+    "School (detail) MM/DD/YYYY".  A published one's snapshot is made again."""
+    me = me_of(request)
+    db = get_db()
+    p = Perms(db, me).packet(pid, "manage")
+    not_dump(p)
+    if p.get("kind"):
+        raise ApiError(409, "not_official")
+    on = bool(data.get("official", True))
+    if not on:
+        if p["published_at"]:
+            raise ApiError(409, "published")
+        db.run("UPDATE packets SET official = 0, updated_at = ? WHERE id = ?", iso(), pid)
+        return {"ok": True}
+    d = str(data.get("date") or p.get("official_date") or official.next_date(db).isoformat())[:10]
+    try:
+        okd = official.valid(db, d)
+    except ValueError:
+        okd = False
+    if not okd:
+        raise ApiError(400, "bad_date")
+    nm, detail = official.name(p["school_name"], data.get("detail", p.get("name_detail") or ""), d)
+    nm = unique_name(db, p["school_id"], nm, pid)
+    db.run("UPDATE packets SET official = 1, official_date = ?, name_detail = ?, name = ?, updated_at = ? WHERE id = ?",
+           d, detail, nm, iso(), pid)
+    if p["published_at"]:
+        exporter.drop_cache(db, pid)
+        try:
+            jobs["precompile"](pid, me.id)
+        except Exception as e:
+            print("precompile spawn failed", e)
+    return {"ok": True, "name": nm, "date": d, "detail": detail, "number": official.number(db, d)}
+
+
+@app.get("/api/official")
+def official_list(request: Request):
+    """The Official tab: every season (newest first), its dates (with the roundshare number) and every official packet
+    published for each, whoever may open it; for a captain's school whether it is released to the whole school."""
+    me = me_of(request)
+    db = get_db()
+    perms = Perms(db, me)
+    pk = perms.annotate(perms._load("WHERE p.official = 1 AND p.published_at IS NOT NULL"))
+    ids = [p["id"] for p in pk]
+    counts = {r["packet_id"]: r["n"] for r in db.all(
+        f"SELECT packet_id, COUNT(*) AS n FROM questions WHERE packet_id IN ({','.join('?' * len(ids)) or 'NULL'}) GROUP BY packet_id", *ids)} if ids else {}
+    by_date = {}
+    for p in pk:
+        rel = [r for r in perms.rel.get(p["id"], []) if r["by_school"] == me.school_id]
+        mine = me.school_id == p["school_id"]
+        label = p["school_name"] + (f" ({p['name_detail']})" if p.get("name_detail") else "")
+        by_date.setdefault(p["official_date"], []).append({
+            "id": p["id"], "label": label, "school_id": p["school_id"], "count": counts.get(p["id"], 0), "mine": mine,
+            "released": mine or any(r["school_id"] == me.school_id for r in rel), "partial": bool(rel) and not any(r["school_id"] for r in rel),
+            "can_open": p["can_view"]})
+    out = []
+    for se in reversed(official.seasons(db)):
+        ds = []
+        for i, d in enumerate(se["dates"]):
+            items = sorted(by_date.pop(d.isoformat(), []), key=lambda x: x["label"].lower())
+            if items or d <= official.today_pt() + timedelta(days=14):
+                ds.append({"date": d.isoformat(), "number": i + 1, "packets": items})
+        out.append({"start": se["start"].isoformat(), "end": se["end"].isoformat(), "dates": list(reversed(ds))})
+    return {"seasons": out, "next": official.next_date(db).isoformat(), "valid": [d for se in official.season_json(db) for d in se["dates"]]}
+
+
+@app.get("/api/admin/official")
+def admin_official(request: Request):
+    require_admin(me_of(request))
+    return {"seasons": official.season_json(get_db())}
+
+
+@app.put("/api/admin/official")
+def put_admin_official(request: Request, data: dict = Body(default={})):
+    require_admin(me_of(request))
+    db = get_db()
+    official.set_season(db, data.get("start"), data.get("end"), data.get("next"))
+    return {"seasons": official.season_json(db)}
 
 
 def precompile(pid, person_id=None):

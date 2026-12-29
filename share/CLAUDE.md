@@ -101,6 +101,24 @@ share/
   publish, tag, rename and delete; at least one captain must stay on the list. A published packet is
   read-only and visible to its audience (everyone, or chosen schools and people) plus its managers; published to
   "Captains" it is also visible to the publishing school's students (and never shows as Private to its own school).
+* **Official packets** (`official.py`, migration 0013: `packets.official`, `official_date`, `name_detail`): roundshares
+  are due every two weeks at 11:59 PM PT, counted from a season's first date (the first season starts 12/21/26, #1;
+  `official.FIRST`); a season's last date is by default the latest due date on or before April 21, and the next season
+  starts by default on Labor Day; the admin dashboard (Season) shows the first date and changes the other two
+  (`/api/admin/official`, setting `official_seasons`). An official packet has a due date (any valid one, past ones too;
+  the next one by default; it changes nothing about access) and is named "School (detail) MM/DD/YYYY" (the award button
+  in the editor's topbar turns it on or off before publishing; then the name is the school, a detail box and a date
+  dropdown "01/04/2027 (#2)"; `PUT /api/packets/{id}/official`; renaming is refused). It is always published to every
+  school's captains (no choice), and never with a blank question or any error (`official.problems`: unfinished, missing
+  or duplicate choices or items, invalid answers, visual bonuses without image or parts, toss-ups and bonuses not in
+  pairs of one category; listed in the publish window, each opening its question). Cards and badges are green
+  (`.pill.official`, `.card.official` with a green top); the PDF has a green "OFFICIAL #n" badge over the title and a
+  green rule (`\PacketOfficial` in the class); the web version shows the badge. Official packets are not on the
+  Published tab but on the **Official** tab (everyone sees every packet; only those who may open it get a link):
+  seasons newest first and their dates ("01/04/27 #2") as nested accordions, packets alphabetically ("Wayzata (B+C:1)")
+  with their question count and a mark: released to your whole school (or your own school's); a captain's click
+  releases it (whole school, or chosen groups and people, which doesn't fill the mark); a red pill on each accordion
+  counts the unmarked (`/api/official`). The Published tab no longer has "Private".
 * **Releases** (`packet_releases`): a captain who can read a packet another school published lets people of their own
   school read it (the whole school, its groups or people; `PUT /api/packets/{id}/release`, the Release button).
 * Rosters are visible to all members of a school; the leaderboard has All / own school.
@@ -243,8 +261,8 @@ share/
   (empties it). Accept and Reject boxes are labelled at the left like Answer. An AI box with nothing to show is not drawn.
 * The shelf: new/import/offline/Dump/Deleted cards, then packets grouped Today, This week, This month, This year,
   then by school year (empty groups left out), ordered by last edit, your last edit (`edited_at`), or your last view
-  (`packet_views`); the Published tab groups the same way by publishing date, with other schools' private packets under
-  "Private" in each group.
+  (`packet_views`); the Published tab groups the same way by publishing date (official packets are on the Official tab).
+  Published cards' PDF button is just the icon.
 * Editor details: a subject typed in the custom box ("m", "Maths", "nrg": `text.subjectFor`) selects that pill; "W)" lines
   in a short answer pulse MC ("1)" lines Identify); switching kinds and back restores the first kind's fields; the MC
   answer text is edited without its letter; hovering a lint marks its text (`Editor.markLint`); "Missing count" puts the
@@ -441,7 +459,7 @@ imported at the end of api.py), `js/gen.js`; migration 0012.
 `New school year` · `Complete pairs with blank questions` · `Fill gaps with blank pairs` · `Created {n}` · `Removed {n}` ·
 `Most recently viewed by you` · `Most recently edited by you` · `Most recently edited` · `This week` · `This month` ·
 `This year` · `{n} empty questions` · `3–10 lowercase letters` (username tooltip) · `Groups ({n})` · `Import feedback` ·
-`Please allow microphone` · `Single question?` · `Download?` · `Web version` · `Copy link` · `Return rest` · `PDF settings` · `Plagiarism check` · `Search Google` · `Remove filter` · `({n} questions hidden)` · `Replace blanks` · `Split up` · `Created {n} blanks` · `Removed {n} blanks` · `{n} retries left` (`1 retry left`) · `Feed to AI` · `New question` (voice mode). Style: no articles, "e.g.,", Oxford commas.
+`Please allow microphone` · `Single question?` · `Download?` · `Web version` · `Copy link` · `Return rest` · `PDF settings` · `Plagiarism check` · `Search Google` · `Remove filter` · `({n} questions hidden)` · `Replace blanks` · `Split up` · `{n} unreleased` · `Created {n} blanks` · `Removed {n} blanks` · `{n} retries left` (`1 retry left`) · `Feed to AI` · `New question` (voice mode). Style: no articles, "e.g.,", Oxford commas.
 
 ## Working on it
 

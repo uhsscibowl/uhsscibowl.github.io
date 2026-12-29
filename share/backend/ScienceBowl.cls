@@ -222,6 +222,8 @@
     \definecolor{sbpaper}{HTML}{F7F3EA}
     \definecolor{sbpurpletint}{HTML}{E7E0F4}
     \definecolor{sbbluetint}{HTML}{D8E6F2}
+    \definecolor{sbgreen}{HTML}{2E7D4F}
+    \definecolor{sbgreentint}{HTML}{DCEFE2}
 }{
     \definecolor{sbpurple}{HTML}{333333}
     \definecolor{sbblue}{HTML}{333333}
@@ -230,6 +232,8 @@
     \definecolor{sbpaper}{HTML}{FFFFFF}
     \definecolor{sbpurpletint}{HTML}{EEEEEE}
     \definecolor{sbbluetint}{HTML}{EEEEEE}
+    \definecolor{sbgreen}{HTML}{333333}
+    \definecolor{sbgreentint}{HTML}{EEEEEE}
 }
 \hypersetup{linkcolor=sbblue, urlcolor=sbpurple}
 \AtBeginDocument{\color{sbink}\iftoggle{papered}{\pagecolor{sbpaper}}{}}
@@ -243,7 +247,9 @@
 %   \PacketDifficulty{Mid DE}       printed only when given
 %   \PacketDate{December 12, 2026}  printed only when given
 %   \PacketTags{practice, invitational}  printed only when given
-\def\@packetcontacts{}\def\@packetdifficulty{}\def\@packetdate{}\def\@packettags{}
+%   \PacketOfficial{\#2}           an official roundshare packet: a green badge above the title, a green rule
+\def\@packetcontacts{}\def\@packetdifficulty{}\def\@packetdate{}\def\@packettags{}\def\@packetofficial{}
+\newcommand{\PacketOfficial}[1]{\gdef\@packetofficial{#1}}
 \newcommand{\PacketContacts}[1]{\gdef\@packetcontacts{#1}}
 \newcommand{\PacketDifficulty}[1]{\gdef\@packetdifficulty{#1}}
 \newcommand{\PacketDate}[1]{\gdef\@packetdate{#1}}
@@ -277,11 +283,15 @@
                 \fbox{\parbox[c][\@iconheight][c]{\@iconheight}{\centering\ttfamily\@iconfile}}%
             }\par\vspace{4pt}
         \fi
+        \ifx\@packetofficial\@empty\else
+            \tcbox[on line, colback=sbgreentint, colframe=sbgreen, arc=7pt, boxrule=1pt, left=7pt, right=7pt, top=1pt, bottom=1pt]%
+                {\small\bfseries\color{sbgreen}OFFICIAL \@packetofficial}\par\vspace{3pt}
+        \fi
         {\fontsize{26}{32}\selectfont\bfseries\color{sbpurple}\@packetset\par}
         \vspace{2pt}
         {\fontsize{17}{22}\selectfont\color{sbblue}\@packettitle\par}
         \vspace{6pt}
-        {\color{sbpurpletint}\rule{0.6\linewidth}{1.2pt}}
+        \ifx\@packetofficial\@empty{\color{sbpurpletint}\rule{0.6\linewidth}{1.2pt}}\else{\color{sbgreen}\rule{0.6\linewidth}{1.2pt}}\fi
         \ifx\@packetdate\@empty\else
             \par\vspace{2pt}{\small\color{sbinksoft}\@packetdate\par}
         \fi
@@ -299,7 +309,7 @@
         \fi
     \end{center}
     \vspace{4pt}%
-    \gdef\@packetcontacts{}\gdef\@packetdifficulty{}\gdef\@packetdate{}\gdef\@packettags{}%
+    \gdef\@packetcontacts{}\gdef\@packetdifficulty{}\gdef\@packetdate{}\gdef\@packettags{}\gdef\@packetofficial{}%
 }
 
 % \compile{} builds every packet; \compile{RR1} or \compile{RR1, RR2, Finals}

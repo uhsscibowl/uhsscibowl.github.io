@@ -786,3 +786,30 @@ body.bare { background: var(--white); }
 .result.show .answers { display: block; }
 .result .showans { margin-top: 6px; }
 .result mark { background: #fff1a8; color: inherit; border-radius: 3px; padding: 0 1px; }
+/* official roundshare packets: a green badge, a green top on their cards, the Official tab's accordions */
+.pill.official { background: var(--green-tint); border-color: var(--green); color: var(--green); font-weight: 700; }
+.card.official { border-top: 6px solid var(--green); }
+.card .cardbadge { position: absolute; top: 8px; right: 34px; }
+.btn.official-on { background: var(--green-tint); border-color: var(--green); color: var(--green); }
+.oname { gap: 6px; align-items: center; flex-wrap: nowrap; }
+.oname .odetail { width: auto; min-width: 3em; }
+.oname .odate { min-width: 10.5em; }
+.officialbox { display: grid; gap: 10px; max-width: 760px; }
+.officialbox details > summary { cursor: pointer; display: flex; align-items: center; gap: 8px; list-style: none; padding: 6px 8px; border-radius: 10px; }
+.officialbox details > summary::-webkit-details-marker { display: none; }
+.officialbox details > summary::before { content: "▸"; color: var(--ink-soft); width: 1em; }
+.officialbox details[open] > summary::before { content: "▾"; }
+.officialbox .oseason { border: var(--line); border-radius: var(--r); padding: 4px 8px 8px; }
+.officialbox .oseason > summary { font-size: 1.1rem; }
+.officialbox .odate { margin-left: 14px; border-top: 1.5px dashed var(--grey); }
+.officialbox .odate > summary { font-weight: 700; }
+.otable { width: calc(100% - 28px); margin: 2px 0 8px 28px; border-collapse: collapse; }
+.otable td { padding: 5px 8px; border-bottom: 1px solid var(--purple-tint); }
+.otable tr:last-child td { border-bottom: 0; }
+.otable td.num { width: 4em; text-align: right; font-family: var(--mono); }
+.otable td.mk { width: 3em; text-align: center; }
+.omark { border: 0; background: none; font-size: 1.15rem; color: var(--grey); padding: 0; cursor: default; }
+button.omark { cursor: pointer; }
+.omark.on { color: var(--green); }
+.omark.partial { color: var(--amber); }
+.rd-top .pill.official { margin-bottom: 4px; }

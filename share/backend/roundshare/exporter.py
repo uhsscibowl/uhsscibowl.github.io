@@ -350,6 +350,16 @@ def write_project(db, folder, pkts, s):
             text = text.replace("\\Packet[", "\\PacketTags{" + tags + "}\n\\Packet[", 1)
             with open(f, "w", encoding="utf-8") as fh:
                 fh.write(text)
+    for rnd, p in rounds.items():   # official roundshare packets: the green badge with the roundshare's number
+        if not p.get("official") or not p.get("official_date"):
+            continue
+        from . import official
+        f = os.path.join(folder, "Packets", f"{rnd}.tex")
+        with open(f, encoding="utf-8") as fh:
+            text = fh.read()
+        text = text.replace("\\Packet[", "\\PacketOfficial{\\#" + str(official.number(db, p["official_date"]) or "") + "}\n\\Packet[", 1)
+        with open(f, "w", encoding="utf-8") as fh:
+            fh.write(text)
     if s.get("date"):
         for rnd, p in rounds.items():
             f = os.path.join(folder, "Packets", f"{rnd}.tex")

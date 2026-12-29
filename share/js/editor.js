@@ -1,7 +1,7 @@
 // The packet editor (spec §5): top bar, question rail, question card, saving and the AI check.
 import { api, cache, fetchFile, imageBlob, imageURL, stream } from "./api.js";
 import { directory, setLeaveGuard, state } from "./app.js";
-import { aiSteps, combo, message, savedLater, tagEditor } from "./dom.js";
+import { aiSteps, combo, dropdown, message, savedLater, tagEditor } from "./dom.js";
 import { ask, btn, clear, closePop, confirm, copyText, debounce, demoRefused, dialog, download, errText, fail, h, hint, hints, icon, picker, placePop, popover, seg, shake, sortable, toast, toggle, offIcon } from "./dom.js";
 import { uploadImage } from "./images.js";
 import { searchGoogle } from "./markdown.js";
@@ -189,8 +189,9 @@ export class Editor {
 
   topbar() {
     const p = this.p, m = p.can_manage;
-    const name = h("input.pname", { value: p.name, readOnly: !m, title: m ? "Rename" : p.name.length > 24 ? p.name : null, size: Math.min(24, Math.max(8, p.name.length)),
+    let name = h("input.pname", { value: p.name, readOnly: !m, title: m ? "Rename" : p.name.length > 24 ? p.name : null, size: Math.min(24, Math.max(8, p.name.length)),
       onchange: async (e) => { try { await api.patch(`/api/packets/${p.id}`, { name: e.target.value }); p.name = e.target.value; } catch (er) { fail(er); e.target.value = p.name; } } });
+    if (p.official) name = this.officialName();
     const level = m && !p.published_at
       ? seg([{ value: "HS", label: "HS" }, { value: "MS", label: "MS" }], p.level, (v) => this.patch({ level: v }), "sm")
       : h("span.pill.sm." + (p.level === "HS" ? "b" : "tu"), p.level);
@@ -210,6 +211,8 @@ export class Editor {
       m ? btn("btn icon", "hashtag", null, "Tags", (e) => this.tagsPop(e.currentTarget)) : null,
       h("span.sep"),
       m && !p.community && !dump ? btn("btn icon", "user-group", null, "Share", () => this.shareDialog()) : null,
+      // official roundshare packet (or not, before publishing)
+      m && !dump && !p.published_at ? btn("btn icon" + (p.official ? " official-on" : ""), "award", null, "Official", () => this.setOfficial(!p.official)) : null,
       m && !dump ? btn("btn icon" + (p.published_at ? " purple" : ""), "bullhorn", null, p.published_at ? "Audience" : "Publish", () => this.publishDialog()) : null,
       p.published_at ? h("span.pill.sm", { title: "Published" }, icon("lock"), publishedOn(p)) : null,
       // its web version: open it, or copy its link
@@ -237,6 +240,38 @@ export class Editor {
       this.editable ? this.saveBtn : null,
     ];
     return h("div.topbar", items);
+  }
+
+  /** An official packet's name: "School (detail) MM/DD/YYYY", the detail and the roundshare date chosen here. */
+  officialName() {
+    const p = this.p, m = p.can_manage && !p.published_at;
+    const badge = h("span.pill.sm.official", icon("award"), p.official_number ? `#${p.official_number}` : "");
+    if (!m) return h("span.row.oname", badge, h("b.pname", p.name));
+    const detail = h("input.box.sm.odetail", { value: p.name_detail || "", placeholder: "…", size: Math.max(3, (p.name_detail || "").length + 1), title: "Details",
+      onchange: () => this.setOfficial(true, { detail: detail.value }) });
+    const date = dropdown(() => (Editor.officialDates || []).map((d, i) => ({ key: d.date, label: `${fmtUS(d.date)} (#${d.number})` })), p.official_date,
+      (o) => this.setOfficial(true, { date: o.key }), "Date");
+    date.classList.add("odate");
+    if (!Editor.officialDates) api.get("/api/official").then((r) => {
+      // every due date of every season, numbered within its season
+      Editor.officialDates = r.seasons.slice().reverse().flatMap((se) => {
+        const all = [];
+        for (let d = new Date(se.start + "T12:00:00Z"); d.toISOString().slice(0, 10) <= se.end; d.setUTCDate(d.getUTCDate() + 14)) all.push(d.toISOString().slice(0, 10));
+        return all.map((x, i) => ({ date: x, number: i + 1 }));
+      });
+      date.set(p.official_date);
+    }).catch(() => {});
+    return h("span.row.oname", badge, h("b", p.school_name), "(", detail, ")", date);
+  }
+
+  async setOfficial(on, extra = {}) {
+    const p = this.p;
+    try {
+      const r = await api.put(`/api/packets/${p.id}/official`, { official: on, detail: p.name_detail || "", ...extra });
+      if (on) Object.assign(p, { official: true, name: r.name, official_date: r.date, name_detail: r.detail, official_number: r.number });
+      else p.official = false;
+      this.topbarRefresh();
+    } catch (e) { fail(e); this.topbarRefresh(); }
   }
 
   reviewButton() {
@@ -2562,9 +2597,13 @@ export class Editor {
     drawPdf();
     const dl = h("input", { type: "checkbox", checked: !this.p.published_at });
     let pub;
+    const off = !!this.p.official;
+    if (off) { audience = "captains"; box.hidden = true; }
     const d = dialog({ class: "wide" }, h("h2", icon("bullhorn")),
-      seg([{ value: "everyone", icon: "globe", label: "Everyone" }, { value: "captains", icon: "star", label: "Captains" },
-        { value: "chosen", icon: "user-check", label: "Chosen" }], audience, (v) => { audience = v; box.hidden = v !== "chosen"; }),
+      // an official packet always goes to every school's captains
+      off ? h("div.row", h("span.pill.official", icon("award"), this.p.official_number ? `#${this.p.official_number}` : ""), h("span.pill", icon("star"), "Captains"))
+        : seg([{ value: "everyone", icon: "globe", label: "Everyone" }, { value: "captains", icon: "star", label: "Captains" },
+          { value: "chosen", icon: "user-check", label: "Chosen" }], audience, (v) => { audience = v; box.hidden = v !== "chosen"; }),
       h("div", { style: { marginTop: "10px" } }, box),
       this.p.published_at ? null : problems,
       pdfBox,
@@ -2577,7 +2616,16 @@ export class Editor {
         pub = btn("btn solid", "bullhorn", null, "Publish", async () => {
           if (!this.p.published_at && this.dirty() && !(await confirm("Discard changes?"))) return;
           try {
-            await api.put(`/api/packets/${this.p.id}/publish`, { audience, viewers: entries, pdf_settings: pdf, wait: dl.checked });
+            try { await api.put(`/api/packets/${this.p.id}/publish`, { audience, viewers: entries, pdf_settings: pdf, wait: dl.checked }); }
+            catch (er) {
+              if (er.code !== "official_problems") throw er;
+              // what keeps an official packet back: each problem with its question (a click opens it)
+              const list = er.detail?.problems || [];
+              clear(problems, h("div.row.wrap.offprobs", list.map((x) => h("button.pill.sm.bad", { type: "button", onclick: () => { d.close(); if (x.id) this.pick(x.id); } },
+                x.id ? `${x.type === "BONUS" ? "B" : "TU"}${x.n}: ` : "", x.text))));
+              shake(pub);
+              return;
+            }
             d.close(); this.qs.forEach((q) => (q._orig = canon(q)));
             await this.load();
             if (dl.checked) { const { blob, name } = await fetchFile("/api/export", { packet_ids: [this.p.id], format: "pdf" }); download(blob, name); }
@@ -2648,6 +2696,7 @@ export class Editor {
   }
 }
 
+const fmtUS = (iso) => { const [y, m, d] = iso.split("-"); return `${m}/${d}/${y}`; };
 const checkState = (q) => (!q.check || q.check.stale ? "none" : { Verified: "verified", "Minor Issues": "minor", "Major Issues": "major" }[q.check.verdict] || "none");
 /** Whether a question passes the rail's filter (each kind of choice: any of those chosen; words: all of them). */
 function matchFilter(q, F) {

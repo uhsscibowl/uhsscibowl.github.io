@@ -18,7 +18,8 @@ export async function packetsScreen(panel) {
     // published packets live on the Published tab only
     own: packets.filter((p) => p.own && !p.published_at && (p.can_edit || p.can_manage)),
     shared: packets.filter((p) => !p.own && !p.published_at),
-    published: packets.filter((p) => p.published_at),
+    published: packets.filter((p) => p.published_at && !p.official),   // official ones have their own tab
+    official: [],
   };
   let tab = localStorage.getItem(tabKey) || (me.person.school_id ? "own" : "shared");
   const picked = new Set();
@@ -101,17 +102,14 @@ export async function packetsScreen(panel) {
       }
       return out;
     };
-    if (tab === "published") {
-      // newest first; in each group the packets for everyone, then the private ones (captains or chosen people of other
-      // schools: a school's own packets are never private to it)
+    if (tab === "official") {
+      body = h("div.officialbox", h("div.bigspin", icon("spinner")));
+      officialView(body, () => draw());
+    } else if (tab === "published") {
+      // newest first, grouped by when they were published
       const pub = (p) => p.published_at || null;
-      const priv = (p) => p.audience !== "everyone" && p.school_id !== me.person.school_id;
       const sorted = [...list].sort((a, b) => (pub(b) || "").localeCompare(pub(a) || ""));
-      body = byTime(sorted, pub).map((g) => {
-        const open = g.ps.filter((p) => !priv(p)), shut = g.ps.filter(priv);
-        return [h("div.season", g.label), open.length ? h("div.shelf", cards(open)) : null,
-          shut.length ? [h("div.season.sub", icon("lock"), " Private"), h("div.shelf", cards(shut))] : null];
-      });
+      body = byTime(sorted, pub).map((g) => [h("div.season", g.label), h("div.shelf", cards(g.ps))]);
     } else {
       // first the things that are always there: new packet, import, offline packets, the Dump and Deleted packets
       const first = tab === (me.person.school_id ? "own" : "shared");
@@ -130,8 +128,9 @@ export async function packetsScreen(panel) {
     const box = h("input.pick", { type: "checkbox", title: "Select", checked: picked.has(p.id), onclick: (e) => e.stopPropagation(),
       onchange: (e) => { e.target.checked ? picked.add(p.id) : picked.delete(p.id); e.target.closest(".card")?.classList.toggle("picked", e.target.checked); drawBulk(); } });
     const heap = p.kind === "dump" || p.kind === "deleted";
-    return h("a.card" + (picked.has(p.id) ? ".picked" : "") + (heap ? ".dump" : ""), { href: `#/p/${p.id}` },
+    return h("a.card" + (picked.has(p.id) ? ".picked" : "") + (heap ? ".dump" : "") + (p.official ? ".official" : ""), { href: `#/p/${p.id}` },
       heap ? null : box,
+      p.official ? h("span.pill.sm.official.cardbadge", icon("award"), p.official_number ? `#${p.official_number}` : "") : null,
       h("div.name", p.kind === "dump" ? h("span", { title: "Unused questions" }, icon("box-archive")) : p.kind === "deleted" ? icon("trash-can") : null, heap ? " " : null, p.name),
       h("div.soft", { style: { fontSize: ".85rem" } }, p.school_name),
       h("div.meta",
@@ -162,6 +161,7 @@ export async function packetsScreen(panel) {
     me.person.school_id ? { value: "own", icon: "school", label: me.person.school_name || "School", title: "Own school" } : null,
     { value: "shared", icon: "share-nodes", label: "Shared", title: "Edit access shared with you" },
     { value: "published", icon: "bullhorn", label: "Published" },
+    { value: "official", icon: "award", label: "Official" },
   ].filter(Boolean), tab, (v) => { tab = v; filters.tag = null; draw(); });
 
   const orderSeg = seg([{ value: "edited", icon: "clock-rotate-left", title: "Most recently edited" },
@@ -178,6 +178,68 @@ export async function packetsScreen(panel) {
     }
   };
   document.addEventListener("keydown", keys);
+}
+
+/** The Official tab: seasons (newest first) and their roundshare dates as nested accordions, each date's official
+ *  packets alphabetically with their question counts and whether they are released to your whole school (a captain's
+ *  click on the mark releases it, to the school or some of it); a red pill counts the ones not yet released. */
+async function officialView(box, redraw) {
+  const me = state.me, cap = me.person.role === "captain" && me.person.school_id;
+  let r;
+  try { r = await api.get("/api/official"); } catch (e) { clear(box); fail(e); return; }
+  const today = new Date().toISOString().slice(0, 10);
+  const us = (iso) => { const [y, m, d] = iso.split("-"); return `${m}/${d}/${y.slice(2)}`; };
+  const seasonName = (start) => { const [y, m] = start.split("-").map(Number); const a = m >= 7 ? y : y - 1; return `${a}–${String(a + 1).slice(2)}`; };
+  const left = (ps) => ps.filter((p) => !p.released).length;
+  const redPill = (n) => (n ? h("span.pill.sm.bad", { title: `${n} unreleased` }, String(n)) : null);
+  const mark = (p) => {
+    const ic = icon(p.released ? "circle-check" : "circle");
+    if (!cap || p.mine) return h("span.omark" + (p.released ? ".on" : ""), ic);
+    return h("button.omark" + (p.released ? ".on" : "") + (p.partial ? ".partial" : ""), { type: "button", title: "Release",
+      onclick: () => releaseQuick(p, () => officialView(box, redraw)) }, ic);
+  };
+  const row = (p) => h("tr",
+    h("td", p.can_open ? h("a", { href: `#/p/${p.id}` }, p.label) : h("span.soft", icon("lock"), " ", p.label)),
+    h("td.num", { title: `${p.count} questions` }, String(p.count)),
+    h("td.mk", mark(p)));
+  const seasons = r.seasons.map((se, si) => {
+    const all = se.dates.flatMap((d) => d.packets);
+    return h("details.oseason", { open: si === 0 },
+      h("summary", h("b", seasonName(se.start)), redPill(left(all))),
+      se.dates.filter((d) => d.packets.length || d.date === r.next).map((d) => h("details.odate", { open: d.packets.length > 0 && (d.date <= r.next || d.date <= today) && si === 0 },
+        h("summary", h("span", us(d.date)), h("span.soft", ` #${d.number}`), redPill(left(d.packets))),
+        d.packets.length ? h("table.otable", h("tbody", d.packets.map(row))) : h("p.soft.sm", "–"))));
+  });
+  clear(box, seasons);
+}
+
+/** A captain releases another school's official packet to their whole school, or to some groups or people of it. */
+async function releaseQuick(p, after) {
+  const me = state.me;
+  const { directory } = await import("./app.js");
+  const dir = await directory();
+  const mine = me.person.school_id;
+  let whole = true;
+  const chosen = [];
+  const pills = h("div.row.wrap");
+  const drawPills = () => clear(pills, chosen.map((e, i) => h("span.pill.sm", icon(e.group_id ? "users" : "user"), e.name,
+    h("button.btn.flat.sm", { type: "button", title: "Remove", onclick: () => { chosen.splice(i, 1); drawPills(); } }, "×"))));
+  const { picker } = await import("./dom.js");
+  const pick = picker("+", () => [
+    ...(dir.groups || []).filter((g) => g.school_id === mine).map((g) => ({ key: "g" + g.id, label: g.name, icon: "users", e: { group_id: g.id, name: g.name } })),
+    ...dir.people.filter((x) => x.school_id === mine && x.id !== me.person.id).map((x) => ({ key: "p" + x.id, label: x.username, icon: "user", e: { person_id: x.id, name: x.username } })),
+  ].filter((o) => !chosen.some((c) => (c.group_id && c.group_id === o.e.group_id) || (c.person_id && c.person_id === o.e.person_id))), (o) => { chosen.push(o.e); drawPills(); });
+  const sub = h("div.col", { hidden: true }, pills, pick);
+  const d = dialog(h("h2", icon("share-from-square"), " ", p.label),
+    seg([{ value: true, icon: "school", label: me.person.school_name || "School" }, { value: false, icon: "user-check", label: "Chosen" }], true,
+      (v) => { whole = v; sub.hidden = v; }),
+    h("div", { style: { marginTop: "10px" } }, sub),
+    h("div.actions", btn("btn icon", "xmark", null, "Cancel", () => d.close()),
+      btn("btn solid icon", "check", null, "Release", async (e) => {
+        const entries = whole ? [{ school_id: mine }] : chosen;
+        if (!entries.length) { shake(e.currentTarget, pick); return; }
+        try { await api.put(`/api/packets/${p.id}/release`, { entries }); d.close(); after(); } catch (er) { fail(er); }
+      })));
 }
 
 /** A tag's settings: its name (renamed everywhere, merging into a tag that already has the new name, after asking) and

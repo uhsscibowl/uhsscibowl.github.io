@@ -470,6 +470,10 @@ def test_pdf_compile_one_packet(tmp_path):
     assert exporter.compile_pdfs(db, [named], exporter.clean_settings({"authors": "initials", "ids": True}))[1][:4] == b"%PDF"
     # the answer key at the end of the packet
     assert exporter.compile_pdfs(db, [pkt], exporter.clean_settings({"answers": "end"}))[1][:4] == b"%PDF"
+    # an official packet: the green badge with its roundshare number (also in greyscale)
+    off = {**pkt, "official": 1, "official_date": "2027-01-04"}
+    assert exporter.compile_pdfs(db, [off], exporter.clean_settings({}))[1][:4] == b"%PDF"
+    assert exporter.compile_pdfs(db, [off], exporter.clean_settings({"greyscale": True}))[1][:4] == b"%PDF"
 
 
 @pytest.mark.skipif(not TEX, reason="needs TeX Live (runs in the Modal image)")
@@ -840,3 +844,39 @@ def test_move_replaces_blanks(client):
     c.post("/api/questions/move", json={"ids": [q2], "packet_id": tgt, "replace_blanks": False}, headers=H(cap))
     last = c.get(f"/api/packets/{tgt}", headers=H(cap)).json()["questions"]
     assert len(last) == len(after) + 1 and last[-1]["stem"] == "Q?"
+
+
+def test_official(client):
+    c = client
+    sa = c.post("/api/admin/schools", json={"name": "Alpha"}, headers=H(c.admin)).json()["id"]
+    sb = c.post("/api/admin/schools", json={"name": "Beta"}, headers=H(c.admin)).json()["id"]
+    ca = c.post("/api/admin/captains", json={"school_id": sa, "username": "alphacap", "discord": "alpha.cap"}, headers=H(c.admin)).json()["code"]
+    cb = c.post("/api/admin/captains", json={"school_id": sb, "username": "betacap", "discord": "beta.cap"}, headers=H(c.admin)).json()["code"]
+    rows = [{"q": {"type": "TOSS-UP", "subject": "Physics", "kind": "SA", "stem": "What?", "answer": "A"}},
+            {"q": {"type": "BONUS", "subject": "Physics", "kind": "MC", "stem": "Which?", "options": ["x", "y", "z", "w"], "answer": "W"}}]
+    pid = c.post("/api/import/commit", json={"new_packet": {"name": "Round"}, "rows": rows}, headers=H(ca)).json()["packets"][0]
+    assert c.put(f"/api/packets/{pid}/official", json={"date": "2026-12-22"}, headers=H(ca)).status_code == 400   # not a due date
+    r = c.put(f"/api/packets/{pid}/official", json={"date": "2027-01-04", "detail": "A:1"}, headers=H(ca)).json()
+    assert r["name"] == "Alpha (A:1) 01/04/2027" and r["number"] == 2
+    assert c.patch(f"/api/packets/{pid}", json={"name": "Other"}, headers=H(ca)).status_code == 409
+    # strict: a duplicate choice or a blank question keeps it from being published
+    bad = c.post("/api/import/commit", json={"new_packet": {"name": "Bad"}, "rows": rows[:1] + [{"q": {**rows[1]["q"], "options": ["x", "x", "z", "w"]}}]},
+                 headers=H(ca)).json()["packets"][0]
+    c.put(f"/api/packets/{bad}/official", json={"date": "2026-12-21"}, headers=H(ca))
+    e = c.put(f"/api/packets/{bad}/publish", json={"audience": "everyone"}, headers=H(ca))
+    assert e.status_code == 400 and any(x["text"] == "Duplicate choices" for x in e.json()["detail"]["problems"])
+    assert c.put(f"/api/packets/{pid}/publish", json={"audience": "everyone"}, headers=H(ca)).status_code == 200
+    me_p = next(p for p in c.get("/api/packets", headers=H(ca)).json()["packets"] if p["id"] == pid)
+    assert me_p["official"] and me_p["audience"] == "captains" and me_p["official_number"] == 2
+    o = c.get("/api/official", headers=H(cb)).json()
+    item = next(x for s in o["seasons"] for d in s["dates"] if d["date"] == "2027-01-04" for x in d["packets"])
+    assert item["label"] == "Alpha (A:1)" and item["count"] == 2 and not item["released"] and item["can_open"]
+    c.put(f"/api/packets/{pid}/release", json={"entries": [{"school_id": sb}]}, headers=H(cb))
+    o = c.get("/api/official", headers=H(cb)).json()
+    assert next(x for s in o["seasons"] for d in s["dates"] for x in d["packets"] if x["id"] == pid)["released"]
+    # the admin moves the season's last date (a due date) and the next season's start
+    s0 = c.get("/api/admin/official", headers=H(c.admin)).json()["seasons"][0]
+    assert s0["start"] == "2026-12-21" and s0["end"] == "2027-04-12" and s0["next"] == "2027-09-06"
+    assert c.put("/api/admin/official", json={"start": "2026-12-21", "end": "2027-04-13"}, headers=H(c.admin)).status_code == 400
+    s0 = c.put("/api/admin/official", json={"start": "2026-12-21", "end": "2027-05-10"}, headers=H(c.admin)).json()["seasons"][0]
+    assert s0["end"] == "2027-05-10" and s0["dates"][-1] == "2027-05-10"

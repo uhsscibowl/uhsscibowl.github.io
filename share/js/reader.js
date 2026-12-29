@@ -11,6 +11,7 @@ export async function readerScreen(panel, [id]) {
   const p = await api.get(`/api/packets/${id}`);
   renderPacket(panel, {
     account: panel.account,
+    official: p.official ? { number: p.official_number } : null,
     title: p.name, school: p.school_name, level: p.level, difficulty: p.difficulty, tags: p.tags, date: p.first_published_at || p.published_at,
     contacts: p.contacts, questions: p.questions.filter((q) => q.stem.trim() || q.kind === "VISUAL"), settings: { ...DEFAULTS, ...(p.pdf_settings || {}) },
     link: readLink(p.id),
@@ -87,7 +88,7 @@ export function renderPacket(panel, o) {
   const pdfBtn = o.pdf ? btn("btn", "file-pdf", "PDF", "Download PDF", () => o.pdf()) : null;
   clear(panel, h("div.rd", { style: { "--c1": colors[0], "--c2": colors[1] } },
     h("header.rd-top",
-      h("div.col", h("h1", o.title), o.byline || h("div.soft", [o.school, o.level, s.difficulty ? o.difficulty : null, o.date && s.date ? o.date.slice(0, 10) : null].filter(Boolean).join(" · ")),
+      h("div.col", o.official ? h("span.row", h("span.pill.sm.official", icon("award"), o.official.number ? `#${o.official.number}` : "")) : null, h("h1", o.title), o.byline || h("div.soft", [o.school, o.level, s.difficulty ? o.difficulty : null, o.date && s.date ? o.date.slice(0, 10) : null].filter(Boolean).join(" · ")),
         s.tags && o.tags?.length ? h("div.row", o.tags.map((t) => h("span.pill.sm.tint", "#" + t))) : null,
         s.toptext ? h("div.soft", s.toptext) : null,
         s.discord && o.contacts?.length ? h("div.soft.sm", h("span", { title: "Discord" }, icon("discord")), " ", o.contacts.join(", ")) : null),

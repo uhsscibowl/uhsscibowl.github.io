@@ -390,12 +390,14 @@ export function lint(q) {
     formatProblem(x, base, out);
     // every question ends with a period or question mark, Identify and Order statements too; a last sentence that
     // starts with a question word ("Which", "What", "How many") gets a question mark
-    const st = (x.stem || "").trimEnd();
+    // (bracketed author initials at the end, "... ? [RK]", aren't part of the sentence)
+    const tagRe = /\s*\[[A-Z][A-Za-z.]{0,5}\]$/;
+    const st = (x.stem || "").trimEnd().replace(tagRe, "");
     if (st && !/[.?!]["')\]]*$/.test(st)) {
       const last = st.split(/(?<=[.?!])\s+/).pop();
       const mark = /^(which|what|how|who|whom|whose|where|when|why|is|are|does|do|can|will)\b/i.test(last) ? "?" : ".";
       out.push({ text: "End questions with proper punctuation", path: [...base, "stem"], at: [st.length, st.length],
-        fix: (s) => s.trimEnd().replace(/[:;,]$/, "") + mark });
+        fix: (s) => { const t = s.trimEnd(), tag = t.match(tagRe)?.[0] || ""; return t.slice(0, t.length - tag.length).replace(/[:;,]$/, "") + mark + tag; } });
     }
     // a question starting lowercase, like a list item
     const w0 = (st.match(/^[A-Za-z]+/) || [""])[0];

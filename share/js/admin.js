@@ -1,6 +1,6 @@
 // Admin dashboard (spec §12): schools, captains, people, community packets, limits, meters, AI settings.
 import { api } from "./api.js";
-import { ask, btn, clear, confirm, copyText, dialog, fail, h, icon, seg, shake, showCode, sortable, toast } from "./dom.js";
+import { ask, btn, clear, confirm, copyText, dialog, dropdown, fail, h, icon, seg, shake, showCode, sortable, toast } from "./dom.js";
 
 const GIB = 1024 ** 3;
 
@@ -204,7 +204,26 @@ export async function adminScreen(panel) {
   const code = h("section.section", h("h3", icon("key"), "Admin code"),
     btn("btn", "rotate", null, "Rotate", async () => { if (await confirm("The old code stops working")) { try { showCode((await api.post("/api/admin/code")).code); } catch (e) { fail(e); } } }));
 
-  clear(panel, h("div.masonry", schools, captains, students, deleted, community, usage, limits, contact, warm, code));
+  // official roundshares: the season's first date (fixed), its last date and the next season's first date
+  const seasonBox = h("section.section", h("h3", icon("award"), "Season"), h("div.bigspin", icon("spinner")));
+  const drawSeason = async () => {
+    let se;
+    try { se = (await api.get("/api/admin/official")).seasons.at(-1); } catch (e) { fail(e); return; }
+    const us = (iso) => { const [y, m, d] = iso.split("-"); return `${m}/${d}/${y}`; };
+    const put = async (body) => { try { await api.put("/api/admin/official", { start: se.start, ...body }); toast("Saved", "ok", 1000); drawSeason(); } catch (e) { fail(e); drawSeason(); } };
+    // the last date: any due date of the season before the next season's first date
+    const ends = [];
+    for (let d = new Date(se.start + "T12:00:00Z"); d.toISOString().slice(0, 10) < se.next; d.setUTCDate(d.getUTCDate() + 14)) ends.push(d.toISOString().slice(0, 10));
+    const end = dropdown(() => ends.map((d, i) => ({ key: d, label: `${us(d)} (#${i + 1})` })), se.end, (o) => put({ end: o.key }), "Last");
+    const next = h("input.box.mono", { type: "date", value: se.next, min: se.end, onchange: (e) => e.target.value && put({ next: e.target.value }) });
+    clear(seasonBox, h("h3", icon("award"), "Season"), h("table.grid.kvtable", h("tbody",
+      h("tr", h("td.soft", "First"), h("td.mono", us(se.start))),
+      h("tr", h("td.soft", "Last"), h("td", end)),
+      h("tr", h("td.soft", "Next"), h("td", next)))));
+  };
+  drawSeason();
+
+  clear(panel, h("div.masonry", schools, captains, students, deleted, community, usage, limits, contact, seasonBox, warm, code));
   void seg;
 }
 
