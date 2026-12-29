@@ -909,6 +909,8 @@ def put_admin_discord(request: Request, data: dict = Body(default={})):
         c["admin_person"] = p["id"]
         if p["discord"]:
             set_setting(db, "admin_discord", p["discord"])
+        discordbot.save_cfg(db, c)
+        threading.Thread(target=discordbot._quiet, args=(discordbot.set_admin, db, p["id"]), daemon=True).start()   # the "admin" role follows
     discordbot.save_cfg(db, c)
     return {"ok": True}
 
@@ -2256,7 +2258,9 @@ def leaderboard(request: Request, window: str = "week", scope: str = "all"):
         table[r["username"]][col] += r["n"]
     out = [{"username": u, "counts": c, "total": sum(c.values())} for u, c in table.items()]
     out.sort(key=lambda r: (-r["total"], r["username"]))
-    return {"rows": out, "columns": SUBJECTS + ["Other"]}
+    from .util import PT
+    return {"rows": out, "columns": SUBJECTS + ["Other"], "from": a.astimezone(PT).date().isoformat(),
+            "to": (b.astimezone(PT) - timedelta(days=1)).date().isoformat()}
 
 
 # ================================================================ school roster and people

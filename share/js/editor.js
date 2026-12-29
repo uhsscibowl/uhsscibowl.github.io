@@ -2697,7 +2697,7 @@ export class Editor {
   }
 }
 
-const fmtUS = (iso) => { const [y, m, d] = iso.split("-"); return `${m}/${d}/${y}`; };
+const fmtUS = (iso) => { const [y, m, d] = iso.split("-"); return `${+m}/${+d}/${y}`; };
 const checkState = (q) => (!q.check || q.check.stale ? "none" : { Verified: "verified", "Minor Issues": "minor", "Major Issues": "major" }[q.check.verdict] || "none");
 /** Whether a question passes the rail's filter (each kind of choice: any of those chosen; words: all of them). */
 function matchFilter(q, F) {

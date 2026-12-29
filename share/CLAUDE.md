@@ -107,16 +107,16 @@ share/
   `official.FIRST`); a season's last date is by default the latest due date on or before April 21, and the next season
   starts by default on Labor Day; the admin dashboard (Season) shows the first date and changes the other two
   (`/api/admin/official`, setting `official_seasons`). An official packet has a due date (any valid one, past ones too;
-  the next one by default; it changes nothing about access) and is named "School (detail) MM/DD/YYYY" (the award button
+  the next one by default; it changes nothing about access) and is named "School (detail) M/D/YYYY" (no leading zeros; the award button
   in the editor's topbar turns it on or off before publishing; then the name is the school, a detail box and a date
-  dropdown "01/04/2027 (#2)"; `PUT /api/packets/{id}/official`; renaming is refused). It is always published to every
+  dropdown "1/4/2027 (#2)"; `PUT /api/packets/{id}/official`; renaming is refused). It is always published to every
   school's captains (no choice), and never with a blank question or any error (`official.problems`: unfinished, missing
   or duplicate choices or items, invalid answers, visual bonuses without image or parts, toss-ups and bonuses not in
   pairs of one category; listed in the publish window, each opening its question). Cards and badges are green
   (`.pill.official`, `.card.official` with a green top); the PDF has a green "OFFICIAL #n" badge over the title and a
   green rule (`\PacketOfficial` in the class); the web version shows the badge. Official packets are not on the
   Published tab but on the **Official** tab (everyone sees every packet; only those who may open it get a link):
-  seasons newest first and their dates ("01/04/27 #2") as nested accordions, packets alphabetically ("Wayzata (B+C:1)")
+  seasons newest first and their dates ("1/4/27 #2", only dates with packets) as nested accordions, packets alphabetically ("Wayzata (B+C:1)")
   with their question count and a mark: released to your whole school (or your own school's); a captain's click
   releases it (whole school, or chosen groups and people, which doesn't fill the mark); a red pill on each accordion
   counts the unmarked (`/api/official`). The Published tab no longer has "Private".
@@ -346,12 +346,21 @@ the server's admin powers).
   (a captain's Discord username goes to `people.discord`), sets the nickname to the username and the roles verified,
   captain, the school's and the grade's ("9th", "unc"; made when first needed). Any change to a person (grade, school,
   captaincy, username, deletion) syncs them (the timing middleware, `PERSON_PATH`); a new school gets its role.
-* `/stats` (timeframe, count 1–25, category, school with suggestions; visible to everyone), `/token reset` (a new login
+* Every bot message is an embed (paragraphs on one line in Discord.md); people to ping go in the message's own text
+  beside it (mentions inside an embed never ping). The site's "admin" role (above "power") follows the admin chosen on
+  the dashboard (`discordbot.set_admin`); "power" is the first captains (moderators); "captain" is decorative.
+* `/scrim` (up to three schools and five people, `opens` in Pacific time, default now, `hours` default 48): a voice
+  channel only they can see and join, made when it opens and deleted when it closes, with a reminder a day in (`scrims`,
+  migration 0015; the `ticks` cron every 10 minutes).
+* `/stats` (timeframe or `from`/`to` dates, count 1–25, category, school with suggestions; the dates always in the title;
+  visible to everyone; the site's leaderboard shows its dates too), `/token reset` (a new login
   code, shown privately), `/invite @user [give_access]` in a packet channel (anyone may add someone who can see the
   packet; a captain may also give them view access).
+* Files for the owner to review (plans, lists) go in `share/docs/review/` (gitignored), not the Downloads folder.
 * Packet channels (`packet_channels`): the Discord button on the web version, published cards, the Official tab and the
   editor, and the PDF's "(discuss on Discord)" link next to the date (`#/discuss/<id>`), make the packet's channel
-  (named its slug, `exporter.packet_slug`; captains and linked editors see it; others join by asking) and open it.
+  (named its slug, `exporter.packet_slug`; captains and linked editors see it; others join by asking); the page stays and
+  a popup says "Created channel #… in PACKETS" with Open.
   Not linked yet: the server invite.
 * The evening cron (6 PM PT): two days before a due date a reminder pings the captains of every active school without
   an official packet for it (a bullet per school; it edits itself as schools publish and goes away when all have); the

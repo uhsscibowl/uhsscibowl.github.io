@@ -141,6 +141,18 @@ def evening():
         print(discordbot.evening(get_db()))
 
 
+# Every 10 minutes: scrim voice channels open, get their reminder, and are deleted on time.
+@app.function(**COMMON, cpu=0.125, memory=256, timeout=300, schedule=modal.Cron("*/10 * * * *", timezone="America/Los_Angeles"))
+def ticks():
+    boot()
+    from roundshare import discordbot
+    from roundshare.db import get_db
+    if discordbot.enabled():
+        db = get_db()
+        if db.one("SELECT 1 FROM scrims WHERE done = 0 LIMIT 1"):
+            discordbot.scrim_tick(db)
+
+
 # During the hours schools use the site (admin setting "warm_hours", Pacific time, e.g. "15-1"; empty turns it off),
 # one web container stays up, so the first visit of the day doesn't wait for a container to start (about 2 seconds).
 # A container kept up costs about 1.6 cents an hour of the Modal credit: 15-1 (3 PM to 1 AM) is about $5 a month.

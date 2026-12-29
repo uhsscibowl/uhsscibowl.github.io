@@ -225,7 +225,7 @@ export async function adminScreen(panel) {
   const drawSeason = async () => {
     let se;
     try { se = (await api.get("/api/admin/official")).seasons.at(-1); } catch (e) { fail(e); return; }
-    const us = (iso) => { const [y, m, d] = iso.split("-"); return `${m}/${d}/${y}`; };
+    const us = (iso) => { const [y, m, d] = iso.split("-"); return `${+m}/${+d}/${y}`; };
     const put = async (body) => { try { await api.put("/api/admin/official", { start: se.start, ...body }); toast("Saved", "ok", 1000); drawSeason(); } catch (e) { fail(e); drawSeason(); } };
     // the last date: any due date of the season before the next season's first date
     const ends = [];

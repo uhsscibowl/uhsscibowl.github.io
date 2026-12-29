@@ -858,7 +858,7 @@ def test_official(client):
     pid = c.post("/api/import/commit", json={"new_packet": {"name": "Round"}, "rows": rows}, headers=H(ca)).json()["packets"][0]
     assert c.put(f"/api/packets/{pid}/official", json={"date": "2026-12-22"}, headers=H(ca)).status_code == 400   # not a due date
     r = c.put(f"/api/packets/{pid}/official", json={"date": "2027-01-04", "detail": "A:1"}, headers=H(ca)).json()
-    assert r["name"] == "Alpha (A:1) 01/04/2027" and r["number"] == 2
+    assert r["name"] == "Alpha (A:1) 1/4/2027" and r["number"] == 2
     assert c.patch(f"/api/packets/{pid}", json={"name": "Other"}, headers=H(ca)).status_code == 409
     # strict: a duplicate choice or a blank question keeps it from being published
     bad = c.post("/api/import/commit", json={"new_packet": {"name": "Bad"}, "rows": rows[:1] + [{"q": {**rows[1]["q"], "options": ["x", "x", "z", "w"]}}]},
@@ -911,19 +911,24 @@ def test_discord_bot(client, monkeypatch):
     # the Verify button opens the popup; a join code and a wrong code are refused; a good one asks to confirm
     assert send({"type": 3, **user, "data": {"custom_id": "verify"}}).json()["type"] == 9
     modal = lambda v: {"type": 5, **user, "data": {"custom_id": "verify_modal", "components": [{"type": 1, "components": [{"custom_id": "code", "value": v}]}]}}
-    assert "join code" in send(modal("JOINABCDEF")).json()["data"]["content"]
-    assert "not recognized" in send(modal("wrongwrong")).json()["data"]["content"]
+    say = lambda r: r.json()["data"]["embeds"][0]["description"]   # every reply is an embed
+    assert "join code" in say(send(modal("JOINABCDEF")))
+    assert "not recognized" in say(send(modal("wrongwrong")))
     r = send(modal(code)).json()["data"]
-    assert "disco (Disco)" in r["content"]
+    assert "disco (Disco)" in r["embeds"][0]["description"]
     yes = r["components"][0]["components"][0]["custom_id"]
-    assert send({"type": 3, "member": {"user": {"id": "888"}}, "data": {"custom_id": yes}}).json()["data"]["content"] != discordbot.text("done", username="disco")   # someone else's button
+    assert "Welcome" not in say(send({"type": 3, "member": {"user": {"id": "888"}}, "data": {"custom_id": yes}}))   # someone else's button
     done = send({"type": 3, **user, "data": {"custom_id": yes}}).json()
-    assert done["type"] == 7 and "Welcome" in done["data"]["content"]
+    assert done["type"] == 7 and "Welcome" in done["data"]["embeds"][0]["description"]
+    assert "already verified" in say(send({"type": 3, **user, "data": {"custom_id": "verify"}}))   # no second time
     me = c.get("/api/me", headers=H(code)).json()
     assert me["discord_linked"] and get_db().one("SELECT discord FROM people WHERE username = 'disco'")["discord"] == "disco_dc"
     assert any(m == "PATCH" and "/members/777" in p and b.get("nick") == "disco" for m, p, b in calls)
     # /stats answers for everyone; the reminder lists schools without an official packet, pinging their captains
     st = send({"type": 2, **user, "data": {"name": "stats", "options": [{"name": "timeframe", "value": "all"}]}}).json()
     assert st["type"] == 4 and "flags" not in st["data"]
+    st = send({"type": 2, **user, "data": {"name": "stats", "options": [{"name": "from", "value": "12/1/26"}, {"name": "to", "value": "12/31/26"}]}}).json()
+    assert "12/1/26–12/31/26" in st["data"]["embeds"][0]["title"]
+    assert discordbot.parse_when("1/5/27 7:30pm").isoformat().startswith("2027-01-06T03:30")
     text_, users = discordbot.ping_text(get_db(), "2027-01-04")
     assert "**Disco** <@777>" in text_ and users == ["777"]

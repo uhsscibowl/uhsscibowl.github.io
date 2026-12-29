@@ -2,16 +2,21 @@
 // added; then Discord opens.  Not linked to Discord yet: the server's invite instead (verify there first).
 import { api } from "./api.js";
 import { state } from "./app.js";
-import { clear, fail, h, icon } from "./dom.js";
+import { clear, fail, h, icon, message } from "./dom.js";
 
-/** Opens the channel in a new tab (the tab opens at once, so the browser doesn't block it, and is pointed there). */
+/** Makes the channel (or adds you to it) and says where it is, with a link to open it in Discord (this tab stays). */
 export async function discuss(pid) {
-  const tab = window.open("about:blank", "_blank");
   try {
     const r = await api.post(`/api/packets/${pid}/discuss`);
-    const url = r.url || r.invite || state.me.discord_invite;
-    if (tab) tab.location.href = url; else location.href = url;
-  } catch (e) { tab?.close(); fail(e); }
+    if (r.need_link) {   // not verified on Discord yet: the server's invite
+      message("Discord", { extra: h("div.actions", h("a.btn.solid", { href: r.invite || state.me.discord_invite, target: "_blank", rel: "noopener" }, icon("discord"), " Join")) });
+      return;
+    }
+    const where = h("span", h("code", "#" + (r.name || "")), r.category ? [" in ", h("code", r.category)] : null);
+    message(r.created ? "Created channel" : "Channel", { extra: h("div.col",
+      h("p", where),
+      h("div.actions", h("a.btn.solid", { href: r.url, target: "_blank", rel: "noopener" }, icon("arrow-up-right-from-square"), " Open"))) });
+  } catch (e) { fail(e); }
 }
 
 /** #/discuss/<id>: the same, as a page (the PDF links here); it goes straight to Discord. */

@@ -20,7 +20,8 @@ from .util import ApiError, get_setting, iso, set_setting
 
 API = "https://discord.com/api/v10"
 SITE = "https://bowl.uhsscienceclub.org/share/"
-INVITE = "https://discord.gg/yWKDDFSM9n"
+INVITE = "https://discord.gg/aeyFYfXya2"
+PURPLE, GREEN = 0x674EA7, 0x2E7D4F
 VIEW, SEND, HISTORY = 1 << 10, 1 << 11, 1 << 16
 CHANGE_NICK = 1 << 26
 EPHEMERAL = 64
@@ -123,7 +124,7 @@ def sync_member(db, pid):
     m = rest("GET", f"/guilds/{c['guild']}/members/{p['discord_id']}", ok404=True)
     if not m:
         return   # not in the server (yet)
-    managed = set((c.get("roles") or {}).values())
+    managed = {v for k, v in (c.get("roles") or {}).items() if k not in ("admin", "power")}
     want = set()
     if not p["deleted_at"]:
         want.add(ensure_role(db, c, "verified", "verified"))
@@ -175,10 +176,18 @@ def verify_signature(body: bytes, sig: str, stamp: str):
         return False
 
 
-def reply(content=None, ephemeral=True, embeds=None, components=None, update=False, mentions=NO_PINGS):
-    d = {"allowed_mentions": mentions}
-    if content is not None:
-        d["content"] = content
+def card(text_, color=PURPLE, title=None):
+    e = {"description": text_, "color": color}
+    if title:
+        e["title"] = title
+    return e
+
+
+def reply(content=None, ephemeral=True, embeds=None, components=None, update=False, mentions=NO_PINGS, pings=None):
+    """Every message is an embed (it wraps and stands apart); people to ping go in the plain text beside it."""
+    d = {"allowed_mentions": mentions, "content": pings or ""}
+    if content is not None and embeds is None:
+        embeds = [card(content)]
     if embeds is not None:
         d["embeds"] = embeds
     if components is not None:
@@ -221,6 +230,8 @@ def handle(db, it, ip=None):
             return stats(db, {o["name"]: o.get("value") for o in data.get("options") or []})
         if name == "invite":
             return invite(db, it, uid, data)
+        if name == "scrim":
+            return scrim(db, it, uid, data)
         if name == "token":
             me = db.one("SELECT id FROM people WHERE discord_id = ? AND deleted_at IS NULL", uid)
             if not me:
@@ -234,8 +245,11 @@ def handle(db, it, ip=None):
     if t == 3:
         cid = data.get("custom_id", "")
         if cid == "verify":
+            linked = db.one("SELECT username FROM people WHERE discord_id = ? AND deleted_at IS NULL", uid)
+            if linked:
+                return reply(text("already", username=linked["username"]))
             return {"type": 9, "data": {"custom_id": "verify_modal", "title": text("verify_title"), "components": [row(
-                {"type": 4, "custom_id": "code", "label": text("verify_label"), "style": 1, "min_length": 8, "max_length": 12, "required": True})]}}
+                {"type": 4, "custom_id": "code", "label": text("verify_label"), "style": 1, "min_length": 10, "max_length": 10, "required": True})]}}
         if cid.startswith("vy:"):
             _, pid, sig = cid.split(":")
             if sig != _sign("vy", pid, uid):
@@ -296,13 +310,44 @@ def link(db, pid, uid, discord_username):
 
 
 # ------------------------------------------------------------------ /stats
+def us_date(d):
+    """1/4/27 (no leading zeros)."""
+    return f"{d.month}/{d.day}/{str(d.year)[2:]}"
+
+
+def parse_day(v):
+    """A date typed in a command: 1/4/27, 1/4/2027, 1/4 (this year) or 2027-01-04."""
+    from datetime import date
+    v = str(v or "").strip()
+    m = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", v)
+    if m:
+        return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    m = re.fullmatch(r"(\d{1,2})/(\d{1,2})(?:/(\d{2}|\d{4}))?", v)
+    if m:
+        y = int(m.group(3) or datetime.now().year)
+        return date(y + 2000 if y < 100 else y, int(m.group(1)), int(m.group(2)))
+    raise ValueError(v)
+
+
 def stats(db, o):
-    from .util import SUBJECTS, window_bounds
+    """Top writers in a timeframe (or between two dates), optionally one category or school; the dates always shown."""
+    from .util import PT, SUBJECTS, window_bounds
     tf = o.get("timeframe") or "week"
     n = max(1, min(25, int(o.get("count") or 10)))
     where, args = ["a.deleted_at IS NULL", "q.deleted_at IS NULL", "q.stem != ''"], []
-    if tf in ("week", "month", "season"):
-        a, b = window_bounds({"season": "year"}.get(tf, tf))
+    a = b = None
+    try:
+        if o.get("from") or o.get("to"):
+            d1 = parse_day(o["from"]) if o.get("from") else parse_day("2026-09-01")
+            d2 = parse_day(o["to"]) if o.get("to") else datetime.now(PT).date()
+            a = datetime(d1.year, d1.month, d1.day, tzinfo=PT)
+            b = datetime(d2.year, d2.month, d2.day, tzinfo=PT) + timedelta(days=1)
+            tf = "dates"
+        elif tf in ("week", "month", "season"):
+            a, b = window_bounds({"season": "year"}.get(tf, tf))
+    except ValueError:
+        return reply(text("bad_dates"))
+    if a:
         where += ["q.first_edited_at >= ?", "q.first_edited_at < ?"]
         args += [iso(a), iso(b)]
     if o.get("category") in SUBJECTS:
@@ -314,13 +359,122 @@ def stats(db, o):
     rows = db.all("SELECT a.username, s.name AS school, COUNT(*) AS n FROM questions q JOIN people a ON a.id = q.author_id "
                   "LEFT JOIN schools s ON s.id = a.school_id WHERE " + " AND ".join(where) +
                   " GROUP BY a.id ORDER BY n DESC, a.username LIMIT ?", *args, n)
-    label = {"week": "this week", "month": "this month", "season": "this season", "all": "all time"}.get(tf, tf)
-    title = text("stats_title", timeframe=label) + (f" · {o['category']}" if o.get("category") else "") + (f" · {o['school']}" if o.get("school") else "")
+    label = {"week": "this week", "month": "this month", "season": "this season", "all": "all time", "dates": "dates"}.get(tf, tf)
+    span = f"{us_date(a.astimezone(PT))}–{us_date((b - timedelta(days=1)).astimezone(PT))}" if a else None
+    title = text("stats_title", timeframe=label if tf != "dates" else span) + (f" ({span})" if span and tf != "dates" else "") + \
+        (f" · {o['category']}" if o.get("category") else "") + (f" · {o['school']}" if o.get("school") else "")
     if not rows:
-        return reply(ephemeral=False, embeds=[{"title": title, "description": text("stats_empty"), "color": 0x674EA7}])
+        return reply(ephemeral=False, embeds=[card(text("stats_empty"), PURPLE, title)])
     lines = [f"**{i + 1}.** {r['username']}" + (f" ({r['school']})" if r["school"] else "") + f" · {r['n']}" for i, r in enumerate(rows)]
-    return reply(ephemeral=False, embeds=[{"title": title, "description": "\n".join(lines), "color": 0x674EA7,
-                                           "footer": {"text": text("stats_footer")}}])
+    e = card("\n".join(lines), PURPLE, title)
+    e["footer"] = {"text": text("stats_footer")}
+    return reply(ephemeral=False, embeds=[e])
+
+
+# ------------------------------------------------------------------ /scrim: temporary voice channels
+def scrim(db, it, uid, data):
+    """A voice channel for a scrimmage: only the chosen schools and people (and whoever asked) can join; it opens at a
+    time (now by default) and is deleted after some hours (48 by default; a reminder after 24)."""
+    from .util import PT
+    c = cfg(db)
+    me = db.one("SELECT username FROM people WHERE discord_id = ? AND deleted_at IS NULL", uid)
+    if not me:
+        return reply(text("not_verified", verify=f"<#{(c.get('channels') or {}).get('verify', '')}>"))
+    o = {x["name"]: x.get("value") for x in data.get("options") or []}
+    schools = [str(o[k]) for k in ("school", "school2", "school3") if o.get(k)]
+    users = [str(o[k]) for k in ("user", "user2", "user3", "user4", "user5") if o.get(k)]
+    hours = max(1, min(168, int(o.get("hours") or 48)))
+    try:
+        opens = parse_when(o.get("opens")) if o.get("opens") else datetime.now(timezone.utc)
+    except ValueError:
+        return reply(text("bad_time"))
+    roles = []
+    for name in schools:
+        sc = db.one("SELECT id, name FROM schools WHERE lower(name) = ? AND active = 1", name.lower())
+        if not sc:
+            return reply(text("bad_school", school=name))
+        roles.append(ensure_role(db, c, f"school:{sc['id']}", sc["name"]))
+        c = cfg(db)
+    closes = opens + timedelta(hours=hours)
+    sid = db.run("INSERT INTO scrims (created_by, name, roles, users, opens_at, closes_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                 uid, "scrim-" + "-".join([me["username"]] + [re.sub(r"[^a-z0-9]+", "-", x.lower()) for x in schools])[:90],
+                 json.dumps(roles), json.dumps(sorted(set(users + [uid]))), iso(opens), iso(closes), iso()).rowid
+    if opens <= datetime.now(timezone.utc) + timedelta(minutes=1):
+        open_scrim(db, sid)
+    who = " ".join([f"<@&{r}>" for r in roles] + [f"<@{u}>" for u in users])
+    return reply(text("scrim_made", opens=ts(opens, "F"), closes=ts(closes, "F"), who=who or "–"), ephemeral=False,
+                 mentions={"users": users, "roles": roles}, pings=who or None)
+
+
+def parse_when(v):
+    """A time typed in /scrim, Pacific: "7pm", "7:30 PM", "1/5 7pm", "1/5/27 19:30", "2027-01-05 19:30"."""
+    from .util import PT
+    v = str(v).strip().lower().replace(".", "")
+    m = re.fullmatch(r"(?:(\d{1,2}/\d{1,2}(?:/\d{2,4})?|\d{4}-\d{1,2}-\d{1,2})\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?", v)
+    if not m:
+        raise ValueError(v)
+    day = parse_day(m.group(1)) if m.group(1) else datetime.now(PT).date()
+    h, mi = int(m.group(2)), int(m.group(3) or 0)
+    if m.group(4) == "pm" and h < 12:
+        h += 12
+    if m.group(4) == "am" and h == 12:
+        h = 0
+    if h > 23 or mi > 59:
+        raise ValueError(v)
+    return datetime(day.year, day.month, day.day, h, mi, tzinfo=PT).astimezone(timezone.utc)
+
+
+def open_scrim(db, sid):
+    c = cfg(db)
+    r = db.one("SELECT * FROM scrims WHERE id = ?", sid)
+    CONNECT, SPEAK = 1 << 20, 1 << 21
+    allow = str(VIEW | CONNECT | SPEAK | SEND | HISTORY)
+    over = [{"id": c["guild"], "type": 0, "deny": str(VIEW)}, {"id": os.environ["DISCORD_APP_ID"], "type": 1, "allow": allow}]
+    over += [{"id": x, "type": 0, "allow": allow} for x in json.loads(r["roles"])]
+    over += [{"id": x, "type": 1, "allow": allow} for x in json.loads(r["users"])]
+    body = {"name": r["name"], "type": 2, "permission_overwrites": over}
+    if (c.get("categories") or {}).get("voice"):
+        body["parent_id"] = c["categories"]["voice"]
+    ch = rest("POST", f"/guilds/{c['guild']}/channels", body, "Scrim")
+    db.run("UPDATE scrims SET channel_id = ? WHERE id = ?", ch["id"], sid)
+    rest("POST", f"/channels/{ch['id']}/messages", {"embeds": [card(text("scrim_open", closes=ts(datetime.fromisoformat(r["closes_at"].replace("Z", "+00:00")), "F")))],
+                                                    "allowed_mentions": NO_PINGS})
+
+
+def scrim_tick(db):
+    """Every 10 minutes: open scrims whose time has come, remind a day after opening, delete closed ones."""
+    now = datetime.now(timezone.utc)
+    when = lambda x: datetime.fromisoformat(x.replace("Z", "+00:00"))
+    for r in db.all("SELECT * FROM scrims WHERE done = 0"):
+        try:
+            if not r["channel_id"]:
+                if when(r["opens_at"]) <= now + timedelta(minutes=5):
+                    open_scrim(db, r["id"])
+                continue
+            if when(r["closes_at"]) <= now:
+                rest("DELETE", f"/channels/{r['channel_id']}", ok404=True)
+                db.run("UPDATE scrims SET done = 1 WHERE id = ?", r["id"])
+            elif not r["reminded"] and when(r["closes_at"]) - when(r["opens_at"]) > timedelta(hours=24) and now - when(r["opens_at"]) >= timedelta(hours=24):
+                rest("POST", f"/channels/{r['channel_id']}/messages", {"embeds": [card(text("scrim_reminder", closes=ts(when(r["closes_at"]))))],
+                                                                       "allowed_mentions": NO_PINGS})
+                db.run("UPDATE scrims SET reminded = 1 WHERE id = ?", r["id"])
+        except ApiError as e:
+            print("scrim", r["id"], e.detail)
+
+
+# ------------------------------------------------------------------ the admin role
+def set_admin(db, pid):
+    """The admin dashboard's admin: the only member with the server's "admin" role."""
+    c = cfg(db)
+    role = (c.get("roles") or {}).get("admin")
+    if not c.get("guild") or not role:
+        return
+    p = db.one("SELECT discord_id FROM people WHERE id = ?", pid)
+    for m in rest("GET", f"/guilds/{c['guild']}/members?limit=1000"):
+        if role in m["roles"] and (not p or m["user"]["id"] != p["discord_id"]):
+            rest("DELETE", f"/guilds/{c['guild']}/members/{m['user']['id']}/roles/{role}", reason="Admin changed")
+    if p and p.get("discord_id"):
+        rest("PUT", f"/guilds/{c['guild']}/members/{p['discord_id']}/roles/{role}", reason="Admin changed")
 
 
 # ------------------------------------------------------------------ packet channels
@@ -360,11 +514,15 @@ def discuss(db, perms, p, me):
         ch = rest("POST", f"/guilds/{g}/channels", body, "Packet discussion")
         cid = ch["id"]
         db.run("INSERT OR REPLACE INTO packet_channels (packet_id, channel_id, created_at) VALUES (?, ?, ?)", p["id"], cid, iso())
-        rest("POST", f"/channels/{cid}/messages", {"content": text("channel_welcome", packet=p["name"], school=p["school_name"],
-                                                                     link=packet_link(p["id"])), "allowed_mentions": NO_PINGS})
+        rest("POST", f"/channels/{cid}/messages", {"embeds": [card(text("channel_welcome", packet=p["name"], school=p["school_name"],
+                                                                                link=packet_link(p["id"])))], "allowed_mentions": NO_PINGS})
     else:
         rest("PUT", f"/channels/{cid}/permissions/{me.p['discord_id']}", {"type": 1, "allow": str(VIEW | SEND | HISTORY)}, "Joined discussion")
-    return {"url": channel_url(c, cid), "channel": cid}
+    cat = None
+    if (c.get("categories") or {}).get("packets"):
+        cat = (rest("GET", f"/channels/{c['categories']['packets']}", ok404=True) or {}).get("name")
+    ch = rest("GET", f"/channels/{cid}", ok404=True) or {}
+    return {"url": channel_url(c, cid), "channel": cid, "name": ch.get("name"), "category": cat, "created": not row_}
 
 
 def editors_linked(db, perms, p):
@@ -413,7 +571,7 @@ def invite(db, it, uid, data):
         db.run("INSERT INTO packet_audience (packet_id, school_id, person_id, group_id) VALUES (?, NULL, ?, NULL)", ch["packet_id"], person["id"])
         gave = True
     rest("PUT", f"/channels/{it['channel_id']}/permissions/{target}", {"type": 1, "allow": str(VIEW | SEND | HISTORY)}, "Invited")
-    return reply(text("invite_done_access" if gave else "invite_done", user=mention), ephemeral=False, mentions={"users": [target]})
+    return reply(text("invite_done_access" if gave else "invite_done", user=mention), ephemeral=False, mentions={"users": [target]}, pings=mention)
 
 
 # ------------------------------------------------------------------ reminders and housekeeping (the evening cron)
@@ -433,8 +591,13 @@ def ping_text(db, d):
         caps = db.all("SELECT discord_id FROM people WHERE school_id = ? AND role = 'captain' AND deleted_at IS NULL AND discord_id IS NOT NULL", s["id"])
         users += [c["discord_id"] for c in caps]
         lines.append(f"- **{s['name']}** " + " ".join(f"<@{c['discord_id']}>" for c in caps))
-    due = datetime.fromisoformat(d + "T23:59:00-08:00")
+    due = datetime.fromisoformat(d + "T23:59:00-08:00")   # 11:59 PM Pacific (standard time all season)
     return text("ping", number=official.number(db, d), when=ts(due, "F"), list="\n".join(lines)), users
+
+
+def ping_body(content, users):
+    """The reminder: an embed, with the captains to ping in the message's own text (mentions in an embed never ping)."""
+    return {"content": " ".join(f"<@{u}>" for u in users), "embeds": [card(content, GREEN)], "allowed_mentions": {"users": users[:100]}}
 
 
 def post_ping(db, d):
@@ -445,7 +608,7 @@ def post_ping(db, d):
     content, users = ping_text(db, d)
     if not content:
         return
-    m = rest("POST", f"/channels/{ch}/messages", {"content": content, "allowed_mentions": {"users": users[:100]}})
+    m = rest("POST", f"/channels/{ch}/messages", ping_body(content, users))
     c.setdefault("pings", {})[d] = m["id"]
     save_cfg(db, c)
 
@@ -459,7 +622,7 @@ def refresh_ping(db, d=None):
             continue
         content, users = ping_text(db, date_)
         if content:
-            rest("PATCH", f"/channels/{ch}/messages/{mid}", {"content": content, "allowed_mentions": {"users": users[:100]}})
+            rest("PATCH", f"/channels/{ch}/messages/{mid}", ping_body(content, users))
         else:
             rest("DELETE", f"/channels/{ch}/messages/{mid}", ok404=True)
             c["pings"].pop(date_, None)
@@ -480,7 +643,7 @@ def post_summary(db, d):
     lines = [("✅" if r["n"] else "❌") + f" **{r['name']}**" + (f" ({r['n']})" if r["n"] else "") for r in schools_missing(db, d)]
     y, m, dd = d.split("-")
     rest("POST", f"/channels/{ch}/messages", {"embeds": [{
-        "title": text("summary_title", number=official.number(db, d), date=f"{m}/{dd}/{y[2:]}"), "description": "\n".join(lines) or "–",
+        "title": text("summary_title", number=official.number(db, d), date=f"{int(m)}/{int(dd)}/{y[2:]}"), "description": "\n".join(lines) or "–",
         "color": 0x2E7D4F, "footer": {"text": text("summary_footer", link=SITE + "#/packets")}, "url": SITE + "#/packets"}],
         "allowed_mentions": NO_PINGS})
 
@@ -528,7 +691,7 @@ def tidy(db, today):
                 db.run("DELETE FROM packet_channels WHERE packet_id = ?", r["packet_id"])
                 n += 1
             elif not r.get("season_warned"):
-                rest("POST", f"/channels/{r['channel_id']}/messages", {"content": text("season_warning", when=ts(gone, "F")), "allowed_mentions": NO_PINGS})
+                rest("POST", f"/channels/{r['channel_id']}/messages", {"embeds": [card(text("season_warning", when=ts(gone, "F")))], "allowed_mentions": NO_PINGS})
                 db.run("UPDATE packet_channels SET season_warned = 1 WHERE packet_id = ?", r["packet_id"])
             continue
         if r.get("warned_msg"):
@@ -539,7 +702,7 @@ def tidy(db, today):
                 db.run("DELETE FROM packet_channels WHERE packet_id = ?", r["packet_id"])
                 n += 1
         elif now - last >= timedelta(days=30):
-            m = rest("POST", f"/channels/{r['channel_id']}/messages", {"content": text("idle_warning", when=ts(now + timedelta(days=30), "F")),
+            m = rest("POST", f"/channels/{r['channel_id']}/messages", {"embeds": [card(text("idle_warning", when=ts(now + timedelta(days=30), "F")))],
                                                                          "allowed_mentions": NO_PINGS})
             db.run("UPDATE packet_channels SET warned_msg = ?, warned_at = ? WHERE packet_id = ?", m["id"], iso(), r["packet_id"])
     return f"{n} channels deleted"
@@ -565,7 +728,8 @@ def alert(db, what):
             return
         who = admin_name(db)
         ids = re.findall(r"<@(\d+)>", who)
-        rest("POST", f"/channels/{ch}/messages", {"content": text("error_alert", admin=who, what=what[:1500]), "allowed_mentions": {"users": ids}})
+        rest("POST", f"/channels/{ch}/messages", {"content": who if ids else "", "embeds": [card(text("error_alert", what=what[:1500]), 0xB42318)],
+                                                  "allowed_mentions": {"users": ids}})
     threading.Thread(target=_quiet, args=(lambda: go(),), daemon=True).start()
 
 
@@ -577,10 +741,23 @@ COMMANDS = [
         {"type": 4, "name": "count", "description": "How many people (1-25)", "min_value": 1, "max_value": 25},
         {"type": 3, "name": "category", "description": "Only this category", "choices": [{"name": s, "value": s} for s in
                                                                                          ["Biology", "Chemistry", "Earth and Space", "Physics", "Mathematics", "Energy"]]},
-        {"type": 3, "name": "school", "description": "Only this school", "autocomplete": True}]},
+        {"type": 3, "name": "school", "description": "Only this school", "autocomplete": True},
+        {"type": 3, "name": "from", "description": "From this date (e.g., 1/4/27)"},
+        {"type": 3, "name": "to", "description": "Through this date (e.g., 1/18/27)"}]},
+    {"name": "scrim", "description": "A temporary voice channel for a scrimmage", "options": [
+        {"type": 3, "name": "school", "description": "A school that can join", "autocomplete": True},
+        {"type": 3, "name": "school2", "description": "Another school", "autocomplete": True},
+        {"type": 3, "name": "school3", "description": "Another school", "autocomplete": True},
+        {"type": 6, "name": "user", "description": "Someone who can join"},
+        {"type": 6, "name": "user2", "description": "Someone else"},
+        {"type": 6, "name": "user3", "description": "Someone else"},
+        {"type": 6, "name": "user4", "description": "Someone else"},
+        {"type": 6, "name": "user5", "description": "Someone else"},
+        {"type": 3, "name": "opens", "description": "When it opens, Pacific (e.g., 7pm or 1/5 7:30pm); default now"},
+        {"type": 4, "name": "hours", "description": "How long before it is deleted (default 48)", "min_value": 1, "max_value": 168}]},
     {"name": "invite", "description": "Add someone to this packet's discussion channel", "options": [
         {"type": 6, "name": "user", "description": "Who", "required": True},
-        {"type": 5, "name": "give_access", "description": "Captains: also give view access to the published packet"}]},
+        {"type": 5, "name": "give_access", "description": "Captains can also give view access to the published packet"}]},
     {"name": "token", "description": "Your Roundshare login code", "options": [
         {"type": 1, "name": "reset", "description": "Get a new login code (the old one stops working)"}]},
 ]
@@ -593,7 +770,7 @@ def register_commands(guild):
 
 def post_verify_message(db):
     c = cfg(db)
-    m = rest("POST", f"/channels/{c['channels']['verify']}/messages", {"content": text("verify_message"),
+    m = rest("POST", f"/channels/{c['channels']['verify']}/messages", {"embeds": [card(text("verify_message"))],
                                                                       "components": [row(button(text("verify_button"), "verify", 3))],
                                                                       "allowed_mentions": NO_PINGS})
     c["verify_msg"] = m["id"]

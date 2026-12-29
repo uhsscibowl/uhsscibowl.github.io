@@ -189,7 +189,7 @@ async function officialView(box, redraw) {
   let r;
   try { r = await api.get("/api/official"); } catch (e) { clear(box); fail(e); return; }
   const today = new Date().toISOString().slice(0, 10);
-  const us = (iso) => { const [y, m, d] = iso.split("-"); return `${m}/${d}/${y.slice(2)}`; };
+  const us = (iso) => { const [y, m, d] = iso.split("-"); return `${+m}/${+d}/${y.slice(2)}`; };
   const seasonName = (start) => { const [y, m] = start.split("-").map(Number); const a = m >= 7 ? y : y - 1; return `${a}–${String(a + 1).slice(2)}`; };
   const left = (ps) => ps.filter((p) => !p.released).length;
   const redPill = (n) => (n ? h("span.pill.sm.bad", { title: `${n} unreleased` }, String(n)) : null);
@@ -208,9 +208,9 @@ async function officialView(box, redraw) {
     const all = se.dates.flatMap((d) => d.packets);
     return h("details.oseason", { open: si === 0 },
       h("summary", h("b", seasonName(se.start)), redPill(left(all))),
-      se.dates.filter((d) => d.packets.length || d.date === r.next).map((d) => h("details.odate", { open: d.packets.length > 0 && (d.date <= r.next || d.date <= today) && si === 0 },
+      se.dates.filter((d) => d.packets.length).map((d) => h("details.odate", { open: d.packets.length > 0 && (d.date <= r.next || d.date <= today) && si === 0 },
         h("summary", h("span", us(d.date)), h("span.soft", ` #${d.number}`), redPill(left(d.packets))),
-        d.packets.length ? h("table.otable", h("tbody", d.packets.map(row))) : h("p.soft.sm", "–"))));
+        h("table.otable", h("tbody", d.packets.map(row))))));
   });
   clear(box, seasons);
 }

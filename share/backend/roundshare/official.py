@@ -80,7 +80,8 @@ def next_date(db, today=None):
 
 
 def label(d):
-    return _d(d).strftime("%m/%d/%Y")
+    d = _d(d)
+    return f"{d.month}/{d.day}/{d.year}"   # no leading zeros: 1/4/2027
 
 
 def name(school, detail, d):

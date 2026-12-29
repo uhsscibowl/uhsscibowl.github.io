@@ -7,6 +7,8 @@ import { SHORT } from "./text.js";
 export async function leaderboardScreen(panel) {
   let win = sessionStorage.getItem("share.lbw") || "week", scope = sessionStorage.getItem("share.lbs") || "all";
   const table = h("div");
+  const span = h("span.soft.sm");   // which dates "Week" means now
+  const us = (iso) => { const [y, m, d] = iso.split("-"); return `${+m}/${+d}/${y.slice(2)}`; };
   // click a column to sort by it (again to reverse); the total is the default
   let by = "total", desc = true, r = null;
   const value = (row, k) => (k === "total" ? row.total : k === "username" ? row.username : row.counts[k] || 0);
@@ -29,10 +31,11 @@ export async function leaderboardScreen(panel) {
   const draw = async () => {
     sessionStorage.setItem("share.lbw", win); sessionStorage.setItem("share.lbs", scope);
     r = await api.get(`/api/leaderboard?window=${win}&scope=${scope}`);
+    span.textContent = r.from ? `${us(r.from)}–${us(r.to)}` : "";
     render();
   };
   clear(panel, h("div.toolbar",
-    seg([{ value: "week", label: "Week" }, { value: "month", label: "Month" }, { value: "year", label: "Year" }], win, (v) => { win = v; draw(); }),
+    seg([{ value: "week", label: "Week" }, { value: "month", label: "Month" }, { value: "year", label: "Year" }], win, (v) => { win = v; draw(); }), span,
     state.me.person.school_id ? seg([{ value: "all", icon: "globe", label: "All" }, { value: "school", icon: "school", label: state.me.person.school_name }], scope,
       (v) => { scope = v; draw(); }) : null),
   table);
