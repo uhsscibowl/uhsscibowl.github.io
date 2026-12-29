@@ -15,6 +15,7 @@ export async function readerScreen(panel, [id]) {
     title: p.name, school: p.school_name, level: p.level, difficulty: p.difficulty, tags: p.tags, date: p.first_published_at || p.published_at,
     contacts: p.contacts, questions: p.questions.filter((q) => q.stem.trim() || q.kind === "VISUAL"), settings: { ...DEFAULTS, ...(p.pdf_settings || {}) },
     link: readLink(p.id),
+    discuss: p.id,
     pdf: async () => { const { blob, name } = await fetchFile("/api/export", { packet_ids: [p.id], format: "pdf" }); download(blob, name); },
     exporter: async () => (await import("./exportdlg.js")).exportDialog([p], false, { published: true }),
     details: (q) => [["ID", q.id], ["Category", q.subject], ["Subcategory", q.subcategory], ["Author", q.author?.name],
@@ -97,6 +98,7 @@ export function renderPacket(panel, o) {
         o.link ? btn("btn icon", "link", null, "Copy link", () => copyText(o.link)) : null,
         pdfBtn,
         o.exporter ? btn("btn icon", "download", null, "Export", () => o.exporter()) : null,
+        o.discuss ? h("button.btn.icon", { type: "button", title: "Discord", onclick: async () => (await import("./discord.js")).discuss(o.discuss) }, icon("discord")) : null,
         o.account || null)),
     list));
   draw();

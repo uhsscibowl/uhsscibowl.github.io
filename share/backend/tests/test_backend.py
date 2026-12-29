@@ -471,8 +471,9 @@ def test_pdf_compile_one_packet(tmp_path):
     # the answer key at the end of the packet
     assert exporter.compile_pdfs(db, [pkt], exporter.clean_settings({"answers": "end"}))[1][:4] == b"%PDF"
     # an official packet: the green badge with its roundshare number (also in greyscale)
-    off = {**pkt, "official": 1, "official_date": "2027-01-04"}
-    assert exporter.compile_pdfs(db, [off], exporter.clean_settings({}))[1][:4] == b"%PDF"
+    off = {**pkt, "official": 1, "official_date": "2027-01-04", "published_at": "2026-12-22T10:00:00.000000Z",
+           "first_published_at": "2026-12-22T10:00:00.000000Z"}   # published: the "(discuss on Discord)" link too
+    assert exporter.compile_pdfs(db, [off], exporter.clean_settings({"date": True}))[1][:4] == b"%PDF"
     assert exporter.compile_pdfs(db, [off], exporter.clean_settings({"greyscale": True}))[1][:4] == b"%PDF"
 
 
@@ -880,3 +881,49 @@ def test_official(client):
     assert c.put("/api/admin/official", json={"start": "2026-12-21", "end": "2027-04-13"}, headers=H(c.admin)).status_code == 400
     s0 = c.put("/api/admin/official", json={"start": "2026-12-21", "end": "2027-05-10"}, headers=H(c.admin)).json()["seasons"][0]
     assert s0["end"] == "2027-05-10" and s0["dates"][-1] == "2027-05-10"
+
+
+def test_discord_bot(client, monkeypatch):
+    import json as _json
+    from nacl.signing import SigningKey
+    from roundshare import discordbot
+    c = client
+    sk = SigningKey.generate()
+    monkeypatch.setenv("DISCORD_PUBLIC_KEY", sk.verify_key.encode().hex())
+    monkeypatch.setenv("DISCORD_BOT_TOKEN", "x")
+    calls = []
+    monkeypatch.setattr(discordbot, "rest", lambda m, path, body=None, reason=None, ok404=False: calls.append((m, path, body)) or
+                        ({"id": "555", "roles": []} if m in ("GET", "POST") else None))
+
+    def send(obj):
+        raw = _json.dumps(obj).encode()
+        stamp = "1700000000"
+        sig = sk.sign(stamp.encode() + raw).signature.hex()
+        return c.post("/api/discord/interactions", content=raw, headers={"x-signature-ed25519": sig, "x-signature-timestamp": stamp,
+                                                                         "content-type": "application/json"})
+    assert c.post("/api/discord/interactions", content=b"{}", headers={"x-signature-ed25519": "00", "x-signature-timestamp": "1"}).status_code == 401
+    assert send({"type": 1}).json() == {"type": 1}
+    sid = c.post("/api/admin/schools", json={"name": "Disco"}, headers=H(c.admin)).json()["id"]
+    code = c.post("/api/admin/captains", json={"school_id": sid, "username": "disco"}, headers=H(c.admin)).json()["code"]   # no Discord name needed
+    from roundshare.db import get_db
+    discordbot.save_cfg(get_db(), {"guild": "1", "channels": {"verify": "2", "roundshare": "3"}, "roles": {}})
+    user = {"member": {"user": {"id": "777", "username": "disco_dc"}}}
+    # the Verify button opens the popup; a join code and a wrong code are refused; a good one asks to confirm
+    assert send({"type": 3, **user, "data": {"custom_id": "verify"}}).json()["type"] == 9
+    modal = lambda v: {"type": 5, **user, "data": {"custom_id": "verify_modal", "components": [{"type": 1, "components": [{"custom_id": "code", "value": v}]}]}}
+    assert "join code" in send(modal("JOINABCDEF")).json()["data"]["content"]
+    assert "not recognized" in send(modal("wrongwrong")).json()["data"]["content"]
+    r = send(modal(code)).json()["data"]
+    assert "disco (Disco)" in r["content"]
+    yes = r["components"][0]["components"][0]["custom_id"]
+    assert send({"type": 3, "member": {"user": {"id": "888"}}, "data": {"custom_id": yes}}).json()["data"]["content"] != discordbot.text("done", username="disco")   # someone else's button
+    done = send({"type": 3, **user, "data": {"custom_id": yes}}).json()
+    assert done["type"] == 7 and "Welcome" in done["data"]["content"]
+    me = c.get("/api/me", headers=H(code)).json()
+    assert me["discord_linked"] and get_db().one("SELECT discord FROM people WHERE username = 'disco'")["discord"] == "disco_dc"
+    assert any(m == "PATCH" and "/members/777" in p and b.get("nick") == "disco" for m, p, b in calls)
+    # /stats answers for everyone; the reminder lists schools without an official packet, pinging their captains
+    st = send({"type": 2, **user, "data": {"name": "stats", "options": [{"name": "timeframe", "value": "all"}]}}).json()
+    assert st["type"] == 4 and "flags" not in st["data"]
+    text_, users = discordbot.ping_text(get_db(), "2027-01-04")
+    assert "**Disco** <@777>" in text_ and users == ["777"]

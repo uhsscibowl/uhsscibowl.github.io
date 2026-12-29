@@ -813,3 +813,4 @@ button.omark { cursor: pointer; }
 .omark.on { color: var(--green); }
 .omark.partial { color: var(--amber); }
 .rd-top .pill.official { margin-bottom: 4px; }
+.omark.dc { color: var(--blue); cursor: pointer; }

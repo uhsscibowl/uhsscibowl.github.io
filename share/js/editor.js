@@ -221,6 +221,7 @@ export class Editor {
       p.published_at && state.me.person?.role === "captain" && state.me.person.school_id && state.me.person.school_id !== p.school_id
         ? btn("btn icon" + ((p.released || []).length ? " purple" : ""), "share-from-square", null, "Release", () => this.releaseDialog()) : null,
       p.published_at ? btn("btn icon", "link", null, "Copy link", async () => copyText((await import("./reader.js")).readLink(p.id))) : null,
+      p.published_at && !this.demo ? h("button.btn.icon", { type: "button", title: "Discord", onclick: async () => (await import("./discord.js")).discuss(p.id) }, icon("discord")) : null,
       p.published_at && p.contacts.length ? h("span.pill.sm", { title: "Discord" }, icon("discord"), p.contacts.join(", ")) : null,
       review,
       review ? btn("btn icon", "paste", null, "Import feedback", () => this.importFeedback()) : null,

@@ -14,7 +14,7 @@ HERE = Path(__file__).resolve().parent
 DOCS = HERE.parent / "docs"
 APP_NAME = "roundshare"
 
-PIP = ["fastapi[standard]==0.115.*", "httpx==0.28.*", "pillow==11.*", "pytest==8.*"]
+PIP = ["fastapi[standard]==0.115.*", "httpx==0.28.*", "pillow==11.*", "pytest==8.*", "pynacl==1.5.*"]
 TEX = ["texlive-latex-base", "texlive-latex-recommended", "texlive-latex-extra", "texlive-fonts-recommended",
        "texlive-fonts-extra", "texlive-science", "texlive-pictures", "texlive-plain-generic", "latexmk", "qpdf",
        "lmodern", "cm-super"]
@@ -27,6 +27,7 @@ def with_code(img):
             .add_local_file(HERE / "ScienceBowl.py", "/root/ScienceBowl.py")
             .add_local_file(HERE / "ScienceBowl.cls", "/root/ScienceBowl.cls")
             .add_local_file(DOCS / "Subcategories.json", "/root/docs/Subcategories.json")
+            .add_local_file(DOCS / "Discord.md", "/root/docs/Discord.md")
             .add_local_file(HERE / "app.py", "/root/app.py"))   # so ci.py, manage.py and diag.py import it remotely
 
 
@@ -40,7 +41,8 @@ volume = modal.Volume.from_name("roundshare-data", create_if_missing=True)
 state = modal.Dict.from_name("roundshare-state", create_if_missing=True)
 secret = modal.Secret.from_name("roundshare")
 pepper = modal.Secret.from_name("roundshare-pepper")   # separate, so it can be rotated alone
-COMMON = dict(volumes={"/data": volume}, secrets=[secret, pepper])
+discord = modal.Secret.from_name("roundshare-discord")   # the Discord bot: DISCORD_APP_ID, DISCORD_PUBLIC_KEY, DISCORD_BOT_TOKEN
+COMMON = dict(volumes={"/data": volume}, secrets=[secret, pepper, discord])
 # The AI jobs start from a memory snapshot with the backend already imported (a faster cold start), and stay warm two
 # minutes after each run, so a second check or import in a row starts at once.
 JOB = dict(enable_memory_snapshot=True, scaledown_window=120)
@@ -126,6 +128,17 @@ def nightly():
     from roundshare import maintenance
     from roundshare.db import get_db
     print(maintenance.nightly(get_db()))
+
+
+# 6 PM Pacific every day: Discord reminders (two days before a roundshare is due), the summary (the day after), and
+# tidying packet discussion channels.
+@app.function(**COMMON, cpu=0.125, memory=256, timeout=900, schedule=modal.Cron("0 18 * * *", timezone="America/Los_Angeles"))
+def evening():
+    boot()
+    from roundshare import discordbot
+    from roundshare.db import get_db
+    if discordbot.enabled():
+        print(discordbot.evening(get_db()))
 
 
 # During the hours schools use the site (admin setting "warm_hours", Pacific time, e.g. "15-1"; empty turns it off),

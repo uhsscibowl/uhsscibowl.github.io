@@ -15,7 +15,7 @@ from fastapi import Body, FastAPI, File, Form, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
-from . import ai, auth, exporter, guards, importer, lenient, official, prompts, search, shared, storage
+from . import ai, auth, discordbot, exporter, guards, importer, lenient, official, prompts, search, shared, storage
 from .access import Perms, require_admin, require_captain, require_person
 from .auth import Me
 from .db import DBError, get_db, jdump, jload
@@ -47,7 +47,21 @@ async def timing(request, call_next):
     finally:
         TRIPS.reset(tok)
     response.headers["Server-Timing"] = f"app;dur={1000 * (time.time() - t0):.0f}, db;desc=\"{trips[0]} trips\""
+    # a change to a person: their Discord nickname and roles follow (in the background)
+    if request.method != "GET" and response.status_code < 400 and discordbot.enabled():
+        m = PERSON_PATH.match(request.url.path)
+        try:
+            if m:
+                discordbot.sync_soon(get_db(), int(m.group(1)))
+            elif request.url.path in ("/api/me/grade", "/api/school/new-year", "/api/school/remove-unc"):
+                for r in get_db().all("SELECT id FROM people WHERE discord_id IS NOT NULL AND school_id IS NOT NULL"):
+                    discordbot.sync_soon(get_db(), r["id"])
+        except Exception as e:   # noqa: BLE001
+            print("discord sync", repr(e)[:200])
     return response
+
+
+PERSON_PATH = re.compile(r"^/api/(?:admin/)?people/(\d+)(?:/(?:remove|promote|undelete|move|demote|erase))?$")
 
 
 # Background work: app.py replaces these with Modal spawns; locally they run in threads.
@@ -64,6 +78,11 @@ jobs = {
 def _err(request, status, code, detail=None, ref=None):
     ref = ref or secrets.token_hex(3)
     print(f"ERR {ref} {status} {code} {request.method} {request.url.path} {str(detail)[:300] if detail else ''}")
+    if status >= 500 and code not in ("discord", "latex_failed", "exhausted", "ai_failed"):   # a crash: #admin hears of it
+        try:
+            discordbot.alert(get_db(), f"`ERR {ref}` {status} {code} {request.method} {request.url.path} {str(detail)[:300] if detail else ''}")
+        except Exception:   # noqa: BLE001
+            pass
     return JSONResponse({"error": code, "detail": detail, "ref": ref}, status_code=status)
 
 
@@ -179,7 +198,8 @@ def me_route(request: Request):
 
 def me_payload(me):
     db = get_db()
-    out = {"admin": me.admin, "flags": guards.flags(db), "admin_discord": all_settings(db).get("admin_discord") or ""}
+    out = {"admin": me.admin, "flags": guards.flags(db), "admin_discord": all_settings(db).get("admin_discord") or "",
+           "discord_linked": bool(me.p.get("discord_id")), "discord_invite": discordbot.INVITE}
     if me.admin:
         return out
     p = me.p
@@ -755,6 +775,8 @@ def publish(pid: int, request: Request, data: dict = Body(default={})):
                  ("DELETE FROM packet_audience WHERE packet_id = ?", (pid,))] +
                 [("INSERT INTO packet_audience (packet_id, school_id, person_id, group_id) VALUES (?, ?, ?, ?)", (pid, sc, person, g))
                  for sc, person, g in viewers])
+    if p.get("official") and p.get("official_date"):   # the open Discord reminder crosses this school off
+        discordbot.refresh_soon(db, p["official_date"])
     changed = isinstance(data.get("pdf_settings"), dict) and pdf != p.get("pdf_settings")
     if data.get("wait") and (not p["published_at"] or changed):   # "Download?": the snapshot is made now, then downloaded
         precompile(pid, me.id if not me.admin else None)
@@ -831,6 +853,64 @@ def official_list(request: Request):
                 ds.append({"date": d.isoformat(), "number": i + 1, "packets": items})
         out.append({"start": se["start"].isoformat(), "end": se["end"].isoformat(), "dates": list(reversed(ds))})
     return {"seasons": out, "next": official.next_date(db).isoformat(), "valid": [d for se in official.season_json(db) for d in se["dates"]]}
+
+
+@app.post("/api/discord/interactions")
+async def discord_interactions(request: Request):
+    """Discord's slash commands, buttons and popups (signed by Discord; see discordbot.py)."""
+    raw = await request.body()
+    if not discordbot.enabled() or not discordbot.verify_signature(raw, request.headers.get("x-signature-ed25519", ""),
+                                                                   request.headers.get("x-signature-timestamp", "")):
+        return JSONResponse({"error": "bad_signature"}, status_code=401)
+    import asyncio
+    out = await asyncio.to_thread(discordbot.handle, get_db(), json.loads(raw), client_ip(request))
+    return JSONResponse(out)
+
+
+@app.post("/api/packets/{pid}/discuss")
+def discuss_packet(pid: int, request: Request):
+    """The packet's Discord channel (made the first time), with this person added: its address."""
+    me = me_of(request)
+    require_person(me)
+    db = get_db()
+    perms = Perms(db, me)
+    p = perms.packet(pid)
+    return discordbot.discuss(db, perms, p, me)
+
+
+@app.get("/api/admin/discord")
+def admin_discord(request: Request):
+    require_admin(me_of(request))
+    db = get_db()
+    c = discordbot.cfg(db)
+    try:
+        chans = discordbot.guild_channels(db)
+    except ApiError:
+        chans = []
+    caps = db.all("SELECT p.id, p.username, p.discord, p.discord_id, s.name AS school FROM people p LEFT JOIN schools s ON s.id = p.school_id "
+                  "WHERE p.role = 'captain' AND p.deleted_at IS NULL ORDER BY s.name, p.username")
+    return {"config": {k: c.get(k) for k in ("guild", "channels", "categories", "admin_person")}, "channels": chans,
+            "captains": [dict(r, discord_id=bool(r["discord_id"])) for r in caps], "enabled": discordbot.enabled()}
+
+
+@app.put("/api/admin/discord")
+def put_admin_discord(request: Request, data: dict = Body(default={})):
+    """Which channel or category each feature uses, and the admin (a captain: pinged about errors, named in messages)."""
+    require_admin(me_of(request))
+    db = get_db()
+    c = discordbot.cfg(db)
+    for k in ("channels", "categories"):
+        if isinstance(data.get(k), dict):
+            c[k] = {**(c.get(k) or {}), **{a: str(b) for a, b in data[k].items() if a in ("verify", "roundshare", "admin", "packets") and b}}
+    if "admin_person" in data:
+        p = db.one("SELECT id, discord FROM people WHERE id = ? AND role = 'captain'", int(data["admin_person"] or 0))
+        if not p:
+            raise ApiError(400, "no_person")
+        c["admin_person"] = p["id"]
+        if p["discord"]:
+            set_setting(db, "admin_discord", p["discord"])
+    discordbot.save_cfg(db, c)
+    return {"ok": True}
 
 
 @app.get("/api/admin/official")
@@ -2185,6 +2265,7 @@ def person_out(r, full=False):
          "school_id": r["school_id"], "initials": r.get("initials")}
     if r["role"] == "captain":
         d["discord"] = r["discord"]
+    d["discord_linked"] = bool(r.get("discord_id"))   # only whether: nobody's Discord name is shown
     if full:
         d.update(deleted=bool(r["deleted_at"]), last_seen_at=r["last_seen_at"])
     return d
@@ -2396,7 +2477,7 @@ def new_school_year(request: Request, data: dict = Body(default={})):
         s2 = db.one("SELECT * FROM people WHERE id = ? AND school_id = ? AND role = 'student' AND deleted_at IS NULL", int(succ["id"]), sid)
         if not s2:
             raise ApiError(404, "no_person")
-        d = check_discord(succ.get("discord"))
+        d = check_discord(succ["discord"]) if succ.get("discord") else s2.get("discord")
         db.many([("UPDATE people SET role = 'captain', discord = ? WHERE id = ?", (d, s2["id"])),
                  ("UPDATE people SET role = 'student', discord = NULL WHERE id = ?", (me.id,))])
         out["successor"] = s2["username"]
@@ -2440,7 +2521,8 @@ def promote(pid: int, request: Request, data: dict = Body(default={})):
     p = target(db, me, pid)
     if not p["school_id"]:
         raise ApiError(409, "no_school")
-    d = check_discord(data.get("discord"))
+    # their Discord name: from their linked Discord account (set when they verify), unless given
+    d = check_discord(data["discord"]) if data.get("discord") else p.get("discord")
     db.run("UPDATE people SET role = 'captain', discord = ? WHERE id = ?", d, pid)
     return {"ok": True}
 
@@ -2572,6 +2654,9 @@ def add_school(request: Request, data: dict = Body(default={})):
     sid = db.run("INSERT INTO schools (name, slug, level, created_at) VALUES (?, ?, ?, ?)", name, slug, level, iso()).rowid
     ensure_dump(db, sid)
     db.run("INSERT OR IGNORE INTO people_groups (school_id, name, kind, created_at) VALUES (?, 'Captains', 'captains', ?)", sid, iso())
+    if discordbot.enabled():   # its Discord role, and the open reminder lists it too
+        threading.Thread(target=lambda: (discordbot._quiet(discordbot.school_role, db, sid, name), discordbot._quiet(discordbot.refresh_ping, db)),
+                         daemon=True).start()
     return {"id": sid}
 
 
@@ -2614,7 +2699,7 @@ def add_captain(request: Request, data: dict = Body(default={})):
     require_admin(me_of(request))
     db = get_db()
     u = check_username(str(data.get("username") or "").strip().lower())
-    d = check_discord(data.get("discord"))
+    d = check_discord(data.get("discord")) if data.get("discord") else None   # else it comes from their Discord account
     sid = int(data.get("school_id") or 0)
     if not db.one("SELECT 1 FROM schools WHERE id = ? AND active = 1", sid):
         raise ApiError(400, "no_school")

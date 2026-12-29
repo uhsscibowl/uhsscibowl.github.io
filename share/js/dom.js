@@ -223,7 +223,7 @@ const MESSAGES = {
   has_people: "Has members", no_school: "No school", conflict: "Already exists", offline: "Offline", empty: "Empty question", unfinished: "Unfinished", no_group: "Not found", bad_initials: "Invalid initials",
   community: "Community packet", demo: "", bad_question: "Invalid question", db_error: "Server error", nothing: "Nothing selected",
   dump: "Dump packet", stale: "Changed since", loading: "Still loading", bad_reply: "Couldn't parse",
-  official_name: "Official name", bad_date: "Invalid date", official_problems: "Not ready", not_official: "Not allowed",
+  no_discord: "Not available", discord: "Discord error", official_name: "Official name", bad_date: "Invalid date", official_problems: "Not ready", not_official: "Not allowed",
 };
 export function errText(e) {
   const m = MESSAGES[e?.code];

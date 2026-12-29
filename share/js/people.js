@@ -74,7 +74,8 @@ export async function peopleScreen(panel) {
   const actions = (p) => cap && p.role === "student" ? h("span.acts",
     ib("pen", "Rename", async () => { const u = await ask(null, "Username", p.username); if (u && u !== p.username) { try { await api.patch(`/api/people/${p.id}`, { username: u.trim().toLowerCase() }); reload(); } catch (er) { fail(er); } } }),
     ib("key", "New code", () => ops.codes([p.id])),
-    ib("star", "Make captain", async () => { const d = await ask(p.username, "Discord"); if (d) { try { await api.post(`/api/people/${p.id}/promote`, { discord: d }); reload(); } catch (er) { fail(er); } } }),
+    // their Discord name comes from their linked Discord account, not a box
+    ib("star", "Make captain", async () => { if (await confirm(null, h("span.pill", icon("star"), p.username))) { try { await api.post(`/api/people/${p.id}/promote`, {}); reload(); } catch (er) { fail(er); } } }),
     ib("door-open", "Remove from school", () => ops.remove([p.id])),
     ib("trash", "Delete", () => ops.del([p.id]))) : null;
 
@@ -102,7 +103,9 @@ export async function peopleScreen(panel) {
     cap && students.length ? h("thead", h("tr", h("th", allBox), h("th", { colspan: 6 }, bulk))) : null,
     h("tbody", r.people.map((p) => h("tr" + (p.id === me.person.id ? ".me" : ""),
       cap && students.length ? h("td", p.role === "student" ? h("input.pick", { type: "checkbox", onchange: (e) => { e.target.checked ? picked.add(p.id) : picked.delete(p.id); drawBulk(); } }) : null) : null,
-      h("td", p.role === "captain" ? h("span", { title: "Captain" }, icon("star"), " ") : null, h("b", p.username)),
+      h("td", p.role === "captain" ? h("span", { title: "Captain" }, icon("star"), " ") : null, h("b", p.username),
+        // captains see who has linked Discord (nothing more)
+        cap && p.discord_linked ? h("span.soft.dclinked", { title: "Discord" }, " ", icon("discord")) : null),
       h("td", initialsBox(p)),
       h("td.groups", groupBox(p)),
       h("td", p.discord ? h("span.mono.soft", { title: "Discord" }, icon("discord", "brands"), " ", p.discord) : null),
@@ -120,8 +123,21 @@ export async function peopleScreen(panel) {
   const join = cap && r.school?.join_code ? (await import("./admin.js")).joinCode(r.school.join_code, () => api.post("/api/school/join-code")) : null;
   const year = cap ? btn("btn icon", "sun", null, "New school year", () => newYearDialog(r, reload)) : null;
   if (year && me.new_year_due) year.classList.add("hint");
+  // a captain can also add one student at a time (their code is shown once)
+  const addOne = cap ? (() => {
+    const u = h("input.box.sm", { placeholder: "Username", size: 12, title: "3–10 lowercase letters" });
+    const g = h("select.box.sm", { title: "Grade" }, GRADES.map((x) => h("option", { value: x }, x || "–")));
+    const go = btn("btn sm icon", "user-plus", null, "Add", async () => {
+      const name = u.value.trim().toLowerCase();
+      if (!/^[a-z]{3,10}$/.test(name)) { shake(go, u); return; }
+      try { const res = await api.post("/api/school/people", { usernames: [name], grade: g.value || null }); showCode(res.people[0].code, name); directory(true); reload(); }
+      catch (er) { shake(go, u); fail(er); }
+    });
+    u.addEventListener("keydown", (e) => { if (e.key === "Enter") go.click(); });
+    return h("span.row.addone", u, g, go);
+  })() : null;
   clear(panel, h("div.toolbar", h("span.pill", icon("school"), r.school?.name || ""), h("span.pill.sm", { title: `${r.people.length} members` }, icon("users"), String(r.people.length)),
-    h("span.grow"), join, year),
+    h("span.grow"), addOne, join, year),
     h("div", { style: { overflowX: "auto" } }, table), deleted);
 }
 

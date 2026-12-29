@@ -330,6 +330,37 @@ share/
   only (`util.DEFAULT_SETTINGS`; migration 0010 removed the stored copies); the admin's Discord is the one dashboard setting. Question counts read "55/151"
   with the tooltip "55 written/151 total".
 
+## Discord bot (`backend/roundshare/discordbot.py`, `js/discord.js`, migration 0014)
+
+No live connection: Discord posts slash commands, buttons and popups to `/api/discord/interactions` (Ed25519-signed,
+checked with the app's public key; PyNaCl), and the site calls Discord's REST API. Secrets: Modal secret
+`roundshare-discord` (DISCORD_APP_ID, DISCORD_PUBLIC_KEY, DISCORD_BOT_TOKEN). The server's IDs (guild, channels
+verify/roundshare/admin, category packets, the roles the bot made, the admin captain, the open reminders) are the
+setting `discord`, edited on the admin dashboard (Discord section: the admin is a dropdown of captains; channel and
+category dropdowns). The bot's words are `docs/Discord.md` (the owner edits it; `## key` per message, `{name}` filled
+in). Role and channel names are lowercase, categories all caps; "captain" is decorative (a separate "power" role has
+the server's admin powers).
+* Verification: `#verify` holds the bot's message with a Verify button → a popup for the login code → (join codes,
+  wrong codes and codes already linked are refused) "You're ctimothy (University)?" → Yes links `people.discord_id`
+  (a captain's Discord username goes to `people.discord`), sets the nickname to the username and the roles verified,
+  captain, the school's and the grade's ("9th", "unc"; made when first needed). Any change to a person (grade, school,
+  captaincy, username, deletion) syncs them (the timing middleware, `PERSON_PATH`); a new school gets its role.
+* `/stats` (timeframe, count 1–25, category, school with suggestions; visible to everyone), `/token reset` (a new login
+  code, shown privately), `/invite @user [give_access]` in a packet channel (anyone may add someone who can see the
+  packet; a captain may also give them view access).
+* Packet channels (`packet_channels`): the Discord button on the web version, published cards, the Official tab and the
+  editor, and the PDF's "(discuss on Discord)" link next to the date (`#/discuss/<id>`), make the packet's channel
+  (named its slug, `exporter.packet_slug`; captains and linked editors see it; others join by asking) and open it.
+  Not linked yet: the server invite.
+* The evening cron (6 PM PT): two days before a due date a reminder pings the captains of every active school without
+  an official packet for it (a bullet per school; it edits itself as schools publish and goes away when all have); the
+  day after, a summary (✅/❌ per school with counts, a link). Channels quiet for a month get a warning, and are deleted
+  a month later unless someone posted; after a season's last date every channel is warned and deleted a month on.
+* Errors (500s) go to the admin channel, pinging the admin captain (the same one at most every 10 minutes).
+* On the site: captains see a Discord icon by linked people (People tab); unlinked people get the server's invite next
+  to the tutorial button. Captains can add one student at a time on the People tab again; making someone a captain
+  takes no Discord name (it comes from their linked account).
+
 ## Generate (`#/gen`, not linked from the tabs)
 
 Practice packets from an outside public question bank (a GitHub repository whose owner allows this and asks for no

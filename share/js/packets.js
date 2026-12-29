@@ -139,6 +139,7 @@ export async function packetsScreen(panel) {
         h("span.grow"),
         // a published packet's PDF was made when it was published, so it downloads right away
         pdf ? h("button.btn.sm.icon", { type: "button", title: "Download PDF", onclick: (e) => { e.preventDefault(); e.stopPropagation(); downloadPdf(e.currentTarget, p); } }, icon("file-pdf")) : null,
+        p.published_at ? h("button.btn.sm.icon", { type: "button", title: "Discord", onclick: async (e) => { e.preventDefault(); e.stopPropagation(); (await import("./discord.js")).discuss(p.id); } }, icon("discord")) : null,
         pdf ? h("button.btn.sm.icon", { type: "button", title: "Web version", onclick: (e) => { e.preventDefault(); e.stopPropagation(); location.hash = `#/read/${p.id}`; } }, icon("globe")) : null,
         p.published_at && !pdf ? h("span.lock", icon("lock")) : null,
         h("span.count", { title: `${p.filled} written/${p.count} total` }, `${p.filled}/${p.count}`)));
@@ -201,6 +202,7 @@ async function officialView(box, redraw) {
   const row = (p) => h("tr",
     h("td", p.can_open ? h("a", { href: `#/p/${p.id}` }, p.label) : h("span.soft", icon("lock"), " ", p.label)),
     h("td.num", { title: `${p.count} questions` }, String(p.count)),
+    h("td.mk", p.can_open ? h("button.omark.dc", { type: "button", title: "Discord", onclick: async () => (await import("./discord.js")).discuss(p.id) }, icon("discord")) : null),
     h("td.mk", mark(p)));
   const seasons = r.seasons.map((se, si) => {
     const all = se.dates.flatMap((d) => d.packets);

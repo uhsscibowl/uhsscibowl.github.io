@@ -16,6 +16,7 @@ const routes = {
   ai: () => import("./admin.js").then((m) => m.aiScreen),
   read: () => import("./reader.js").then((m) => m.readerScreen),
   gen: () => import("./gen.js").then((m) => m.genScreen),   // not in the tabs
+  discuss: () => import("./discord.js").then((m) => m.discussScreen),   // the PDF's "(discuss on Discord)" link
 };
 
 const root = document.getElementById("app");
@@ -206,6 +207,8 @@ function shell(active) {
     me.banner ? h("div.banner", icon("hard-drive"), "Storage almost full") : null,
     h("nav.tabs", tabs,
       h("div.me", cache.offline ? offButton() : null,
+      // not on Discord yet: the server's invite
+      me.admin || me.discord_linked || !me.discord_invite ? null : h("a.btn.icon", { href: me.discord_invite, target: "_blank", rel: "noopener", title: "Discord" }, icon("discord")),
       me.admin ? null : btn("btn icon", "circle-question", null, "Tutorial", () => openTutorial()), Object.keys(me.flags || {}).map((k) => h("span.pill.sm.warn", { title: "Limit reached" },
         icon({ writes: "pen-to-square", reads: "magnifying-glass", compute: "file-pdf", uploads: "image" }[k] || "ban"),
         { writes: "Saving paused", reads: "Search paused", compute: "PDFs paused", uploads: "Uploads paused" }[k] || "Paused")),
@@ -264,7 +267,7 @@ export async function route() {
   hints.off = !!state.me.admin;
   setContact(state.me.admin_discord);
   const screen = await routes[key]();
-  const panel = key === "read" || key === "gen" ? bareShell() : shell(key === "p" ? (state.me.admin ? "all" : "packets") : key);
+  const panel = key === "read" || key === "gen" || key === "discuss" ? bareShell() : shell(key === "p" ? (state.me.admin ? "all" : "packets") : key);
   if (!state.me.admin && (state.justSignedIn || !localStorage.getItem("share.tutorialSeen"))) {
     state.justSignedIn = false;
     if (!localStorage.getItem("share.tutorialSeen")) openTutorial();

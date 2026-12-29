@@ -197,8 +197,24 @@ export async function adminScreen(panel) {
       row("Volume GiB", String(set.allowances.volume_gib)),
       Object.entries(set.guards).map(([k, v]) => row(h("span", "Guard ", h("span.mono", k)), `${Math.round(v * 100)}%`)))));
   // shown with errors and in the tutorial: who to contact about bugs
-  const contact = h("section.section", h("h3", icon("discord"), "Admin Discord"),
-    h("input.box.mono", { value: set.admin_discord || "", placeholder: "Discord", onchange: async (e) => { await saveSetting({ admin_discord: e.target.value.trim() }, e.target); } }));
+  // Discord: the admin (one of the captains: errors ping them, messages name them) and the bot's channels
+  const contact = h("section.section", h("h3", icon("discord"), "Discord"), h("div.bigspin", icon("spinner")));
+  (async () => {
+    let d;
+    try { d = await api.get("/api/admin/discord"); } catch (e) { clear(contact, h("h3", icon("discord"), "Discord")); return; }
+    const put = async (body) => { try { await api.put("/api/admin/discord", body); toast("Saved", "ok", 1000); } catch (e) { fail(e); } };
+    const who = dropdown(() => d.captains.map((c) => ({ key: c.id, label: `${c.username}${c.school ? ` (${c.school})` : ""}`, icon: c.discord_id ? "link" : "user" })),
+      d.config.admin_person || null, (o) => put({ admin_person: o.key }), "Admin");
+    const pickCh = (group, key, type) => dropdown(() => d.channels.filter((c) => c.type === type).map((c) => ({ key: c.id, label: (type === 4 ? "" : "#") + c.name })),
+      (d.config[group] || {})[key] || null, (o) => put({ [group]: { [key]: o.key } }), key);
+    clear(contact, h("h3", icon("discord"), "Discord"), h("table.grid.kvtable", h("tbody",
+      h("tr", h("td.soft", "Admin"), h("td", who)),
+      d.channels.length ? [
+        h("tr", h("td.soft", "Verify"), h("td", pickCh("channels", "verify", 0))),
+        h("tr", h("td.soft", "Roundshare"), h("td", pickCh("channels", "roundshare", 0))),
+        h("tr", h("td.soft", "Admin channel"), h("td", pickCh("channels", "admin", 0))),
+        h("tr", h("td.soft", "Packets"), h("td", pickCh("categories", "packets", 4)))] : null)));
+  })();
   // Pacific hours when one web container stays up (no wait for the first visit), from the code
   const warm = h("section.section", h("h3", icon("fire"), "Warm hours"), h("b.mono", { title: "Pacific time" }, set.warm_hours || "–"));
   const code = h("section.section", h("h3", icon("key"), "Admin code"),
