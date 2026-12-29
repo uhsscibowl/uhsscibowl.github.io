@@ -294,7 +294,7 @@ dialog .col + .col { margin-top: 2px; }
 .extras .btn.accept i { color: var(--green); }
 .extras .btn.reject i { color: var(--red); }
 /* TU / B / VB pills share a right edge (a bonus sits indented under its toss-up), with the number right after */
-.rail li { grid-template-columns: 2.7em 1.9em 1fr auto auto; column-gap: .3rem; }
+.rail li { grid-template-columns: 2.35em 1.9em 1fr auto auto; column-gap: .3rem; padding-left: .2em; }
 .rail li > .pill:first-child { justify-self: end; }
 .rail li .num { text-align: left; }
 .check-btn { display: inline-flex; align-items: center; gap: .4em; }
@@ -770,3 +770,19 @@ body.bare { background: var(--white); }
 .simrow { border: var(--line); border-radius: var(--r); padding: 8px 10px; display: grid; gap: 4px; }
 .simrow .row { align-items: center; gap: 8px; }
 .simtext { line-height: 1.45; }
+/* the rail while filtered: tinted, a bar with the filter and Remove filter, dashed rows for what's hidden */
+.rail.filtered { background: var(--blue-tint); }
+.rail .filterbar { display: flex; align-items: center; gap: 4px; padding: 4px 6px; border-bottom: 1.5px dashed var(--blue); }
+.rail li.hidden-run { display: flex; align-items: center; gap: 6px; cursor: default; font-size: .78rem; color: var(--ink-soft); padding: .1em .4em; }
+.rail li.hidden-run::before, .rail li.hidden-run::after { content: ""; flex: 1; border-top: 1.5px dashed var(--grey); }
+.rail li.hidden-run:hover { background: none; }
+.filtertable td:first-child { white-space: nowrap; padding-right: 10px; }
+.row.wrap { flex-wrap: wrap; }
+/* search: a spinner until the newest search is in, a big mark for no results, answers hidden until asked for */
+.searchstate { display: grid; justify-items: center; gap: 10px; padding: 48px 0; color: var(--ink-soft); font-size: 1.6rem; }
+.searchstate.none i { font-size: 3.2rem; opacity: .5; }
+.searchstate.none div { font-size: 1rem; }
+.result .answers { display: none; }
+.result.show .answers { display: block; }
+.result .showans { margin-top: 6px; }
+.result mark { background: #fff1a8; color: inherit; border-radius: 3px; padding: 0 1px; }

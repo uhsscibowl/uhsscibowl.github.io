@@ -104,6 +104,9 @@ share/
 * **Releases** (`packet_releases`): a captain who can read a packet another school published lets people of their own
   school read it (the whole school, its groups or people; `PUT /api/packets/{id}/release`, the Release button).
 * Rosters are visible to all members of a school; the leaderboard has All / own school.
+* Search: nothing for under two characters; a spinner until the newest search is in (older ones are aborted and never
+  shown); "No questions match" under a big magnifier; searched words marked; answers hidden until the ANSWER pill; Copy
+  Markdown and CSV of the results. Search and the plagiarism check go through while the page is still loading.
 
 ## Questions and packets
 
@@ -198,10 +201,22 @@ share/
   a per-subject count and blanks) before it is applied; applying saves at once (blanks it removed are deleted on the
   server, new blanks and the order are saved). Scatter (with Fill gaps) spreads each subject's questions over the rounds
   instead of all first. The pairs box is red below the number of pairs the other choices make. Big reorders renumber positions (`Editor.positions`).
-* **Dump** (under the rail, next to +TU): text in any format, parsed by the fast AI models (the import job, not Hydrogen),
+* **Paste questions** (the import icon under the rail, next to +TU/B): text in any format, parsed by the fast AI models (the import job, not Hydrogen),
   becomes unsaved questions after the current one (`Editor.dumpDialog`). **Plagiarism check** (a question's ⋯ menu,
   `/api/questions/similar`, `similar.py`): the outside bank's and visible packets' questions most like it (full-text search
   for candidates by rarer words, then the share of words in order they have in common; 80%+ red, 65%+ amber).
+* **Filter** (funnel in the topbar, `Editor.filterDialog`, `matchFilter`): words plus choices of category, subcategory,
+  type, format, author, contributor, AI check state and written/blank; the rail turns blue with a bar (the filter, ×
+  "Remove filter"), hidden runs fold into dashed "(3 questions hidden)" rows, and reordering is off while filtered.
+* Moving questions into a packet (the drawer; not Move to's chosen place) replaces blank questions of the same type and
+  category there (`replace_blanks`), each into its own blank (`split`) or together at the first; both on by default,
+  in Settings → Editor ("Replace blanks", "Split up"; prefs `move_blanks`, `move_split`).
+* Closing an AI check that says Verified keeps Verified (only its suggestions go). Ctrl+Z/Ctrl+Y open the question the
+  step changed and put the cursor there, or select the text that came back (`textChange`). A redraw of the same question
+  keeps the heights its boxes were dragged to. Accept/Reject chips: Shift+←/→ pick from the end, leaving the box clears
+  the pick. Typing again before a "Saved" popup (Save, or `savedLater`) means no popup; edits made during a save stay
+  unsaved. "Bare variable" skips abbreviations with periods (i.e., e.g.). Search Google (a question's ⋯ menu and the web
+  version, `markdown.searchGoogle`): the text and choices only, in a new tab.
 * Lint fixes can be taken back with Ctrl+Z before typing again (`Editor.undo`); Delete deletes the selected questions;
   Escape clears the selection; right-click on the rail opens the question menu with Delete, for the whole selection when
   the question is in it (Copy CSV rows, a multi-question AI prompt; `/api/questions/snippet` and `/api/prompt` take
@@ -426,7 +441,7 @@ imported at the end of api.py), `js/gen.js`; migration 0012.
 `New school year` · `Complete pairs with blank questions` · `Fill gaps with blank pairs` · `Created {n}` · `Removed {n}` ·
 `Most recently viewed by you` · `Most recently edited by you` · `Most recently edited` · `This week` · `This month` ·
 `This year` · `{n} empty questions` · `3–10 lowercase letters` (username tooltip) · `Groups ({n})` · `Import feedback` ·
-`Please allow microphone` · `Single question?` · `Download?` · `Web version` · `Copy link` · `Return rest` · `PDF settings` · `Plagiarism check` · `Created {n} blanks` · `Removed {n} blanks` · `{n} retries left` (`1 retry left`) · `Feed to AI` · `New question` (voice mode). Style: no articles, "e.g.,", Oxford commas.
+`Please allow microphone` · `Single question?` · `Download?` · `Web version` · `Copy link` · `Return rest` · `PDF settings` · `Plagiarism check` · `Search Google` · `Remove filter` · `({n} questions hidden)` · `Replace blanks` · `Split up` · `Created {n} blanks` · `Removed {n} blanks` · `{n} retries left` (`1 retry left`) · `Feed to AI` · `New question` (voice mode). Style: no articles, "e.g.,", Oxford commas.
 
 ## Working on it
 

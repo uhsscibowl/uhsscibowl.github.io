@@ -816,3 +816,27 @@ def test_similar_packets(client):
     from roundshare import similar
     assert similar.score("a train is accelerating on a train track identify all", "A train is accelerating on a train track. Identify all of these") > 0.8
     assert similar.score("the mitochondria is the powerhouse of the cell", "which planet has the highest density") < 0.3
+
+
+def test_move_replaces_blanks(client):
+    c = client
+    sid = c.post("/api/admin/schools", json={"name": "Blank High"}, headers=H(c.admin)).json()["id"]
+    cap = c.post("/api/admin/captains", json={"school_id": sid, "username": "blanky", "discord": "blanky.x"}, headers=H(c.admin)).json()["code"]
+    tgt = c.post("/api/packets", json={"name": "T", "preload": {"n": 2, "subjects": ["Biology", "Physics"]}}, headers=H(cap)).json()["id"]
+    src = c.post("/api/import/commit", json={"new_packet": {"name": "S"}, "rows": [
+        {"q": {"type": "TOSS-UP", "subject": "Physics", "kind": "SA", "stem": "P?", "answer": "A"}},
+        {"q": {"type": "TOSS-UP", "subject": "Biology", "kind": "SA", "stem": "B?", "answer": "A"}}]}, headers=H(cap)).json()["packets"][0]
+    before = c.get(f"/api/packets/{tgt}", headers=H(cap)).json()["questions"]
+    ids = [q["id"] for q in c.get(f"/api/packets/{src}", headers=H(cap)).json()["questions"]]
+    assert c.post("/api/questions/move", json={"ids": ids, "packet_id": tgt}, headers=H(cap)).status_code == 200
+    after = c.get(f"/api/packets/{tgt}", headers=H(cap)).json()["questions"]
+    assert len(after) == len(before)   # each took a blank of its type and subject
+    order = [(q["type"], q["subject"], q["stem"]) for q in after]
+    assert ("TOSS-UP", "Biology", "B?") in order and ("TOSS-UP", "Physics", "P?") in order
+    # off: they go to the end, blanks kept
+    src2 = c.post("/api/import/commit", json={"new_packet": {"name": "S2"}, "rows": [
+        {"q": {"type": "BONUS", "subject": "Physics", "kind": "SA", "stem": "Q?", "answer": "A"}}]}, headers=H(cap)).json()["packets"][0]
+    q2 = c.get(f"/api/packets/{src2}", headers=H(cap)).json()["questions"][0]["id"]
+    c.post("/api/questions/move", json={"ids": [q2], "packet_id": tgt, "replace_blanks": False}, headers=H(cap))
+    last = c.get(f"/api/packets/{tgt}", headers=H(cap)).json()["questions"]
+    assert len(last) == len(after) + 1 and last[-1]["stem"] == "Q?"

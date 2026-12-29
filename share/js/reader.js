@@ -4,6 +4,7 @@
 import { api, fetchFile, imageURL } from "./api.js";
 import { btn, clear, copyText, dialog, download, fail, h, icon } from "./dom.js";
 import { DEFAULTS } from "./settings.js";
+import { searchGoogle } from "./markdown.js";
 import { LETTERS, composeAnswer, numbers, renderText, singlePart } from "./text.js";
 
 export async function readerScreen(panel, [id]) {
@@ -50,6 +51,7 @@ export function renderPacket(panel, o) {
       s.authors === "initials" && q.author ? h("span.soft.sm", q.author.initials || q.author_initials || "NA") : null,
       s.ids ? h("span.soft.sm.mono", q.id) : null,
       copyBtn(() => plainQuestion(q, n)),
+      btn("btn icon flat sm", "google", null, "Search Google", () => searchGoogle(q)),
       o.details ? btn("btn icon flat sm", "circle-info", null, "Details", () => infoDialog(q, o.details(q))) : null,
       o.giveBack ? btn("btn icon flat sm", "rotate-left", null, "Return rest", async () => {
         const rest = o.questions.slice(i).map((x) => x.id);

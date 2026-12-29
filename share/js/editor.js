@@ -4,6 +4,7 @@ import { directory, setLeaveGuard, state } from "./app.js";
 import { aiSteps, combo, message, savedLater, tagEditor } from "./dom.js";
 import { ask, btn, clear, closePop, confirm, copyText, debounce, demoRefused, dialog, download, errText, fail, h, hint, hints, icon, picker, placePop, popover, seg, shake, sortable, toast, toggle, offIcon } from "./dom.js";
 import { uploadImage } from "./images.js";
+import { searchGoogle } from "./markdown.js";
 import {
   CHECK_FIELDS, LETTERS, singlePart, SHORT, SUBJECTS, canon, composeAnswer, convertText, dismiss, emptyPart, emptyQuestion, get, hasContent, isDismissed, label, lint,
   newId, numbers, orderProblems, previewHTML, readPartial, renderText, set, sortQuestions, statedCount, subjectFor,
@@ -227,6 +228,7 @@ export class Editor {
       this.editable && !bin ? btn("btn icon", "file-import", null, "Import", async () => (await import("./importer.js")).importDialog({ packetId: p.id, onDone: () => this.reloadAll() })) : null,
       btn("btn icon", "download", null, "Export", async () => (await import("./exportdlg.js")).exportDialog([p], this.dirty())),
       btn("btn icon", "chart-simple", null, "Statistics", () => this.statsDialog()),
+      btn("btn icon", "filter", null, "Filter", () => this.filterDialog()),
       this.editable && !this.demo && !bin ? btn("btn icon", "microphone", null, "Voice mode", () => this.openVoice()) : null,
       m && !p.published_at && !dump ? btn("btn icon", "trash", null, "Delete packet", () => this.deletePacket()) : null,
       h("span.grow"),
@@ -270,7 +272,7 @@ export class Editor {
       bin ? null : btn("btn sm", null, "+TU", "Add toss-up", () => this.add(["TOSS-UP"])),
       bin ? null : btn("btn sm", null, "+B", "Add bonus", () => this.add(["BONUS"])),
       dump ? null : btn("btn sm", null, "+TU/B", "Add pair", () => this.add(["TOSS-UP", "BONUS"])),
-      bin ? null : btn("btn sm", null, "Dump", "Paste questions (any format)", () => this.dumpDialog()),
+      bin ? null : btn("btn sm icon", "file-import", null, "Paste questions (any format)", () => this.dumpDialog()),
       h("span.grow"),
       this.drawerToggle,
       this.p.kind === "dump" || this.p.community || !this.p.id ? null : btn("btn sm icon", "box-archive", null, "Move to Dump", () => this.toDump()),
@@ -278,7 +280,9 @@ export class Editor {
     // the packets to drag questions into open inside the rail, above its foot, so the toggle never scrolls away
     // select mode (a long press on a touchscreen): how many are picked, and a way out
     this.selBar = h("div.selbar", { hidden: true });
-    return h("div.rail", this.selBar, this.rail, this.drawer, foot);
+    this.filterBar = h("div.filterbar", { hidden: true });
+    this.railEl = h("div.rail", this.filterBar, this.selBar, this.rail, this.drawer, foot);
+    return this.railEl;
   }
 
   /** Touchscreens: a long press on a question in the rail turns on select mode (taps then pick questions, a hold drags
@@ -413,7 +417,14 @@ export class Editor {
         btn("btn sm icon", "xmark", null, "Done", () => { this.selMode = false; this.sel.clear(); this.drawRail(); })] : null);
     }
     if (!this.qs.length) { clear(this.rail, h("li.empty-rail", { style: { display: "block" } }, "No questions yet")); return; }
-    clear(this.rail, this.qs.map((q, i) => {
+    const F = this.filter;
+    this.railEl?.classList.toggle("filtered", !!F);
+    if (this.filterBar) {
+      this.filterBar.hidden = !F;
+      clear(this.filterBar, F ? [h("button.btn.sm.flat", { type: "button", onclick: () => this.filterDialog() }, icon("filter"), " ", filterSummary(F)), h("span.grow"),
+        btn("btn sm icon flat", "xmark", null, "Remove filter", () => { this.filter = null; this.drawRail(); })] : null);
+    }
+    const lis = this.qs.map((q, i) => {
       const badge = this.advice ? this.badge(q) : h("span");
       // unsaved changes: an amber dot inside the status circle
       if (this.isDirty(q) && !(q._conflict || q._locked)) { badge.classList.add("dirty"); if (badge.textContent) badge.classList.add("marked"); badge.append(h("span.dot")); badge.title = "Unsaved"; }
@@ -445,7 +456,16 @@ export class Editor {
         badge,
         q._conflict || q._locked ? h("span", { title: "Problem", style: { color: "var(--red)" } }, icon("circle-exclamation"))
           : h("span"));
-    }));
+    });
+    if (F) {   // filtered: the others fold into dashed rows, "(3 questions hidden)"
+      const out = [];
+      let run = 0;
+      const fold = () => { if (run) out.push(h("li.hidden-run", h("span", `(${run} question${run === 1 ? "" : "s"} hidden)`))); run = 0; };
+      this.qs.forEach((q, i) => { if (matchFilter(q, F) || q.id === this.cur) { fold(); out.push(lis[i]); } else run++; });
+      fold();
+      clear(this.rail, out);
+    } else clear(this.rail, lis);
+    this.sortable?.option?.("disabled", !!F);   // no reordering while some are hidden
     if (this.editable && window.Sortable && this.sortable?.el !== this.rail) {
       this.sortable?.destroy();
       this.watchLongPress();
@@ -554,6 +574,7 @@ export class Editor {
       this.redo = [];
     }
     this.lastStep = t;
+    this.lastEditAt = t;
     this.lastState = now;
   }
 
@@ -581,20 +602,34 @@ export class Editor {
   /** Puts the packet back as it was in a step: fields and order; a saved question since deleted comes back (Save restores it). */
   applyState(str) {
     const focus = document.activeElement?.dataset?.path;
+    const before = new Map(this.qs.map((q) => [q.id, structuredClone(FIELDS_UNDO.map((k) => q[k] ?? null))]));
     this.undoing = true;
+    let spot = null;   // where the step changed something: that question, and the text field (cursor or selection there)
     try {
       const rows = JSON.parse(str), here = new Set(this.qs.map((q) => q.id));
+      for (const [id, ...vals] of rows) {
+        const old = before.get(id);
+        if (old && JSON.stringify(old) === JSON.stringify(vals)) continue;
+        spot = { id, ...(old ? textChange(old, vals) : {}) };
+        break;
+      }
       this.qs = rows.map(([id, ...vals]) => {
         const q = this.qcache.get(id);
         FIELDS_UNDO.forEach((k, i) => (q[k] = structuredClone(vals[i])));
         if (!here.has(id) && q.version != null) { q._restore = { author_id: q.author?.id || null, contributors: (q.contributors || []).map((c) => c.id) }; q.version = null; }
         return q;
       });
+      if (spot && this.qs.some((q) => q.id === spot.id)) this.cur = spot.id;
       if (!this.qs.some((q) => q.id === this.cur)) this.cur = this.qs[0]?.id || null;
       this.lastState = str;
     } finally { this.undoing = false; }
     this.drawRail(); this.drawCard(); this.status();
-    if (focus) this.cardEl?.querySelector(`[data-path='${focus}']`)?.focus();
+    const el = spot?.path ? this.cardEl?.querySelector(`[data-path='${JSON.stringify(spot.path)}']`) : null;
+    if (el) {
+      el.focus();
+      try { el.setSelectionRange(spot.from, spot.to); } catch { /* not a text box */ }
+      el.scrollIntoView?.({ block: "nearest" });
+    } else if (focus) this.cardEl?.querySelector(`[data-path='${focus}']`)?.focus();
   }
 
   /** The fixes for a packet-order problem: change a subject, add the missing question, or ignore it (once, or every
@@ -679,7 +714,8 @@ export class Editor {
   async moveTo(target, ids, name) {
     if (ids.some((id) => { const q = this.qs.find((x) => x.id === id); return !q || this.isDirty(q); })) { toast("Save first", "warn"); this.drawRail(); return; }
     try {
-      await api.post("/api/questions/move", { ids, packet_id: target });
+      const pf = state.me.prefs || {};
+      await api.post("/api/questions/move", { ids, packet_id: target, replace_blanks: pf.move_blanks !== false, split: pf.move_split !== false });
       this.qs = this.qs.filter((q) => !ids.includes(q.id));
       this.loadedOrder = this.qs.filter((q) => q.version != null).map((q) => q.id).join(",");
       this.sel.clear();
@@ -755,7 +791,7 @@ export class Editor {
       ? h("select.box", { title: "Subcategory", onchange: (e) => { q.subcategory = e.target.value; this.changed(); } },
         h("option", { value: "" }, "Subcategory"), [...subList, ...(q.subcategory && !subList.includes(q.subcategory) ? [q.subcategory] : [])]
           .map((x) => h("option", { value: x, selected: x === q.subcategory }, x)))
-      : combo(h("input.box", { value: q.subcategory, placeholder: "Subcategory", size: 18,
+      : combo(h("input.box", { value: q.subcategory, placeholder: "Subcategory", size: 24,
         oninput: (e) => { q.subcategory = e.target.value; this.changed(); } }), () => subList);
     const kindOpts = [...KIND_OPTS, { value: "VISUAL", icon: "image", label: "Visual", title: "Visual bonus", disabled: q.type !== "BONUS" }]
       .map((o) => (phone && o.icon ? { ...o, label: null, title: o.title || o.label } : o));
@@ -787,7 +823,12 @@ export class Editor {
       if (x.tagName === "TEXTAREA" || (x.tagName === "INPUT" && !["checkbox", "radio", "button", "file", "color"].includes(x.type))) x.readOnly = true;
       else x.disabled = true;
     });
+    // a redraw of the same question (a save, a lint fix) keeps the heights someone dragged its boxes to
+    const heights = this.shownId === q.id ? [...this.main.querySelectorAll("textarea[data-path]")].filter((t) => t.style.height)
+      .map((t) => [t.dataset.path, t.style.height]) : [];
     clear(this.main, card);
+    for (const [path, ht] of heights) { const t = card.querySelector(`textarea[data-path='${path}']`); if (t && !t.classList.contains("itembox")) t.style.height = ht; }
+    this.shownId = q.id;
     this.drawAI(q);
     this.refresh();
     this.sortables(card, q);
@@ -1182,8 +1223,8 @@ export class Editor {
    *  selected ones (or, with none selected, Backspace the last); Ctrl+V adds pasted answers split at ";" or new lines.
    *  Chips drag within a box and between ACCEPT and REJECT. */
   chips(x, field, cls, sign, onCount) {
-    const box = h("div.chips." + cls, { title: field === "accept" ? "Accept" : "Reject", "data-field": field });
-    const picked = new Set();
+    const box = h("div.chips." + cls, { "data-field": field });
+    const picked = new Set(), sel = { anchor: null, at: null };
     const add = (text) => {
       const vals = String(text).split(/\s*(?:;|\n)\s*/).map((v) => convertText(v.trim()).text).filter(Boolean);
       if (!vals.length) return false;
@@ -1197,6 +1238,16 @@ export class Editor {
       const inp = h("input.pending.capsph", { placeholder: x[field].length ? "" : field === "accept" ? "Accept" : "Reject", onkeydown: (e) => {
         const mod = e.ctrlKey || e.metaKey, empty = !e.target.value;
         if (e.key === "Enter") { e.preventDefault(); if (commit(e.target)) { draw(); box.querySelector("input").focus(); } }
+        else if (e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight") && empty && x[field].length) {
+          // Shift+arrows pick chips from the box's end leftward (and back), like selecting text
+          e.preventDefault();
+          const n = x[field].length;
+          if (sel.anchor == null || !picked.size) { sel.anchor = n; sel.at = n; }
+          sel.at = Math.max(0, Math.min(n, sel.at + (e.key === "ArrowLeft" ? -1 : 1)));
+          picked.clear();
+          for (let i = Math.min(sel.anchor, sel.at); i < Math.max(sel.anchor, sel.at); i++) picked.add(i);
+          mark();
+        }
         else if (mod && e.key.toLowerCase() === "a" && empty && x[field].length) { e.preventDefault(); x[field].forEach((_, i) => picked.add(i)); mark(); }
         else if (mod && e.key.toLowerCase() === "c" && picked.size) { e.preventDefault(); navigator.clipboard?.writeText([...picked].sort((a, b) => a - b).map((i) => x[field][i]).join("; ")); }
         else if ((e.key === "Backspace" || e.key === "Delete") && empty && (picked.size || (e.key === "Backspace" && x[field].length))) {
@@ -1210,9 +1261,9 @@ export class Editor {
         if (!t || (!/[;\n]/.test(t) && e.target.value)) return;   // a plain word into a half-typed answer: the browser's own paste
         e.preventDefault();
         if (add(t)) { draw(); box.querySelector("input").focus(); }
-      }, onblur: (e) => { if (commit(e.target)) draw(); } });
+      }, onblur: (e) => { if (commit(e.target)) draw(); else if (picked.size) { picked.clear(); sel.anchor = null; mark(); } } });
       inp.commit = () => commit(inp);
-      clear(box, x[field].map((a, i) => h("span.pill.sm", { "data-i": i, onclick: (e) => { if (e.target.closest("button")) return; picked.has(i) ? picked.delete(i) : picked.add(i); mark(); box.querySelector("input").focus(); } },
+      clear(box, x[field].map((a, i) => h("span.pill.sm", { "data-i": i, onmousedown: (e) => { if (!e.target.closest("button")) e.preventDefault(); }, onclick: (e) => { if (e.target.closest("button")) return; picked.has(i) ? picked.delete(i) : picked.add(i); mark(); box.querySelector("input").focus(); } },
         h("span", { html: renderText(a) }),
         h("button", { type: "button", title: "Remove", onclick: () => { x[field].splice(i, 1); picked.clear(); this.changed(); onCount(x[field].length); draw(); } }, "×"))), inp);
       mark();
@@ -1316,6 +1367,7 @@ export class Editor {
         await copyText(r.csv);
       }),
       many ? null : item("magnifying-glass", "Plagiarism check", () => this.similarDialog(q)),
+      many ? null : item("google", "Search Google", () => searchGoogle(q)),
       item("robot", "Copy AI prompt", async () => {
         await copyText((await api.post("/api/prompt", many ? { kind: "check", questions: list, level: this.p.level } : { kind: "check", question: q, level: this.p.level })).text);
       }),
@@ -1656,6 +1708,8 @@ export class Editor {
       if (q._restore) o.restore = q._restore;
       return o;
     });
+    const sent = new Map(send.map((q) => [q.id, canon(q)]));   // what was saved (typing meanwhile stays unsaved)
+    const started = Date.now();
     try {
       const r = await api.post(`/api/packets/${this.p.id}/save`, { questions: payload, force: [...this.force] });
       this.force.clear();
@@ -1669,13 +1723,14 @@ export class Editor {
           else if (res.status === "ok" && q.author && q.author.id !== state.me.person.id && !(q.contributors || []).some((c) => c.id === state.me.person.id))
             q.contributors = [...(q.contributors || []), { id: state.me.person.id, name: state.me.person.username }];
           delete q._conflict; delete q._restore;
-          q._orig = canon(q);
+          q._orig = sent.get(q.id) ?? canon(q);
         } else { q._conflict = res; problems++; }
       }
       for (const q of this.qs) if (r.positions[q.id] != null) q.position = r.positions[q.id];
       this.loadedOrder = this.qs.filter((q) => q.version != null).map((q) => q.id).join(",");
       if (r.removed) toast("Unsupported character removed", "warn");
-      toast(problems ? "Not saved" : "Saved", problems ? "bad" : "ok");
+      // someone typing again before the answer came: no "Saved" popup in their way
+      if (problems || !(this.lastEditAt > started)) toast(problems ? "Not saved" : "Saved", problems ? "bad" : "ok");
       // the offline packet that was merged in: keep it, or throw it away now
       if (this.mergedFrom && !problems) {
         const from = this.mergedFrom;
@@ -2056,6 +2111,51 @@ export class Editor {
   }
 
   /** The packet in numbers: each subject's questions (and blanks) by subcategory, the top three writers, when it was made. */
+  /** Filter the rail: words, categories, subcategories, types, formats, authors, contributors and AI check states, as
+   *  choices (the search bar's terms that make sense inside one packet). */
+  filterDialog() {
+    const F = structuredClone(this.filter || {});
+    const qs = this.qs;
+    const uniq = (xs) => [...new Set(xs.filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b)));
+    const group = (key, opts) => {
+      F[key] ||= [];
+      return h("div.row.wrap", opts.map(([v, l]) => {
+        const b = h("button.pill.sm" + (F[key].includes(v) ? ".b" : ".ghost"), { type: "button", onclick: () => {
+          const i = F[key].indexOf(v); if (i >= 0) F[key].splice(i, 1); else F[key].push(v);
+          b.className = "pill sm " + (F[key].includes(v) ? "b" : "ghost");
+        } }, l);
+        return b;
+      }));
+    };
+    const words = h("input.box", { placeholder: "Search", value: F.text || "", style: { width: "100%" } });
+    const subjects = uniq(qs.map((q) => q.subject)).sort((a, b) => (SUBJECTS.indexOf(a) + 99) % 99 - (SUBJECTS.indexOf(b) + 99) % 99);
+    const rows = [
+      ["Category", group("subjects", subjects.map((x) => [x, SHORT[x] || x]))],
+      ["Subcategory", group("subcats", uniq(qs.map((q) => q.subcategory)).map((x) => [x, x]))],
+      ["Type", group("types", [["TOSS-UP", "TU"], ["BONUS", "B"]])],
+      ["Format", group("kinds", [["SA", "SA"], ["MC", "MC"], ["IDENTIFY", "Identify"], ["ORDER", "Order"], ["VISUAL", "Visual"]])],
+      ["Author", group("authors", uniq(qs.map((q) => q.author?.name)).map((x) => [x, x]))],
+      ["Contributor", group("contribs", uniq(qs.flatMap((q) => (q.contributors || []).map((c) => c.name))).map((x) => [x, x]))],
+      ["AI check", group("checks", [["verified", "Verified"], ["minor", "Minor"], ["major", "Major"], ["none", "None"]])],
+      ["Written", group("filled", [["yes", "Written"], ["no", "Blank"]])],
+    ];
+    const d = dialog({ class: "wide" }, h("h2", icon("filter"), " Filter"), words,
+      h("table.kvtable.filtertable", h("tbody", rows.filter(([, el]) => el.children.length).map(([k, el]) => h("tr", h("td.soft", k), h("td", el))))),
+      h("div.actions", btn("btn icon", "xmark", null, "Cancel", () => d.close()),
+        btn("btn solid icon", "check", null, "Apply", () => {
+          F.text = words.value.trim();
+          const any = F.text || Object.entries(F).some(([k, v]) => Array.isArray(v) && v.length);
+          this.filter = any ? F : null;
+          d.close();
+          const cur = this.q();
+          if (this.filter && cur && !matchFilter(cur, this.filter)) {   // the open question is hidden: open the first one shown
+            const first = this.qs.find((x) => matchFilter(x, this.filter));
+            if (first) { this.cur = first.id; this.drawCard(); }
+          }
+          this.drawRail();
+        })));
+  }
+
   statsDialog() {
     const qs = this.qs, by = {};
     for (const q of qs) {
@@ -2546,6 +2646,50 @@ export class Editor {
       if (this.qs[i]) this.pick(this.qs[i].id);
     } else if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); const q = this.q(); if (q) this.startCheck(q); }
   }
+}
+
+const checkState = (q) => (!q.check || q.check.stale ? "none" : { Verified: "verified", "Minor Issues": "minor", "Major Issues": "major" }[q.check.verdict] || "none");
+/** Whether a question passes the rail's filter (each kind of choice: any of those chosen; words: all of them). */
+function matchFilter(q, F) {
+  const has = (k, v) => !F[k]?.length || F[k].includes(v);
+  if (!has("subjects", q.subject) || !has("subcats", q.subcategory) || !has("types", q.type) || !has("kinds", q.kind)) return false;
+  if (!has("authors", q.author?.name) || !has("checks", checkState(q)) || !has("filled", hasContent(q) ? "yes" : "no")) return false;
+  if (F.contribs?.length && !(q.contributors || []).some((c) => F.contribs.includes(c.name))) return false;
+  if (F.text) {
+    const body = [q.stem, ...(q.options || []), q.answer, q.answer_text, ...(q.accept || []), ...(q.reject || []), q.notes,
+      ...(q.parts || []).flatMap((p) => [p.stem, ...(p.options || []), p.answer])].join(" ").toLowerCase();
+    if (!F.text.toLowerCase().split(/\s+/).every((w) => body.includes(w))) return false;
+  }
+  return true;
+}
+const filterSummary = (F) => String([F.text ? 1 : 0, ...Object.values(F).map((v) => (Array.isArray(v) ? v.length : 0))].reduce((a, b) => a + b, 0));
+
+/** The first text that differs between two states of a question (FIELDS_UNDO values): its path, and the range of what
+ *  came back (selected) or, if text went away, the place it was (the cursor). */
+function textChange(a, b) {
+  const walk = (x, y, path) => {
+    if (typeof x === "string" || typeof y === "string") {
+      const s1 = typeof x === "string" ? x : "", s2 = typeof y === "string" ? y : "";
+      if (s1 === s2) return null;
+      let p = 0;
+      while (p < s1.length && p < s2.length && s1[p] === s2[p]) p++;
+      let e = 0;
+      while (e < s1.length - p && e < s2.length - p && s1[s1.length - 1 - e] === s2[s2.length - 1 - e]) e++;
+      return { path, from: p, to: s2.length - e };
+    }
+    if (Array.isArray(y) || (y && typeof y === "object")) {
+      for (const k of Object.keys(y)) {
+        const r = walk(x?.[k], y[k], [...path, Array.isArray(y) ? Number(k) : k]);
+        if (r) return r;
+      }
+    }
+    return null;
+  };
+  for (let i = 0; i < FIELDS_UNDO.length; i++) {
+    const r = walk(a[i], b[i], [FIELDS_UNDO[i]]);
+    if (r) return r;
+  }
+  return {};
 }
 
 const FIELDS_UNDO = ["type", "subject", "subcategory", "kind", "stem", "options", "answer", "answer_text", "accept", "reject", "notes", "image", "parts", "dismissed"];

@@ -66,6 +66,16 @@ export function plainText(s) {
   return out.join("").replace(/\\\$/g, "$");
 }
 
+/** A question's text and choices (no answer) as plain words, for a web search. */
+export function searchText(q) {
+  const one = (x) => [x.stem, ...(x.options || [])];
+  const parts = q.kind === "VISUAL" ? [q.stem, ...(q.parts || []).flatMap(one)] : one(q);
+  return parts.filter(Boolean).map((t) => plainText(t).replace(/ \(Missing read guide\)/g, "").replace(/\$/g, ""))
+    .join(" ").replace(/\s+/g, " ").trim().slice(0, 1500);
+}
+/** Opens a Google search for the question in a new tab. */
+export function searchGoogle(q) { window.open("https://www.google.com/search?q=" + encodeURIComponent(searchText(q)), "_blank", "noopener"); }
+
 const FORMAT = { SA: "Short Answer", MC: "Multiple Choice", IDENTIFY: "Short Answer", ORDER: "Short Answer", VISUAL: "Visual Bonus" };
 
 function listAnswer(x) {

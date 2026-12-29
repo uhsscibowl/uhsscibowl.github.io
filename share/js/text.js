@@ -209,8 +209,11 @@ function unitHits(s) {
 function bareVariables(s) {
   const out = [];
   eachText(s, (t, off) => {
-    // a lone letter, not part of a word (accented letters count: the K of "Köppen" is not a variable)
+    // a lone letter, not part of a word (accented letters count: the K of "Köppen" is not a variable), nor of an
+    // abbreviation with periods ("i.e.", "e.g.", "U.S.")
+    const abbr = [...t.matchAll(/(?<![\p{L}\p{N}])(?:\p{L}\.){2,}/gu)].map((m) => [m.index, m.index + m[0].length]);
     for (const m of t.matchAll(/(?<![\p{L}\p{N}_'\\/-])([B-HJ-Zb-z])(?![\p{L}\p{N}_'/-])/gu)) {
+      if (abbr.some(([a, b]) => m.index >= a && m.index < b)) continue;
       const before = t.slice(0, m.index), after = t.slice(m.index + 1);
       if (LABEL_BEFORE.test(before) || LABEL_AFTER.test(after)) continue;
       if (/\(read:[^)]*$/.test(before)) continue;
@@ -482,7 +485,7 @@ export function previewHTML(q) {
     let s = `<div class="ans">ANSWER: ${renderText(composeAnswer(x))}</div>`;
     if (x.accept.length) s += `<div>ACCEPT: ${x.accept.map(renderText).join("; ")}</div>`;
     if (x.reject.length) s += `<div>DO NOT ACCEPT: ${x.reject.map(renderText).join("; ")}</div>`;
-    return s;
+    return `<div class="answers">${s}</div>`;
   };
   const one = singlePart(q);
   if (one) return body(one) + ans(one) + (q.notes ? `<div class="read">NOTE: ${renderText(q.notes)}</div>` : "");

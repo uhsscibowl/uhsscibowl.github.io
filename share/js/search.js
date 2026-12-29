@@ -1,7 +1,7 @@
 // Search (spec §7.1): one bar, an ⓘ listing the keys, chips for key values, question cards as results.
 import { api, fetchFile } from "./api.js";
 import { directory, state } from "./app.js";
-import { btn, clear, debounce, download, fail, h, icon, popover } from "./dom.js";
+import { btn, clear, copyText, debounce, download, fail, h, icon, popover } from "./dom.js";
 import { SUBJECTS, previewHTML } from "./text.js";
 
 const KEYS = [["author:", "author:ctimothy"], ["contributor:", "contributor:yrc"], ["sub:", "sub:chemistry"], ["cat:", 'cat:"organic chemistry"'],
@@ -43,32 +43,74 @@ export async function searchScreen(panel) {
       inp.focus(); clear(chips); run();
     } }, v)));
   };
-  const run = debounce(async () => {
+  // one search at a time: a newer one stops the older (its answer is never shown); the spinner stays until the newest is in
+  let seq = 0, ctl = null;
+  const spin = h("div.searchstate.bigspin", icon("spinner"));
+  const run0 = async () => {
     const q = inp.value.trim();
     sessionStorage.setItem("share.q", q);
-    if (!q) { clear(out); last = []; csv.disabled = true; return; }
+    const mine = ++seq;
+    ctl?.abort();
+    // a single letter isn't worth a search (slow, and nothing to find)
+    if (q.replace(/-?[a-z]+:("[^"]*"|\S*)/gi, "").replace(/\s/g, "").length < 2 && !/[a-z]+:\S/i.test(q)) { clear(out); last = []; csv.disabled = md.disabled = true; return; }
+    ctl = new AbortController();
     try {
-      const { results } = await api.post("/api/search", { q });
+      const { results } = await api.post("/api/search", { q }, { signal: ctl.signal });
+      if (mine !== seq) return;
       last = results;
-      csv.disabled = !results.length;
-      clear(out, results.length ? results.map(result) : null);
-    } catch (e) { fail(e); }
-  }, 300);
+      csv.disabled = md.disabled = !results.length;
+      const words = q.match(/"[^"]+"|\S+/g)?.filter((w) => !/^-|^[a-z]+:/i.test(w)).map((w) => w.replace(/"/g, "")) || [];
+      clear(out, results.length ? results.map((r) => result(r, words)) : h("div.searchstate.none", icon("magnifying-glass"), h("div", "No questions match")));
+    } catch (e) { if (e.name !== "AbortError" && mine === seq) { clear(out); fail(e); } }
+  };
+  const wait = debounce(run0, 300);
+  const run = () => {
+    const q = inp.value.trim();
+    if (q && !out.contains(spin)) clear(out, spin);
+    wait();
+  };
   inp.addEventListener("input", () => { suggest(); run(); });
   inp.addEventListener("click", suggest);
-  clear(panel, h("div.searchbar", info, inp, csv), chips, out);
+  const md = btn("btn icon", "paragraph", null, "Copy Markdown", async () => {
+    const { questionMarkdown } = await import("./markdown.js");
+    copyText(last.map((r, i) => questionMarkdown(r, i + 1)).join("\n---\n\n"));
+  }, { disabled: true });
+  clear(panel, h("div.searchbar", info, inp, md, csv), chips, out);
   if (inp.value) run();
   inp.focus();
 }
 
-function result(r) {
+function result(r, words = []) {
   const c = r.check && !r.check.stale ? r.check.verdict : null;
   const badge = c ? h("span.badge." + { Verified: "verified", "Minor Issues": "minor", "Major Issues": "major" }[c], { title: c },
     { Verified: "✓", "Minor Issues": "!", "Major Issues": "!!" }[c]) : h("span.badge", { title: "Unchecked" });
-  return h("div.result." + (r.type === "TOSS-UP" ? "tu" : "b"),
+  const body = h("div", { html: previewHTML(r) });
+  mark(body, words);
+  const box = h("div.result." + (r.type === "TOSS-UP" ? "tu" : "b"),
     h("div.row", h("span.pill.sm." + (r.type === "TOSS-UP" ? "tu" : "b"), r.type === "TOSS-UP" ? "TU" : "B"),
       h("span.pill.sm", r.subject), r.subcategory ? h("span.pill.sm.tint", r.subcategory) : null, badge, h("span.grow"),
       r.author_name ? h("span.pill.sm", icon("pen-nib"), r.author_name) : null,
       h("a.pill.sm", { href: `#/p/${r.packet_id}/q/${r.id}`, title: r.can_edit ? "Edit" : "Open" }, icon(r.can_edit ? "pen" : "eye"), r.packet_name, h("span.soft", `(${r.school_name})`))),
-    h("div", { html: previewHTML(r) }));
+    body,
+    // the answer stays hidden until asked for
+    h("button.pill.sm.ghost.showans", { type: "button", onclick: (e) => { box.classList.toggle("show"); e.currentTarget.replaceChildren(icon(box.classList.contains("show") ? "eye-slash" : "eye"), " ANSWER"); } },
+      icon("eye"), " ANSWER"));
+  return box;
+}
+
+/** Marks the searched words in a result's text (not inside typeset math). */
+function mark(root, words) {
+  const ws = words.filter((w) => w.length >= 2).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (!ws.length) return;
+  const re = new RegExp(`(${ws.join("|")})`, "gi");
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.parentElement.closest(".katex") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) });
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  for (const n of nodes) {
+    if (!re.test(n.data)) continue;
+    re.lastIndex = 0;
+    const frag = document.createDocumentFragment();
+    n.data.split(re).forEach((part, i) => frag.append(i % 2 ? h("mark", part) : part));
+    n.replaceWith(frag);
+  }
 }

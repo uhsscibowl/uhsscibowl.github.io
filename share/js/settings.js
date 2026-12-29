@@ -164,9 +164,13 @@ export async function settingsScreen(panel) {
     which, (o) => { which = o.key; drawBody(); }, "Preset") : null;
   pick?.classList.add("presetsel");
   drawBody();
+  const split = toggle("Split up", "shuffle", prefs.move_split !== false, (v) => { prefs.move_split = v; save(); });
+  split.hidden = prefs.move_blanks === false;
   clear(panel, h("div.sections",
     h("section.section.wide", h("h3", icon("file-pdf"), "Customizations", pick, h("span.grow"), reset), body),
-    h("section.section", h("h3", icon("pen"), "Editor"), h("div.row", toggle("Lint", "spell-check", prefs.lint !== false, (v) => { prefs.lint = v; save(); }))),
+    h("section.section", h("h3", icon("pen"), "Editor"), h("div.row", toggle("Lint", "spell-check", prefs.lint !== false, (v) => { prefs.lint = v; save(); }),
+      toggle("Replace blanks", "arrow-right-to-bracket", prefs.move_blanks !== false, (v) => { prefs.move_blanks = v; save(); split.hidden = !v; }),
+      split)),
     h("section.section", h("h3", icon("graduation-cap"), "Grade"), h("div.row", myGrade(me))),
     cap ? h("section.section", h("h3", icon("discord"), "Discord"),
       h("input.box.mono", { value: me.person.discord || "", placeholder: "Discord", onchange: async (e) => {

@@ -986,7 +986,14 @@ def save(pid: int, request: Request, data: dict = Body(default={})):
 def question_rows(db, ids):
     if not ids:
         return []
-    return db.all(f"SELECT id, packet_id FROM questions WHERE id IN ({','.join('?' * len(ids))})", *ids)
+    return db.all(f"SELECT id, packet_id, type, subject FROM questions WHERE id IN ({','.join('?' * len(ids))})", *ids)
+
+
+def blank_row(r):
+    """A question row with nothing written in it (no text, answer, choices, parts or picture)."""
+    opts = jload(r["options"], []) if r["options"] else []
+    return not (r["stem"] or "").strip() and not (r["answer"] or "").strip() and not any(str(o).strip() for o in opts) \
+        and not jload(r["parts"], []) and not r["image_id"]
 
 
 @app.post("/api/questions/move")
@@ -1035,6 +1042,33 @@ def move(request: Request, data: dict = Body(default={})):
                     slots = [(final.index(x) + 1) * 1024 for x in ids]
         # out of the Deleted packet: brought back (no longer deleted); into it: deleted now
         into_bin = db.one("SELECT 1 FROM packets WHERE id = ? AND kind = 'deleted'", target) is not None
+        kind = (tx.one("SELECT kind FROM packets WHERE id = ?", target) or {}).get("kind")
+        drop = []
+        # the mover's setting (on by default): a moved question takes the place of a blank question of the same type and
+        # subject in the target packet (deleted); "split" lets each go to its own blank, else they stay together at the first
+        if not anchor and not kind and data.get("replace_blanks", True):
+            blanks = [r for r in tx.all("SELECT id, position, type, subject, stem, answer, options, parts, image_id FROM questions "
+                                        "WHERE packet_id = ? ORDER BY position", target) if r["id"] not in rows and blank_row(r)]
+            if data.get("split", True):
+                for i, qid in enumerate(ids):
+                    b = next((x for x in blanks if x["type"] == rows[qid]["type"] and x["subject"] == rows[qid]["subject"]), None)
+                    if b:
+                        slots[i] = b["position"]
+                        blanks.remove(b)
+                        drop.append(b["id"])
+            else:
+                first = rows[ids[0]]
+                b = next((x for x in blanks if x["type"] == first["type"] and x["subject"] == first["subject"]), None)
+                if b:
+                    k = blanks.index(b)
+                    run = [x for x in blanks[k:k + len(ids)]]
+                    matched = [x for x, qid in zip(run, ids) if x["type"] == rows[qid]["type"] and x["subject"] == rows[qid]["subject"]]
+                    nxt = tx.one("SELECT MIN(position) AS m FROM questions WHERE packet_id = ? AND position > ?", target, b["position"])["m"]
+                    hi = nxt if nxt is not None else b["position"] + 1024 * (len(ids) + 1)
+                    slots = [b["position"] + (hi - b["position"]) * i / (len(ids) + 1) for i in range(len(ids))]
+                    drop = [x["id"] for x in matched]
+        if drop:
+            tx.many([(f"DELETE FROM questions WHERE id IN ({','.join('?' * len(drop))})", tuple(drop))])
         tx.many([("UPDATE questions SET packet_id = ?, position = ?, version = version + 1, updated_at = ?, updated_by = ?, "
                   "deleted_at = ? WHERE id = ?", (target, slots[i - 1], t, me.id, t if into_bin else None, qid)) for i, qid in enumerate(ids, 1)] +
                 ([] if into_bin else [(f"DELETE FROM deleted_questions WHERE id IN ({','.join('?' * len(ids))})", tuple(ids))]) +
@@ -1360,6 +1394,10 @@ def clear_ai(qid: str, request: Request):
     # what it said is kept for half an hour, so Ctrl+Z on the page can bring it back (/restore-ai)
     old = db.one("SELECT " + ", ".join(CHECK_COLS) + " FROM questions WHERE id = ?", qid)
     shared.put(f"clr:{qid}", dict(old), 1800)
+    if old and old["check_verdict"] == "Verified":   # Verified stays (nobody wants to lose it); only its suggestions go
+        db.run("UPDATE questions SET check_feedback = '', check_also_accept = '[]', check_answer = NULL, check_dispute = NULL, "
+               "check_type = NULL, check_subject = NULL, check_subcategory = NULL WHERE id = ?", qid)
+        return {"check": check_info(db.one("SELECT * FROM questions WHERE id = ?", qid))}
     db.run("UPDATE questions SET check_hash = NULL, check_verdict = NULL, check_feedback = NULL, check_type = NULL, "
            "check_subject = NULL, check_subcategory = NULL, check_also_accept = NULL, check_neg_bait = NULL, "
            "check_difficulty = NULL, checked_at = NULL, checked_by = NULL, check_model = NULL, check_thoughts = NULL, "

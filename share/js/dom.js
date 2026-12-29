@@ -119,7 +119,7 @@ export async function copyText(text, detail = null) {
   catch { message("Failed", { kind: "bad" }); }
 }
 
-const BRANDS = new Set(["discord"]);   // brand icons (Font Awesome's brands font), whatever style is asked for
+const BRANDS = new Set(["discord", "google"]);   // brand icons (Font Awesome's brands font), whatever style is asked for
 export const icon = (name, style = "solid") => h(`i.fa-${BRANDS.has(name) ? "brands" : style}.fa-${name}`, { "aria-hidden": "true" });
 /** Offline: Wi-Fi with a line through it. */
 export const offIcon = () => h("span.officon", { "aria-hidden": "true" }, icon("wifi"), icon("slash"));
@@ -160,6 +160,8 @@ export function savedLater() {
   clearTimeout(savedTimer);
   savedTimer = setTimeout(() => { savedTimer = null; toast("Saved", "ok", 1000); }, 5000);
 }
+// typing again before it shows: no popup at all (it would get in the way; the change is saved anyway)
+document.addEventListener("input", () => { if (savedTimer) { clearTimeout(savedTimer); savedTimer = null; } }, true);
 /** Pills with × plus a type-to-find box that adds an existing item or a new one (Enter): packet tags, groups.
  *  `cur`: the chosen names (changed in place); `all()`: every existing name; onAdd(name) and onRemove(name) save. */
 export function tagEditor(cur, all, { prefix = "#", ic = "hashtag", onAdd, onRemove, readOnly = false, tip = null } = {}) {

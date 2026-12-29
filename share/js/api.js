@@ -43,6 +43,7 @@ export class ApiErr extends Error {
 // doesn't answer is a read from the real backend if it is a GET, and refused otherwise.
 export const demo = { on: 0, handle: null, refuse: null };
 const READS = [/^\/api\/(directory|tags|me|budget)$/, /^\/api\/images\/\d+$/];
+const READ_POSTS = [/^\/api\/search$/, /^\/api\/questions\/similar$/];
 
 async function req(method, path, body, opts = {}) {
   if (demo.on && demo.handle) {
@@ -53,7 +54,8 @@ async function req(method, path, body, opts = {}) {
   }
   if (cache.stale && !opts.fresh) {   // still loading: cached reads, no changes
     if (method === "GET" && cache.get(path) !== undefined && !opts.raw) return structuredClone(cache.get(path));
-    if (method !== "GET") { cache.refuse?.(); throw new ApiErr(0, cache.offline ? "offline" : "loading"); }
+    // reads sent as POST (search, plagiarism check) go through while loading; only changes wait
+    if (method !== "GET" && (cache.offline || !READ_POSTS.some((re) => re.test(path)))) { cache.refuse?.(); throw new ApiErr(0, cache.offline ? "offline" : "loading"); }
   }
   const headers = {};
   const c = code.get();

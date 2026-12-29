@@ -139,7 +139,7 @@ export async function packetsScreen(panel) {
         p.tags.map((t) => h("span.pill.sm.tint", "#" + t)),
         h("span.grow"),
         // a published packet's PDF was made when it was published, so it downloads right away
-        pdf ? h("button.btn.sm", { type: "button", onclick: (e) => { e.preventDefault(); e.stopPropagation(); downloadPdf(e.currentTarget, p); } }, "Download ", icon("file-pdf")) : null,
+        pdf ? h("button.btn.sm.icon", { type: "button", title: "Download PDF", onclick: (e) => { e.preventDefault(); e.stopPropagation(); downloadPdf(e.currentTarget, p); } }, icon("file-pdf")) : null,
         pdf ? h("button.btn.sm.icon", { type: "button", title: "Web version", onclick: (e) => { e.preventDefault(); e.stopPropagation(); location.hash = `#/read/${p.id}`; } }, icon("globe")) : null,
         p.published_at && !pdf ? h("span.lock", icon("lock")) : null,
         h("span.count", { title: `${p.filled} written/${p.count} total` }, `${p.filled}/${p.count}`)));

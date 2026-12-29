@@ -89,7 +89,7 @@ export async function genScreen(panel, parts) {
           const d = dialog(h("h2", icon("paste"), " Sets"), ta, h("div.actions", btn("btn icon", "xmark", null, "Cancel", () => d.close()),
             btn("btn solid icon", "check", null, "Done", (e) => {
               const { got, miss } = setsFrom(ta.value, setNames());
-              if (!got.length) { shake(e.currentTarget, ta); return; }
+              if (!got.length && ta.value.trim()) { shake(e.currentTarget, ta); return; }   // blank: no sets chosen (every set)
               st.sets.splice(0, st.sets.length, ...got); keep(); setBox.redraw(); d.close();
               if (miss.length) message(`${miss.length} unknown`, { kind: "warn", detail: miss.join("; ") });
             })));
