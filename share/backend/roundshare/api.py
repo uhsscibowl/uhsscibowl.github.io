@@ -901,7 +901,7 @@ def put_admin_discord(request: Request, data: dict = Body(default={})):
     c = discordbot.cfg(db)
     for k in ("channels", "categories"):
         if isinstance(data.get(k), dict):
-            c[k] = {**(c.get(k) or {}), **{a: str(b) for a, b in data[k].items() if a in ("verify", "roundshare", "admin", "packets") and b}}
+            c[k] = {**(c.get(k) or {}), **{a: str(b) for a, b in data[k].items() if a in ("verify", "roundshare", "admin", "info", "captains", "packets", "voice") and b}}
     if "admin_person" in data:
         p = db.one("SELECT id, discord FROM people WHERE id = ? AND role = 'captain'", int(data["admin_person"] or 0))
         if not p:

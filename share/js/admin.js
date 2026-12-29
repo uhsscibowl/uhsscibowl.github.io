@@ -212,8 +212,11 @@ export async function adminScreen(panel) {
       d.channels.length ? [
         h("tr", h("td.soft", "Verify"), h("td", pickCh("channels", "verify", 0))),
         h("tr", h("td.soft", "Roundshare"), h("td", pickCh("channels", "roundshare", 0))),
+        h("tr", h("td.soft", "Info"), h("td", pickCh("channels", "info", 0))),
+        h("tr", h("td.soft", "Captains"), h("td", pickCh("channels", "captains", 0))),
         h("tr", h("td.soft", "Admin channel"), h("td", pickCh("channels", "admin", 0))),
-        h("tr", h("td.soft", "Packets"), h("td", pickCh("categories", "packets", 4)))] : null)));
+        h("tr", h("td.soft", "Packets"), h("td", pickCh("categories", "packets", 4))),
+        h("tr", h("td.soft", "Scrims"), h("td", pickCh("categories", "voice", 4)))] : null)));
   })();
   // Pacific hours when one web container stays up (no wait for the first visit), from the code
   const warm = h("section.section", h("h3", icon("fire"), "Warm hours"), h("b.mono", { title: "Pacific time" }, set.warm_hours || "–"));
