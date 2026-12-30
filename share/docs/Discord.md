@@ -3,9 +3,11 @@
 Everything the Roundshare bot says. Edit freely: each `## key` is one message, and the text under it (up to the next `## `) is what the bot sends, inside an embed. Write each paragraph on one line (Discord wraps it). Words in single braces like {username} are filled in by the bot; keep them as they are. Discord formatting works: **bold**, *italics*, `code`, and "- " bullets. Deployed with the backend (loaded by `backend/roundshare/discordbot.py`). Never write two opening braces in a row in this file.
 
 ## verify_message
-**Welcome to the Roundshare server!**
-Press **Verify** below and enter your Roundshare login code (the ten-character code you sign in with on the website). The bot sets your nickname to your Roundshare username and gives you your school's and grade's roles.
-No account yet? Ask your school's captain for your school's join code, make an account at {site}, then come back.
+**Welcome to our Science Bowl packet exchange server!**
+
+Press **Verify** and enter your login token (the ten-character code you sign in with on the website). The bot sets your nickname to your website username and gives you the appropriate roles.
+
+-# **No account yet?** Ask your captain for your school's join code and make an account at [bowl.uhsscienceclub.org/share/](https://bowl.uhsscienceclub.org/share/).
 
 ## verify_button
 Verify
@@ -14,19 +16,19 @@ Verify
 Verify
 
 ## verify_label
-Your ten-character login code (from website)
+Your ten-character login token (from website)
 
 ## already
 You're already verified as **{username}**.
 
 ## bad_code
-Code not recognized. Ask your captain for a new one if you've lost yours.
+Login token not recognized. Ask your captain for a new one if you've lost yours.
 
 ## throttled
 Too many tries. Wait ten minutes, then try again.
 
 ## join_code
-That's your school's **join code**, not a login code. Make your own account first at {site} (type the join code where it asks for a code), then come back and verify with the login code it gives you.
+That's your school's **join code**, not a login token. Make your own account first at [bowl.uhsscienceclub.org/share/](https://bowl.uhsscienceclub.org/share/) (type the join code where it asks for a code), then verify with the login token it gives you.
 
 ## taken_person
 That Roundshare account is already linked to another Discord account. Ask {admin} for help.
@@ -47,7 +49,7 @@ No
 Done! Welcome, **{username}**.
 
 ## not_you
-No problem. Press **Verify** again and enter your own login code.
+No problem. Press **Verify** again and enter your own login token.
 
 ## not_verified
 Verify first in {verify}.
@@ -59,26 +61,27 @@ Top writers: {timeframe}
 No questions written in that time.
 
 ## stats_footer
-Non-blank questions authored
+(non-blank questions authored)
 
 ## bad_dates
 I couldn't read those dates. Write them like 1/4/27.
 
 ## token_confirm
-Get a new login code? Your current code stops working right away.
+Get a new login token? Your current one stops working right away.
 
 ## token_new
-Your new login code: `{code}`
-It's shown only once: keep it somewhere safe. Your old code no longer works.
+Your new login token: `{code}`
+
+It's shown only once: keep it somewhere safe. Your old one no longer works.
 
 ## token_cancel
-Kept your current code.
+Kept your current login token.
 
 ## invite_not_channel
 Use this in a packet's discussion channel.
 
 ## invite_unlinked
-{user} hasn't verified yet, so the bot doesn't know their Roundshare account.
+{user} hasn't verified yet, so the bot doesn't know their website account.
 
 ## invite_no_access
 {user} can't see this packet on the site. Only a captain can add them (with **give_access**).
@@ -100,24 +103,8 @@ No messages here for a month: this channel will be deleted {when} unless someone
 ## season_warning
 The season has ended: every packet discussion channel will be deleted {when}.
 
-## ping
-**Roundshare #{number} is due {when}.** Still to publish an official packet:
-{list}
-
 ## summary_title
 Roundshare #{number} ({date})
-
-## summary_footer
-Official packets: {link}
-
-## scrim_made
-Scrim channel: opens {opens}, deleted {closes}. For {who}.
-
-## scrim_open
-This scrim channel is open. It will be deleted {closes}.
-
-## scrim_reminder
-This scrim channel will be deleted {closes}.
 
 ## bad_time
 I couldn't read that time. Write it like 7pm, 7:30 PM, or 1/5 7pm (Pacific).
@@ -129,13 +116,97 @@ No school named "{school}".
 Something broke on the site: {what}
 
 ## info
-**What the Roundshare bot does**
-- **Verification**: new members verify in #verify with their Roundshare login code; the bot sets their nickname and roles (school, grade, captain). Roles follow changes on the site.
-- **Reminders**: two days before each roundshare is due (every two weeks, 11:59 PM PT), the bot pings the captains of schools that haven't published an official packet yet, here in #roundshare, and crosses schools off as they publish. The day after, it posts a summary of who published.
-- **Packet discussions**: the Discord button on a published packet (on the site, or "(discuss on Discord)" in its PDF) opens a channel to discuss it. Channels quiet for a month are deleted a month after a warning; all of them a month after the season ends.
+**Features**
+- **Verification** — members verify with their website login token
+- **Roles** — reaction roles and keeping roles in sync with the website
+- **Reminders** — tracking packet exchange (<#{roundshare}>) and sending a reminder to each captain that's been slackin'
+- **Discussion** — click the Discord button (website or PDF) to open a channel to discuss it
+- **Scrims** — create private scrim or practice voice channels
 
 **Commands**
-- `/stats`: top question writers this week, month, season, all time, or between two dates; optionally one category or school.
-- `/scrim`: a temporary voice channel for a scrimmage, for the schools and people you choose; it opens when you say (default now) and is deleted after a number of hours (default 48).
-- `/invite @someone`: adds someone to a packet's discussion channel (captains can also give them access to the packet).
-- `/token reset`: a new login code for the website (your old one stops working).
+- `/stats` — question-writing leaderboard!
+- `/scrim create` — make a scrim voice channel (`/scrim add`, `/scrim cancel` for one you're in)
+- `/invite` — add someone to a packet discussion channel
+- `/token reset` — reset your login token
+
+## roles_message
+**Roles**
+
+Pick your subjects to see their channels (click again to remove).
+
+## role_added
+Added **{role}**.
+
+## role_removed
+Removed **{role}**.
+
+## scrim_title_new
+New scrim
+
+## scrim_schools
+Schools
+
+## scrim_people
+People
+
+## scrim_opens
+Opens
+
+## scrim_opens_hint
+Now, or e.g., 7pm or 1/5 7:30pm (Pacific)
+
+## scrim_hours
+Hours until deleted
+
+## scrim_access
+Who can join
+
+## scrim_closed
+Invite only
+
+## scrim_open_all
+Anyone (Join button)
+
+## scrim_join
+Join
+
+## scrim_made
+Made **scrim-{id}**: see {channel}.
+
+## scrim_added
+Added {who} to **scrim-{id}**.
+
+## scrim_joined
+You're in **scrim-{id}**.
+
+## scrim_none
+No such scrim (or it's over).
+
+## scrim_not_in
+Only people in that scrim can do that.
+
+## scrim_started
+It has already opened; it closes on its own.
+
+## scrim_cancelled
+Cancelled **scrim-{id}**.
+
+## scrim_embed
+**Opens** {opens}
+**Closes** {closes}
+**Schools** {schools}
+**People** {people}
+**Who can join** {access}
+**Channel** {channel}
+
+## scrim_cancelled_embed
+Cancelled.
+
+## scrim_ended
+Over: the channel was deleted {closes}.
+
+## scrim_open
+This scrim channel opens {opens} and will be deleted {closes}.
+
+## scrim_reminder
+This scrim channel will be deleted {closes}.

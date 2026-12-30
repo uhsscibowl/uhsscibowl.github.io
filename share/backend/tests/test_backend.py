@@ -930,5 +930,18 @@ def test_discord_bot(client, monkeypatch):
     st = send({"type": 2, **user, "data": {"name": "stats", "options": [{"name": "from", "value": "12/1/26"}, {"name": "to", "value": "12/31/26"}]}}).json()
     assert "12/1/26–12/31/26" in st["data"]["embeds"][0]["title"]
     assert discordbot.parse_when("1/5/27 7:30pm").isoformat().startswith("2027-01-06T03:30")
-    text_, users = discordbot.ping_text(get_db(), "2027-01-04")
-    assert "**Disco** <@777>" in text_ and users == ["777"]
+    # the tracker lists every school (❌ until it publishes); the reminder pings each missing school's captains role
+    body = discordbot.summary_body(get_db(), "2027-01-04")
+    assert "❌ Disco" in body["embeds"][0]["description"]
+    capt = discordbot.cfg(get_db())["roles"].get(f"capt:{sid}")
+    assert capt and discordbot.ping_body(get_db(), "2027-01-04", "999")["content"] == f"<@&{capt}>"
+    # /scrim create opens a popup; its submission makes scrim-1
+    m = send({"type": 2, **user, "data": {"name": "scrim", "options": [{"type": 1, "name": "create"}]}}).json()
+    assert m["type"] == 9 and m["data"]["custom_id"] == "scrim_new"
+    r = send({"type": 5, **user, "data": {"custom_id": "scrim_new", "components": [
+        {"type": 18, "component": {"custom_id": "schools", "values": [str(sid)]}}, {"type": 18, "component": {"custom_id": "users", "values": ["123"]}},
+        {"type": 18, "component": {"custom_id": "opens", "value": "1/5/27 7pm"}}, {"type": 18, "component": {"custom_id": "hours", "value": "2"}},
+        {"type": 18, "component": {"custom_id": "access", "values": ["open"]}}]}}).json()
+    assert "scrim-1" in r["data"]["embeds"][0]["description"]
+    row_ = get_db().one("SELECT * FROM scrims WHERE id = 1")
+    assert row_["access"] == "open" and "123" in row_["users"] and row_["opens_at"].startswith("2027-01-06T03:00")
