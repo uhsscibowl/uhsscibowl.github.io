@@ -48,13 +48,14 @@ export async function searchScreen(panel) {
   // one search at a time: a newer one stops the older (its answer is never shown); the spinner stays until the newest is in
   let seq = 0, ctl = null;
   const spin = h("div.searchstate.bigspin", icon("spinner"));
+  const meta = h("span.row.searchmeta");
   const run0 = async () => {
     const q = inp.value.trim();
     sessionStorage.setItem("share.q", q);
     const mine = ++seq;
     ctl?.abort();
     // a single letter isn't worth a search (slow, and nothing to find)
-    if (q.replace(/-?[a-z]+:("[^"]*"|\S*)/gi, "").replace(/\s/g, "").length < 2 && !/[a-z]+:\S/i.test(q)) { clear(out); last = []; csv.disabled = md.disabled = true; return; }
+    if (q.replace(/-?[a-z]+:("[^"]*"|\S*)/gi, "").replace(/\s/g, "").length < 2 && !/[a-z]+:\S/i.test(q)) { clear(out); clear(meta); last = []; csv.disabled = md.disabled = true; return; }
     ctl = new AbortController();
     try {
       const { results } = await api.post("/api/search", { q }, { signal: ctl.signal });
@@ -62,13 +63,15 @@ export async function searchScreen(panel) {
       last = results;
       csv.disabled = md.disabled = !results.length;
       const words = q.match(/"[^"]+"|\S+/g)?.filter((w) => !/^-|^[a-z]+:/i.test(w)).map((w) => w.replace(/"/g, "")) || [];
-      if (!results.length) { clear(out, h("div.searchstate.none", icon("magnifying-glass"), h("div", "No questions match"))); return; }
+      if (!results.length) { clear(meta); clear(out, h("div.searchstate.none", icon("magnifying-glass"), h("div", "No questions match"))); return; }
       const { questionList } = await import("./reader.js");
       const { DEFAULTS } = await import("./settings.js");
       const ql = questionList({ questions: results, settings: { ...DEFAULTS, answers: false, subcategories: true, authors: "usernames", ids: true, tags: true },
         number: (q, i) => i + 1, extra: (r) => [badge(r), h("a.pill.sm", { href: `#/p/${r.packet_id}/q/${r.id}`, title: r.can_edit ? "Edit" : "Open" },
           icon(r.can_edit ? "pen" : "eye"), r.packet_name, h("span.soft", ` (${r.school_name})`))], mark: (el) => mark(el, words) });
-      clear(out, h("div.row.searchcount", h("span.pill.sm", { title: `${results.length} questions` }, icon("list"), ` ${results.length}`), h("span.grow"), ql.toggleAll), ql.list);
+      // the count and Answers sit at the right of the search bar (no gap above the results)
+      clear(meta, h("span.pill.sm", { title: `${results.length} questions` }, icon("list"), ` ${results.length}`), ql.toggleAll);
+      clear(out, ql.list);
     } catch (e) { if (e.name !== "AbortError" && mine === seq) { clear(out); fail(e); } }
   };
   const wait = debounce(run0, 300);
@@ -81,7 +84,7 @@ export async function searchScreen(panel) {
   inp.addEventListener("click", suggest);
   // every format, with the export window's settings, for the results
   const md = btn("btn icon", "download", null, "Export", async () => (await import("./exportdlg.js")).exportDialog([{ id: 0, name: "Search results" }], false, { questions: last }), { disabled: true });
-  clear(panel, h("div.searchbar", info, inp, md), chips, out);
+  clear(panel, h("div.searchbar", info, inp, meta, md), chips, out);
   if (inp.value) run();
   inp.focus();
 }

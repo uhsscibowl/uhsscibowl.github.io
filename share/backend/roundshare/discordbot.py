@@ -920,14 +920,14 @@ def alert(db, what):
 COMMANDS = [
     {"name": "stats", "description": "Top question writers", "options": [
         {"type": 3, "name": "timeframe", "description": "When", "choices": [{"name": n, "value": v} for n, v in
-                                                                              [("This week", "week"), ("This month", "month"), ("This season", "season"), ("All time", "all")]]},
+                                                                              [("week", "week"), ("month", "month"), ("season", "season"), ("all", "all")]]},
         {"type": 4, "name": "count", "description": "How many people (1-25)", "min_value": 1, "max_value": 25},
-        {"type": 3, "name": "category", "description": "Only this category", "choices": [{"name": s, "value": s} for s in
-                                                                                         ["Biology", "Chemistry", "Earth and Space", "Physics", "Mathematics", "Energy"]]},
+        {"type": 3, "name": "category", "description": "Only this category", "choices": [{"name": n, "value": v} for n, v in
+                                                                                         [("biology", "Biology"), ("chemistry", "Chemistry"), ("ess", "Earth and Space"), ("physics", "Physics"), ("math", "Mathematics"), ("energy", "Energy")]]},
         {"type": 3, "name": "school", "description": "Only this school", "autocomplete": True},
         {"type": 3, "name": "from", "description": "From this date (e.g., 1/4/27)"},
         {"type": 3, "name": "to", "description": "Through this date (e.g., 1/18/27)"},
-        {"type": 3, "name": "by", "description": "People or schools", "choices": [{"name": "People", "value": "people"}, {"name": "Schools", "value": "schools"}]}]},
+        {"type": 3, "name": "by", "description": "People or schools", "choices": [{"name": "people", "value": "people"}, {"name": "schools", "value": "schools"}]}]},
     {"name": "scrim", "description": "Temporary voice channels for scrimmages", "options": [
         {"type": 1, "name": "create", "description": "Make a scrim (a popup asks for schools, people, and when)"},
         {"type": 1, "name": "add", "description": "Add schools or people to a scrim you're in", "options": [

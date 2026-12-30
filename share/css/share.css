@@ -858,3 +858,5 @@ b.pname { font-size: 1.15rem; display: inline-flex; gap: .4em; align-items: cent
 }
 /* voice mode: a thick line between the question and the captions under it (clear while scrolling) */
 .voice .vheard { border-top: 4px solid var(--ink); padding-top: 6px; }
+.searchbar .searchmeta { gap: 6px; flex: none; align-items: center; }
+.searchbar + .keychips + .results .rd-list, .results .rd-list { margin-top: 8px; }

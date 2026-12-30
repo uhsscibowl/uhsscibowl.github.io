@@ -518,6 +518,14 @@ document.addEventListener("mouseover", (e) => {
     const host = [...document.querySelectorAll("dialog[open]")].pop() || document.body;
     tipEl = h("div.tip", { role: "tooltip" }, el.dataset.tip);
     host.append(tipEl);
+    // a tip that wraps: as wide as its longest (balanced) line, not the whole max-width
+    if (tipEl.offsetHeight > 30) {
+      const rg = document.createRange();
+      rg.selectNodeContents(tipEl);
+      const cs = getComputedStyle(tipEl);
+      tipEl.style.width = `${Math.ceil(rg.getBoundingClientRect().width + parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight)) + 1}px`;
+      tipEl.style.borderRadius = "14px";
+    }
     const w = tipEl.offsetWidth, ht = tipEl.offsetHeight;
     const top = r.top - ht - 6 >= 4 ? r.top - ht - 6 : r.bottom + 6;
     tipEl.style.top = `${top}px`;
