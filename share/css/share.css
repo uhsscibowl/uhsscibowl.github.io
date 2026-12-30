@@ -856,3 +856,5 @@ b.pname { font-size: 1.15rem; display: inline-flex; gap: .4em; align-items: cent
   .voice .vword { font-size: .95rem; padding: .45em .8em; }
   .voice .vbelt { padding: 6px 10px 10px; }
 }
+/* voice mode: a thick line between the question and the captions under it (clear while scrolling) */
+.voice .vheard { border-top: 4px solid var(--ink); padding-top: 6px; }

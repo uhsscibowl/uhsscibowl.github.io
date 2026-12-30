@@ -269,7 +269,9 @@ share/
   question's subject in a wider column. Leaving with unsaved changes lists them and offers Save.
 * The rail shows each question's subject letter (B C E P M, Energy N, a custom subject's first letter in lowercase; tooltip
   subject and subcategory). The drag-to-packet drawer opens inside the rail from its foot (layer icon), with Move to.
-  Touchscreens: a long press in the rail turns on select mode (taps pick, a hold drags; a bar with Done). Ctrl+Z/Ctrl+Y:
+  Touchscreens: a long press in the rail turns on select mode (taps pick, a 0.2 s hold drags, `Sortable` delay; the long
+  press is off in select mode so it can't redraw the rail mid-drag; a bar with Done). Questions that go away (discarded,
+  deleted, moved) leave the selection, and an empty selection ends select mode. Ctrl+Z/Ctrl+Y:
   the page keeps the last 60 states of the packet's questions (fields and order) in the browser (`noteChange`, typing within
   a second is one step); closing an AI check is a step that calls `/restore-ai` (the server keeps the erased check 30 min).
   Statistics (chart icon): each subject's questions and blanks by subcategory, the top three authors, the creation date.
@@ -374,8 +376,8 @@ the server's admin powers).
   "captain", "verified", schools, school captains, grades, subjects. Only admin, the bot and school captains roles are
   mentionable by anyone; the rest only by roles with Mention @everyone (power and above). A bot can't grant permissions
   it lacks: Administrator and power's permissions were set by hand.
-* Subject roles (biology, chemistry, energy, ess, math, physics; colored): buttons under the #info message toggle them,
-  each with a channel in TEXT only its role sees. #info lists the features and commands (`info` in Discord.md).
+* Subject roles (biology, chemistry, energy, ess, math, physics; no colors): buttons under the #info message toggle them,
+  each with a channel in the SUBJECTS category only its role sees. #info lists the features and commands (`info` in Discord.md).
 * `/scrim create` opens a popup (schools, people, when it opens in Pacific time, hours until deleted, invite only or
   anyone), numbered "scrim-17"; its embed goes in #scrims (read-only; a Join button when anyone may join); the voice
   channel "scrim-17" (only those in it see it) is made up to 10 minutes before it opens (never late) and deleted when it

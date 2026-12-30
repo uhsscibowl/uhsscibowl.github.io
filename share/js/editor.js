@@ -356,7 +356,8 @@ export class Editor {
     rail._lp = true;
     let timer = null, start = null;
     rail.addEventListener("pointerdown", (e) => {
-      if (e.pointerType !== "touch") return;
+      // in select mode a hold drags (Sortable), so the long press doesn't redraw the rail under the finger
+      if (e.pointerType !== "touch" || this.selMode) return;
       const li = e.target.closest("li[data-id]");
       if (!li) return;
       start = [e.clientX, e.clientY];
@@ -473,6 +474,8 @@ export class Editor {
     const nums = numbers(this.qs);
     const pend = new Set(this.pendingIds());
     const auto = new Set((this.rv()?.result.applied || []).map((a) => a.qid));
+    // questions that went away (discarded, deleted, moved) leave the selection; nothing left selected: no select mode
+    for (const id of [...this.sel]) if (!this.qs.some((q) => q.id === id)) this.sel.delete(id);
     if (this.selBar) {
       if (this.selMode && !this.sel.size) this.selMode = false;
       this.selBar.hidden = !this.selMode;
@@ -529,6 +532,7 @@ export class Editor {
       clear(this.rail, out);
     } else clear(this.rail, lis);
     this.sortable?.option?.("disabled", !!F);   // no reordering while some are hidden
+    this.sortable?.option?.("delay", this.selMode ? 200 : 600);   // touch: in select mode a short hold drags
     if (this.editable && window.Sortable && this.sortable?.el !== this.rail) {
       this.sortable?.destroy();
       this.watchLongPress();

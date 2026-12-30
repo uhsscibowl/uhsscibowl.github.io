@@ -957,7 +957,7 @@ def post_verify_message(db):
     return m["id"]
 
 
-SUBJECT_ROLES = [("biology", 0x2ECC71), ("chemistry", 0xE67E22), ("energy", 0xF1C40F), ("ess", 0x1ABC9C), ("math", 0xE74C3C), ("physics", 0x3498DB)]
+SUBJECT_ROLES = [("biology", 0), ("chemistry", 0), ("energy", 0), ("ess", 0), ("math", 0), ("physics", 0)]   # no colors (below verified they never show); channels in SUBJECTS
 
 
 def subjects_message(db, ch):
