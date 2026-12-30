@@ -5,8 +5,8 @@
 import { api } from "./api.js";
 import { btn, clear, copyText, dialog, fail, h, icon, seg } from "./dom.js";
 import { state } from "./app.js";
-import { LETTERS, SHORT, SUBJECTS, convertText, emptyPart, hasContent, label, numbers, subjectFor } from "./text.js";
-import { unfinished } from "./editor.js";
+import { LETTERS, SHORT, SUBJECTS, convertText, emptyPart, hasContent, label, numbers, renderText, subjectFor } from "./text.js";
+import { unfinished, wordDiff } from "./editor.js";
 
 const FIELDS = ["type", "subject", "subcategory", "kind", "stem", "options", "answer", "accept", "reject", "notes"];
 const KINDS = [{ value: "SA", label: "SA" }, { value: "MC", label: "MC" }, { value: "IDENTIFY", icon: "list-check", label: "Identify" },
@@ -491,10 +491,16 @@ class Voice {
     if (!keys.length || !q) return;
     this.pending = { qid: q.id, fields: Object.fromEntries(keys.map((k) => [k, f[k]])) };
     const NAMES = { stem: "Question", options: "Choices", answer: "Answer", subcategory: "Subcategory", accept: "Accept" };
-    const show = (k, v) => h("div.vsugrow", h("span.label", NAMES[k] || k), h("span", Array.isArray(v) ? v.join("; ") : String(v)));
-    clear(this.sugBox, h("div.row", h("span.pill.sm.review", icon("lightbulb"), " ", a.reason || keys.join(", ")), h("span.grow"),
-      btn("btn vword", null, "Dismiss", null, () => { this.pending = null; this.sugBox.hidden = true; }),
-      btn("btn vword solid", null, "Accept", null, () => this.acceptSuggestion())),
+    // each field: its name in bold on its own line, then the new text with what changed marked (the diff)
+    const txt = (v) => (Array.isArray(v) ? v.join("; ") : String(v ?? ""));
+    const show = (k, v) => {
+      const dd = wordDiff(txt(q[k]), txt(v), renderText);
+      return h("div.vsugrow", h("b", NAMES[k] || k), h("div.vsugtext", { html: dd ? dd[1] : renderText(txt(v)) }),
+        dd ? h("div.vsugold.soft.sm", { html: dd[0] }) : null);
+    };
+    clear(this.sugBox, h("div.vsughead", h("span.pill.sm.review.wrap", icon("lightbulb"), " ", a.reason || keys.join(", ")),
+      h("div.row.vsugbtns", btn("btn sm", null, "Dismiss", null, () => { this.pending = null; this.sugBox.hidden = true; }),
+        btn("btn sm solid", null, "Accept", null, () => this.acceptSuggestion()))),
     keys.map((k) => show(k, f[k])));
     this.sugBox.hidden = false;
   }

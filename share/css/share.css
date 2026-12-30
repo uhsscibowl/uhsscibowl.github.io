@@ -814,3 +814,45 @@ button.omark { cursor: pointer; }
 .omark.partial { color: var(--amber); }
 .rd-top .pill.official { margin-bottom: 4px; }
 .omark.dc { color: var(--blue); cursor: pointer; }
+/* segmented buttons: icons sit in the middle, also in dialogs */
+.seg button { display: inline-flex; align-items: center; justify-content: center; gap: .35em; }
+/* a dropdown in a dialog opens over what's below (no jump) */
+dialog .dropdown .list { position: absolute; margin-top: 4px; z-index: 40; }
+/* the packet's name: plain text; a manager's click opens the name window */
+button.pname.plain { border: 0; background: none; font: inherit; font-weight: 700; font-size: 1.15rem; padding: .1em .3em; border-radius: 8px; cursor: pointer; display: inline-flex; gap: .4em; align-items: center; color: inherit; text-align: left; }
+button.pname.plain:hover { background: var(--purple-tint); }
+b.pname { font-size: 1.15rem; display: inline-flex; gap: .4em; align-items: center; }
+/* conflicts and discarding: each question with its fields side by side */
+.conflicts, .conflictq { display: grid; gap: 8px; }
+.conflictq { border: var(--line); border-radius: var(--r); padding: 8px 10px; }
+.conflictq.settled { opacity: .55; }
+.difftable { width: 100%; table-layout: fixed; }
+.difftable td, .difftable th { overflow-wrap: anywhere; vertical-align: top; }
+.difftable td:first-child, .difftable th:first-child { width: 7em; }
+.conflict .pill.wrap { white-space: normal; text-align: left; max-width: 100%; }
+@media (max-width: 700px) { .difftable td:first-child, .difftable th:first-child { width: 4.5em; } .toolbar, .topbar { flex-wrap: wrap; } .unsaved, .pill.warn { white-space: normal; } }
+.otable tr.off td { opacity: .5; }
+.otable td.tools { white-space: nowrap; width: 1%; }
+.otable td.tools .omark { margin: 0 3px; }
+/* the web version's answer box: grey on hover */
+.rd-ans:hover { background: var(--well, #f1eee6); }
+.rd-ans.open:hover { background: color-mix(in srgb, var(--acc) 12%, white); }
+.searchcount { margin: 10px 0 6px; align-items: center; }
+.rd-top { flex-wrap: wrap; }
+.rd-account { order: -1; width: 100%; justify-content: flex-end; gap: .5rem; }
+.lbdates { font-size: 1.35rem; font-weight: 700; margin: 6px 0 10px; font-variant-numeric: tabular-nums; }
+/* voice mode suggestions: the field's name on its own line, the new text (changes marked) below; never wider than the screen */
+.voice .vsug { max-height: 38vh; overflow: auto; min-width: 0; }
+.voice .vsugrow { display: grid; grid-template-columns: 1fr; gap: 2px; min-width: 0; }
+.voice .vsugtext, .voice .vsugold { overflow-wrap: anywhere; min-width: 0; }
+.voice .vsugtext ins { background: var(--green-tint); text-decoration: none; }
+.voice .vsugold del { background: var(--red-tint); }
+.voice .vsughead { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.voice .vsughead .pill.wrap { white-space: normal; flex: 1 1 12em; min-width: 0; }
+.voice .vsugbtns { flex: none; gap: 6px; }
+@media (max-width: 700px) {
+  .voice .vcard { min-height: 30vh; }
+  .voice .vactions { padding: 6px 10px; gap: 6px; }
+  .voice .vword { font-size: .95rem; padding: .45em .8em; }
+  .voice .vbelt { padding: 6px 10px 10px; }
+}

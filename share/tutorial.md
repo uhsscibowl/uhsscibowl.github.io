@@ -259,8 +259,19 @@ Each summer, <i class="fa-solid fa-sun"></i> starts the **new school year** for 
 
 <!-- /captains -->
 
+## Discord
+
+The site has a Discord server (the <i class="fa-brands fa-discord"></i> next to <i class="fa-solid fa-circle-question"></i> at the top is its invite until you've joined). New members only see **#verify** at first: press **Verify** and enter your login token (the code you sign in with here). The bot sets your nickname to your username and gives you your school's, grade's and (for captains) captain roles, and keeps them in step when anything changes here. Your Discord name then shows in your school's People tab.
+
+* **#roundshare**: for each roundshare, the list of schools and the official packets each has published (✅ links to them, ❌ for nothing yet), updated as schools publish; two days before it's due, the bot replies to it pinging the captains of every school still missing.
+* **Packet discussions**: <i class="fa-brands fa-discord"></i> on a published packet (its card, web version, editor, the Official tab, or "(discuss on Discord)" in its PDF) opens a channel about it, made the first time anyone asks. Its school's captains and editors are in it; anyone else who can see the packet joins by clicking. A channel with no messages for a month is deleted a month after a warning, and all of them a month after the season ends.
+* **Subject roles**: the buttons in **#info** add or remove biology, chemistry, energy, ess, math and physics, each with its own channel.
+* **Commands**: `/stats` (the question-writing leaderboard for any dates, by people or schools, one category or school), `/scrim create` (a private voice channel for a scrim: pick schools and people in the popup, when it opens and how long it lasts, and whether anyone can join from its post in **#scrims**; `/scrim add` and `/scrim cancel` for one you're in), `/invite` (add someone to a packet's discussion channel) and `/token reset` (a new login token).
+
 ## Questions?
 
 Ask your captain. Captains can reach each other on Discord; their names are on every published packet.
 
 For technical problems (something on the site doesn't work, an error, a bug), message the site's admin, <b data-admin-discord></b>, on Discord. Errors show a short error code: include it, since it points straight to what happened.
+
+Join the site's Discord server: [discord.gg/aeyFYfXya2](https://discord.gg/aeyFYfXya2)

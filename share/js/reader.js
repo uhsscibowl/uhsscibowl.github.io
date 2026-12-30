@@ -4,7 +4,7 @@
 import { api, fetchFile, imageURL } from "./api.js";
 import { btn, clear, copyText, dialog, download, fail, h, icon } from "./dom.js";
 import { DEFAULTS } from "./settings.js";
-import { searchGoogle } from "./markdown.js";
+import { questionMarkdown, searchGoogle } from "./markdown.js";
 import { LETTERS, composeAnswer, numbers, renderText, singlePart } from "./text.js";
 
 export async function readerScreen(panel, [id]) {
@@ -16,6 +16,7 @@ export async function readerScreen(panel, [id]) {
     contacts: p.contacts, questions: p.questions.filter((q) => q.stem.trim() || q.kind === "VISUAL"), settings: { ...DEFAULTS, ...(p.pdf_settings || {}) },
     link: readLink(p.id),
     discuss: p.id,
+    packet: p.id,
     pdf: async () => { const { blob, name } = await fetchFile("/api/export", { packet_ids: [p.id], format: "pdf" }); download(blob, name); },
     exporter: async () => (await import("./exportdlg.js")).exportDialog([p], false, { published: true }),
     details: (q) => [["ID", q.id], ["Category", q.subject], ["Subcategory", q.subcategory], ["Author", q.author?.name],
@@ -27,19 +28,21 @@ export async function readerScreen(panel, [id]) {
 /** The page's own address for a packet's web version (anyone who can see the packet can open it). */
 export function readLink(id) { return `${location.origin}${location.pathname}#/read/${id}`; }
 
-/** A packet as a page: `o` gives its title line, questions, PDF settings (colors, answers, IDs, authors, subcategories)
- *  and what the PDF and export buttons and each question's details do.  Also used for generated packets. */
-export function renderPacket(panel, o) {
+/** Questions as the web version shows them (colored boxes, copy, Search Google, details, answers to show or hide):
+ *  returns {list, toggleAll, draw}.  Used by the web version and by search.  `o`: questions, settings, and optional
+ *  details(q), giveBack(ids), imageUrl(q), number(q, i) (default: the packet's numbering), extra(q) (more in the title line),
+ *  mark(el) (after each question is drawn, e.g. search marks its words). */
+export function questionList(o) {
   const s = o.settings || DEFAULTS;
   let all = s.answers === true;   // answers under each question show at first; hidden or "at the end": hidden
   const shown = new Map();
   const colors = s.greyscale ? ["#444444", "#444444"] : ["#" + (s.color1 || DEFAULTS.color1), "#" + (s.color2 || DEFAULTS.color2)];
-  const list = h("div.rd-list");
+  const list = h("div.rd-list", { style: { "--c1": colors[0], "--c2": colors[1] } });
   const toggleAll = btn("btn", "key", null, "Answers", () => { all = !all; shown.clear(); draw(); });
   const draw = () => {
     toggleAll.classList.toggle("solid", all);
     const nums = numbers(o.questions);
-    clear(list, o.questions.map((q, i) => question(q, nums[i], i)));
+    clear(list, o.questions.map((q, i) => question(q, o.number ? o.number(q, i) : nums[i], i)));
   };
   const question = (q, n, i) => {
     const tu = q.type === "TOSS-UP", one = singlePart(q);
@@ -49,10 +52,11 @@ export function renderPacket(panel, o) {
       s.subcategories && q.subcategory ? h("span.soft", ` (${q.subcategory})`) : null,
       h("span.soft", " · ", h("i", fmtName(one || q))),
       h("span.grow"),
-      s.authors === "usernames" && q.author?.name ? h("span.soft.sm", q.author.name) : null,
+      o.extra ? o.extra(q) : null,
+      s.authors === "usernames" && (q.author?.name || q.author_name) ? h("span.soft.sm", q.author?.name || q.author_name) : null,
       s.authors === "initials" && q.author ? h("span.soft.sm", q.author.initials || q.author_initials || "NA") : null,
       s.ids ? h("span.soft.sm.mono", q.id) : null,
-      copyBtn(() => plainQuestion(q, n)),
+      copyBtn(() => questionMarkdown(q, n)),
       btn("btn icon flat sm", "google", null, "Search Google", () => searchGoogle(q)),
       o.details ? btn("btn icon flat sm", "circle-info", null, "Details", () => infoDialog(q, o.details(q))) : null,
       o.giveBack ? btn("btn icon flat sm", "rotate-left", null, "Return rest", async () => {
@@ -68,9 +72,12 @@ export function renderPacket(panel, o) {
       if (one) body.append(part(one));
       else for (const p of q.parts) body.append(h("div.rd-part", h("b", `${p.label}) `), h("i", fmtName(p), " "), part(p)));
     } else body.append(part(q));
+    // the answer sits in the dashed box: a click shows or hides it
     const ans = h("button.rd-ans" + (open ? ".open" : ""), { type: "button", "aria-label": "Answer", onclick: () => { shown.set(q.id, !open); draw(); } },
       open ? answers(q) : h("span.soft", icon("eye"), " ANSWER"));
-    return h("article.rd-q", { style: { "--acc": tu ? colors[0] : colors[1] } }, head, body, ans);
+    const el = h("article.rd-q", { style: { "--acc": tu ? colors[0] : colors[1] } }, head, body, ans);
+    o.mark?.(body);
+    return el;
   };
   const part = (x) => {
     const el = h("div", { html: renderText(x.stem) });
@@ -86,6 +93,15 @@ export function renderPacket(panel, o) {
       x.reject?.length ? h("div.sm", { html: `<b>DO NOT ACCEPT:</b> ${x.reject.map(renderText).join("; ")}` }) : null)),
     q.notes ? h("div.sm.soft", { html: `<b>NOTE:</b> ${renderText(q.notes)}` }) : null);
   };
+  draw();
+  return { list, toggleAll, draw, colors };
+}
+
+/** A packet as a page: `o` gives its title line, questions, PDF settings (colors, answers, IDs, authors, subcategories)
+ *  and what the PDF and export buttons and each question's details do.  Also used for generated packets. */
+export function renderPacket(panel, o) {
+  const s = o.settings || DEFAULTS;
+  const { list, toggleAll, colors } = questionList(o);
   const pdfBtn = o.pdf ? btn("btn", "file-pdf", "PDF", "Download PDF", () => o.pdf()) : null;
   clear(panel, h("div.rd", { style: { "--c1": colors[0], "--c2": colors[1] } },
     h("header.rd-top",
@@ -99,9 +115,10 @@ export function renderPacket(panel, o) {
         pdfBtn,
         o.exporter ? btn("btn icon", "download", null, "Export", () => o.exporter()) : null,
         o.discuss ? h("button.btn.icon", { type: "button", title: "Discord", onclick: async () => (await import("./discord.js")).discuss(o.discuss) }, icon("discord")) : null,
-        o.account || null)),
+        // the packet itself (in the editor)
+        o.packet ? h("a.btn.icon", { href: `#/p/${o.packet}`, title: "Open packet" }, icon("layer-group")) : null),
+      o.account ? h("div.row.rd-account", o.account) : null),
     list));
-  draw();
   printAs = pdfBtn ? () => pdfBtn.click() : null;
 }
 

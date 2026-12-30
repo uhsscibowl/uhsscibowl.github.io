@@ -449,11 +449,12 @@ export function toggle(label, ic, on, onChange, title) {
 }
 
 /** Segmented control. opts: [{value, label, icon, cls, title, disabled}] */
-export function seg(opts, value, onChange, cls = "") {
-  const el = h("div.seg" + (cls ? "." + cls : ""), { role: "group" });
+export function seg(opts, value, onChange, cls = "", { none = false, title = null } = {}) {
+  // none: nothing chosen is allowed (all white); clicking the chosen one unchooses it
+  const el = h("div.seg" + (cls ? "." + cls : ""), { role: "group", title });
   const draw = (v) => clear(el, opts.map((o) => h("button" + (o.cls ? "." + o.cls : ""), {
     type: "button", "aria-pressed": String(o.value === v), title: o.title && o.title !== o.label ? o.title : undefined, "aria-label": o.title || o.label, disabled: o.disabled,
-    onclick: () => { if (o.value !== v) { draw(o.value); onChange(o.value); } },
+    onclick: () => { if (o.value !== v) { draw(o.value); onChange(o.value); } else if (none) { draw(null); onChange(null); } },
   }, o.icon ? icon(o.icon) : null, o.label ?? null)));
   draw(value);
   el.set = draw;

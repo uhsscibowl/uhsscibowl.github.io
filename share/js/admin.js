@@ -85,7 +85,7 @@ export async function adminScreen(panel) {
     let sc = p.school_id;
     const sel = schoolSel(p.school_id, (v) => (sc = v), captain ? "School" : "No school");
     const un = h("input.box", { value: p.username, placeholder: "Username", title: "3–10 lowercase letters" });
-    const dc = captain ? h("input.box.mono", { value: p.discord || "", placeholder: "Discord" }) : null;
+    const dc = null;   // a Discord name comes from the person's verifying in the Discord server, never typed
     const gr = newGrade();
     gr.value = p.grade || "";
     const ini = h("input.box.initials", { value: p.initials || "", placeholder: "Initials", maxlength: 3, title: "1–3 letters",
@@ -108,7 +108,7 @@ export async function adminScreen(panel) {
   const personActions = (p, captain) => [
     ib("pen", "Edit", () => editPerson(p, captain)),
     ib("key", "New code", async () => { if (await confirm("The old code stops working")) { try { showCode((await api.post(`/api/people/${p.id}/code`)).code, p.username); } catch (e) { fail(e); } } }),
-    !captain && p.school_id ? ib("star", "Make captain", act(async () => { const d = await ask(p.username, "Discord"); if (d) await api.post(`/api/people/${p.id}/promote`, { discord: d }); })) : null,
+    !captain && p.school_id ? ib("star", "Make captain", act(async () => { if (await confirm(null, h("span.pill", icon("star"), p.username))) await api.post(`/api/people/${p.id}/promote`, {}); })) : null,
     captain ? ib("user-minus", "Demote", act(async () => { if (await confirm(`Demote ${p.username}?`)) await api.post(`/api/admin/people/${p.id}/demote`); })) : null,
     p.school_id ? ib("door-open", "Remove from school", act(async () => { if (await confirm(`Remove ${p.username}?`)) await api.post(`/api/people/${p.id}/remove`); })) : null,
     ib("trash", "Delete", act(async () => { if (await confirm(`Delete ${p.username}?`, null, "purple")) await api.del(`/api/people/${p.id}`); })),
@@ -118,7 +118,7 @@ export async function adminScreen(panel) {
     || schoolName(a.school_id).localeCompare(schoolName(b.school_id)) || a.username.localeCompare(b.username));
   const personRow = (p, captain) => h("tr",
     h("td", h("b", p.username)), h("td.soft", p.school_id ? schoolName(p.school_id) : "–"),
-    h("td", captain && p.discord ? h("span.nw.mono", { title: "Discord" }, icon("discord", "brands"), " ", p.discord) : null),
+    h("td", p.discord ? h("span.nw.mono", { title: "Discord" }, icon("discord", "brands"), " ", p.discord) : null),
     h("td.n", p.grade ? h("span.pill.sm", { title: "Grade" }, p.grade) : null),
     h("td.mono", { title: "Initials" }, p.initials || ""),
     h("td.n.acts", personActions(p, captain)));
@@ -127,12 +127,11 @@ export async function adminScreen(panel) {
   const addCaptain = () => {
     let cs = null;
     const sel = schoolSel(null, (v) => (cs = v), "School");
-    const cu = h("input.box", { placeholder: "Username" }), cd = h("input.box", { placeholder: "Discord" }), cg = newGrade();
-    formDialog(icon("star"), [{ el: sel, ok: () => !!cs }, { el: cu, ok: () => USER.test(cu.value.trim().toLowerCase()) },
-      { el: cd, ok: () => DISCORD.test(cd.value.trim().toLowerCase()) }, { el: cg }],
+    const cu = h("input.box", { placeholder: "Username" }), cg = newGrade();
+    formDialog(icon("star"), [{ el: sel, ok: () => !!cs }, { el: cu, ok: () => USER.test(cu.value.trim().toLowerCase()) }, { el: cg }],
     async () => {
       const u = cu.value.trim().toLowerCase();
-      const r = await api.post("/api/admin/captains", { school_id: cs, username: u, discord: cd.value.trim().toLowerCase(), grade: cg.value || null });
+      const r = await api.post("/api/admin/captains", { school_id: cs, username: u, grade: cg.value || null });
       reload(); showCode(r.code, u);
     });
   };
@@ -295,7 +294,7 @@ export function joinCode(code, reset) {
   // a click on the code copies it
   const box = h("button.codebox.sm.copyable", { type: "button", title: "Copy", onclick: () => copyText(box.textContent) }, code);
   return h("span.row.nw", box,
-    btn("btn flat sm icon", "arrows-rotate", null, "New code", async () => {
+    btn("btn flat sm icon", "arrows-rotate", null, "Reset join code", async () => {
       if (!(await confirm("The old code stops working"))) return;
       try { box.textContent = (await reset()).join_code; } catch (e) { fail(e); }
     }));

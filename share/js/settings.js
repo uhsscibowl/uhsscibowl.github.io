@@ -1,7 +1,7 @@
 // Settings (spec §10.4): export defaults and the Lint toggle; captains also set their Discord name.
-import { api, imageURL } from "./api.js";
+import { api, code, imageURL } from "./api.js";
 import { state } from "./app.js";
-import { btn, clear, dropdown, fail, h, icon, savedLater, seg, shake, toast, toggle } from "./dom.js";
+import { btn, clear, confirm, dropdown, fail, showCode, h, icon, savedLater, seg, shake, toast, toggle } from "./dom.js";
 import { uploadImage } from "./images.js";
 
 export const FONTS = [
@@ -164,16 +164,21 @@ export async function settingsScreen(panel) {
     which, (o) => { which = o.key; drawBody(); }, "Preset") : null;
   pick?.classList.add("presetsel");
   drawBody();
-  const split = toggle("Split up", "shuffle", prefs.move_split !== false, (v) => { prefs.move_split = v; save(); });
+  const split = toggle("Split up", "shuffle", prefs.move_split !== false, (v) => { prefs.move_split = v; save(); }, "Split up question pairs if needed when importing/moving questions");
   split.hidden = prefs.move_blanks === false;
   clear(panel, h("div.sections",
     h("section.section.wide", h("h3", icon("file-pdf"), "Customizations", pick, h("span.grow"), reset), body),
-    h("section.section", h("h3", icon("pen"), "Editor"), h("div.row", toggle("Lint", "spell-check", prefs.lint !== false, (v) => { prefs.lint = v; save(); }),
-      toggle("Replace blanks", "arrow-right-to-bracket", prefs.move_blanks !== false, (v) => { prefs.move_blanks = v; save(); split.hidden = !v; }),
+    h("section.section", h("h3", icon("pen"), "Editor"), h("div.row", toggle("Lint", "spell-check", prefs.lint !== false, (v) => { prefs.lint = v; save(); }, "Detect style/formatting errors"),
+      toggle("Replace blanks", "arrow-right-to-bracket", prefs.move_blanks !== false, (v) => { prefs.move_blanks = v; save(); split.hidden = !v; }, "Replace blanks when importing/moving questions"),
       split)),
     h("section.section", h("h3", icon("graduation-cap"), "Grade"), h("div.row", myGrade(me))),
-    cap ? h("section.section", h("h3", icon("discord"), "Discord"),
-      h("input.box.mono", { value: me.person.discord || "", placeholder: "Discord", onchange: async (e) => {
-        try { const r = await api.put("/api/me/discord", { discord: e.target.value }); me.person.discord = r.discord; savedLater(); } catch (er) { fail(er); }
-      } })) : null));
+    // Discord: your name there once you've verified in the server (not typed here); else the invite
+    h("section.section", h("h3", icon("discord"), "Discord"),
+      me.discord_linked && me.person.discord ? h("span.pill.mono", icon("discord"), " ", me.person.discord)
+        : h("a.btn", { href: me.discord_invite, target: "_blank", rel: "noopener" }, icon("discord"), " Join")),
+    // a new login token (the old one stops working); this browser keeps you signed in with the new one
+    h("section.section", h("h3", icon("key"), "Login token"), btn("btn", "arrows-rotate", "Reset", null, async () => {
+      if (!(await confirm("The old code stops working"))) return;
+      try { const r = await api.post("/api/me/code"); code.set(r.code); showCode(r.code, me.person.username); } catch (e) { fail(e); }
+    }))));
 }

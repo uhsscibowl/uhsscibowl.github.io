@@ -5,9 +5,9 @@ import { clear, h, icon, seg } from "./dom.js";
 import { SHORT } from "./text.js";
 
 export async function leaderboardScreen(panel) {
-  let win = sessionStorage.getItem("share.lbw") || "week", scope = sessionStorage.getItem("share.lbs") || "all";
+  let win = sessionStorage.getItem("share.lbw") || "week", scope = sessionStorage.getItem("share.lbs") || "all", group = sessionStorage.getItem("share.lbb") || "people";
   const table = h("div");
-  const span = h("span.soft.sm");   // which dates "Week" means now
+  const span = h("div.lbdates", "?/?/??–?/?/??");   // which dates "Week" means (placeholders until they come: no jump)
   const us = (iso) => { const [y, m, d] = iso.split("-"); return `${+m}/${+d}/${y.slice(2)}`; };
   // click a column to sort by it (again to reverse); the total is the default
   let by = "total", desc = true, r = null;
@@ -29,15 +29,16 @@ export async function leaderboardScreen(panel) {
         h("td.n", i + 1), h("td", h("b", row.username)), r.columns.map((c) => h("td.n", row.counts[c] || "")), h("td.n", h("b", row.total)))))));
   };
   const draw = async () => {
-    sessionStorage.setItem("share.lbw", win); sessionStorage.setItem("share.lbs", scope);
-    r = await api.get(`/api/leaderboard?window=${win}&scope=${scope}`);
+    sessionStorage.setItem("share.lbw", win); sessionStorage.setItem("share.lbs", scope); sessionStorage.setItem("share.lbb", group);
+    r = await api.get(`/api/leaderboard?window=${win}&scope=${scope}&by=${group}`);
     span.textContent = r.from ? `${us(r.from)}–${us(r.to)}` : "";
     render();
   };
   clear(panel, h("div.toolbar",
-    seg([{ value: "week", label: "Week" }, { value: "month", label: "Month" }, { value: "year", label: "Year" }], win, (v) => { win = v; draw(); }), span,
+    seg([{ value: "week", label: "Week" }, { value: "month", label: "Month" }, { value: "year", label: "Season" }], win, (v) => { win = v; draw(); }),
+    seg([{ value: "people", icon: "user", title: "People" }, { value: "schools", icon: "school", title: "Schools" }], group, (v) => { group = v; draw(); }),
     state.me.person.school_id ? seg([{ value: "all", icon: "globe", label: "All" }, { value: "school", icon: "school", label: state.me.person.school_name }], scope,
       (v) => { scope = v; draw(); }) : null),
-  table);
+  span, table);
   await draw();
 }

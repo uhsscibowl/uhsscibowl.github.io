@@ -30,7 +30,8 @@ export async function exportDialog(packets, unsaved = false, opts = {}) {
         const { questionMarkdown } = await import("./markdown.js");
         const { numbers } = await import("./text.js");
         const parts = [];
-        for (const p of packets) {
+        if (opts.questions) parts.push("# Search results\n\n" + opts.questions.map((q, i) => questionMarkdown(q, i + 1)).join("\n---\n\n"));
+        for (const p of opts.questions ? [] : packets) {
           const full = await api.get(`/api/packets/${p.id}`);
           const qs = full.questions.filter((q) => q.stem.trim());
           const nums = numbers(qs);
@@ -39,7 +40,7 @@ export async function exportDialog(packets, unsaved = false, opts = {}) {
         const name = (packets.length === 1 ? packets[0].name : "packets").replace(/[^\w .-]+/g, "_") + ".md";
         download(new Blob([parts.join("\n\n")], { type: "text/markdown" }), name);
       } else {
-        const { blob, name } = await fetchFile("/api/export", { packet_ids: packets.map((p) => p.id), format, csv_mode: csvMode,
+        const { blob, name } = await fetchFile("/api/export", { ...(opts.questions ? { question_ids: opts.questions.map((q) => q.id) } : { packet_ids: packets.map((p) => p.id) }), format, csv_mode: csvMode,
           settings: packets.every((p) => p.published_at) && !touched ? undefined : overrides });
         download(blob, name);
       }
@@ -76,7 +77,7 @@ export async function exportDialog(packets, unsaved = false, opts = {}) {
   };
   drawSettings(packets.length === 1 && packets[0].pdf_settings ? { ...DEFAULTS, ...packets[0].pdf_settings } : presetSettings(startKey, P));
   go.hidden = true;
-  const n = await fillProblems(warnBox, packets);
+  const n = opts.questions ? 0 : await fillProblems(warnBox, packets);
   go.hidden = false;
   if (n) go.title = "Download anyway";
 }

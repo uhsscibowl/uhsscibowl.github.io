@@ -104,10 +104,10 @@ export async function peopleScreen(panel) {
     h("tbody", r.people.map((p) => h("tr" + (p.id === me.person.id ? ".me" : ""),
       cap && students.length ? h("td", p.role === "student" ? h("input.pick", { type: "checkbox", onchange: (e) => { e.target.checked ? picked.add(p.id) : picked.delete(p.id); drawBulk(); } }) : null) : null,
       h("td", p.role === "captain" ? h("span", { title: "Captain" }, icon("star"), " ") : null, h("b", p.username),
-        // captains see who has linked Discord (nothing more)
-        cap && p.discord_linked ? h("span.soft.dclinked", { title: "Discord" }, " ", icon("discord")) : null),
+      ),
       h("td", initialsBox(p)),
       h("td.groups", groupBox(p)),
+      // filled for everyone who verified in the Discord server (the name comes from Discord)
       h("td", p.discord ? h("span.mono.soft", { title: "Discord" }, icon("discord", "brands"), " ", p.discord) : null),
       h("td", gradeSel(p)), h("td.n", actions(p))))));
 
@@ -127,14 +127,20 @@ export async function peopleScreen(panel) {
   const addOne = cap ? (() => {
     const u = h("input.box.sm", { placeholder: "Username", size: 12, title: "3–10 lowercase letters" });
     const g = h("select.box.sm", { title: "Grade" }, GRADES.map((x) => h("option", { value: x }, x || "–")));
+    const ini = h("input.box.sm.mono.initials", { placeholder: "NA", maxlength: 3, size: 3, title: "Initials",
+      oninput: (e) => { e.target.value = e.target.value.replace(/[^\p{L}]/gu, ""); } });
     const go = btn("btn sm icon", "user-plus", null, "Add", async () => {
       const name = u.value.trim().toLowerCase();
       if (!/^[a-z]{3,10}$/.test(name)) { shake(go, u); return; }
-      try { const res = await api.post("/api/school/people", { usernames: [name], grade: g.value || null }); showCode(res.people[0].code, name); directory(true); reload(); }
+      try {
+        const res = await api.post("/api/school/people", { usernames: [name], grade: g.value || null });
+        if (ini.value.trim()) await api.patch(`/api/people/${res.people[0].id}`, { initials: ini.value.trim() });
+        showCode(res.people[0].code, name); directory(true); reload();
+      }
       catch (er) { shake(go, u); fail(er); }
     });
     u.addEventListener("keydown", (e) => { if (e.key === "Enter") go.click(); });
-    return h("span.row.addone", u, g, go);
+    return h("span.row.addone", u, ini, g, go);
   })() : null;
   clear(panel, h("div.toolbar", h("span.pill", icon("school"), r.school?.name || ""), h("span.pill.sm", { title: `${r.people.length} members` }, icon("users"), String(r.people.length)),
     h("span.grow"), addOne, join, year),

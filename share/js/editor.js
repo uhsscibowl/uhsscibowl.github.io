@@ -6,7 +6,7 @@ import { ask, btn, clear, closePop, confirm, copyText, debounce, demoRefused, di
 import { uploadImage } from "./images.js";
 import { searchGoogle } from "./markdown.js";
 import {
-  CHECK_FIELDS, LETTERS, singlePart, SHORT, SUBJECTS, canon, composeAnswer, convertText, dismiss, emptyPart, emptyQuestion, get, hasContent, isDismissed, label, lint,
+  CHECK_FIELDS, LETTERS, UPPER_SHORT, singlePart, SHORT, SUBJECTS, canon, composeAnswer, convertText, dismiss, emptyPart, emptyQuestion, get, hasContent, isDismissed, label, lint,
   newId, numbers, orderProblems, previewHTML, readPartial, renderText, set, sortQuestions, statedCount, subjectFor,
 } from "./text.js";
 
@@ -129,6 +129,11 @@ export class Editor {
         if (box.style.maxHeight !== hgt) { box.style.height = ""; box.style.maxHeight = hgt; }
       };
       window.addEventListener("resize", this.fitRail);
+      // nothing unsaved: refresh quietly every 5 minutes, and when coming back to the tab after 5 minutes
+      this.lastPoll = Date.now();
+      this.pollTimer = setInterval(() => { if (Date.now() - (this.lastPoll || 0) >= 5 * 60e3) this.poll(); }, 30e3);
+      this.onVisible = () => { if (!document.hidden && Date.now() - (this.lastPoll || 0) >= 5 * 60e3) this.poll(); };
+      document.addEventListener("visibilitychange", this.onVisible);
       this.railRO = new ResizeObserver(() => this.fitRail());   // the review box above it opening or closing
       this.railRO.observe(document.body);
       this.railRO.observe(this.panel);   // the body keeps the window's height when the page is shorter
@@ -137,6 +142,8 @@ export class Editor {
         document.removeEventListener("keydown", this.onKey);
         window.removeEventListener("beforeunload", this.beforeUnload);
         window.removeEventListener("resize", this.fitRail);
+        clearInterval(this.pollTimer);
+        document.removeEventListener("visibilitychange", this.onVisible);
         this.railRO?.disconnect();
         Object.values(this.streams).forEach((a) => a.abort());
         return true;
@@ -189,18 +196,19 @@ export class Editor {
 
   topbar() {
     const p = this.p, m = p.can_manage;
-    let name = h("input.pname", { value: p.name, readOnly: !m, title: m ? "Rename" : p.name.length > 24 ? p.name : null, size: Math.min(24, Math.max(8, p.name.length)),
-      onchange: async (e) => { try { await api.patch(`/api/packets/${p.id}`, { name: e.target.value }); p.name = e.target.value; } catch (er) { fail(er); e.target.value = p.name; } } });
-    if (p.official) name = this.officialName();
+    // the name as plain text; a manager's click opens the name window (rename, or official: detail and date)
+    const heap = p.kind === "dump" || p.kind === "deleted";
+    const name = m && !heap && !p.community
+      ? h("button.pname.plain", { type: "button", title: "Rename", onclick: () => this.nameDialog() }, p.official ? h("span.pill.sm.official", icon("award"), p.official_number ? `#${p.official_number}` : "") : null, p.name)
+      : h("b.pname", { title: p.name.length > 24 ? p.name : null }, p.official ? h("span.pill.sm.official", icon("award"), p.official_number ? `#${p.official_number}` : "") : null, p.name);
     const level = m && !p.published_at
       ? seg([{ value: "HS", label: "HS" }, { value: "MS", label: "MS" }], p.level, (v) => this.patch({ level: v }), "sm")
       : h("span.pill.sm." + (p.level === "HS" ? "b" : "tu"), p.level);
     const diff = m
-      ? seg([{ value: null, label: "–", title: "No difficulty" }, ...DIFFS.map((d) => ({ value: d, label: d }))], p.difficulty, (v) => this.patch({ difficulty: v }), "sm")
+      ? seg(DIFFS.map((d) => ({ value: d, label: d })), p.difficulty, (v) => this.patch({ difficulty: v }), "sm", { none: true, title: "Set difficulty" })
       : (p.difficulty ? h("span.pill.sm", p.difficulty) : null);
     // the Dump and the Deleted packet (a school's deleted questions) are heaps, not packets to share or publish
     const bin = p.kind === "deleted", dump = p.kind === "dump" || bin;
-    if (dump) name.readOnly = true;
     const tags = h("span.row", p.tags.map((t) => h("span.pill.sm.tint", "#" + t)));
     const review = this.reviewButton();
     const pending = this.pendingIds().length;
@@ -212,7 +220,6 @@ export class Editor {
       h("span.sep"),
       m && !p.community && !dump ? btn("btn icon", "user-group", null, "Share", () => this.shareDialog()) : null,
       // official roundshare packet (or not, before publishing)
-      m && !dump && !p.published_at ? btn("btn icon" + (p.official ? " official-on" : ""), "award", null, "Official", () => this.setOfficial(!p.official)) : null,
       m && !dump ? btn("btn icon" + (p.published_at ? " purple" : ""), "bullhorn", null, p.published_at ? "Audience" : "Publish", () => this.publishDialog()) : null,
       p.published_at ? h("span.pill.sm", { title: "Published" }, icon("lock"), publishedOn(p)) : null,
       // its web version: open it, or copy its link
@@ -222,7 +229,6 @@ export class Editor {
         ? btn("btn icon" + ((p.released || []).length ? " purple" : ""), "share-from-square", null, "Release", () => this.releaseDialog()) : null,
       p.published_at ? btn("btn icon", "link", null, "Copy link", async () => copyText((await import("./reader.js")).readLink(p.id))) : null,
       p.published_at && !this.demo ? h("button.btn.icon", { type: "button", title: "Discord", onclick: async () => (await import("./discord.js")).discuss(p.id) }, icon("discord")) : null,
-      p.published_at && p.contacts.length ? h("span.pill.sm", { title: "Discord" }, icon("discord"), p.contacts.join(", ")) : null,
       review,
       review ? btn("btn icon", "paste", null, "Import feedback", () => this.importFeedback()) : null,
       pending ? hint(btn("btn icon purple" + (this.walk ? " solid" : ""), "forward", String(pending), "Go through all AI suggestions", () => this.toggleWalk()), "walk") : null,
@@ -243,26 +249,45 @@ export class Editor {
     return h("div.topbar", items);
   }
 
-  /** An official packet's name: "School (detail) MM/DD/YYYY", the detail and the roundshare date chosen here. */
-  officialName() {
-    const p = this.p, m = p.can_manage && !p.published_at;
-    const badge = h("span.pill.sm.official", icon("award"), p.official_number ? `#${p.official_number}` : "");
-    if (!m) return h("span.row.oname", badge, h("b.pname", p.name));
-    const detail = h("input.box.sm.odetail", { value: p.name_detail || "", placeholder: "…", size: Math.max(3, (p.name_detail || "").length + 1), title: "Details",
-      onchange: () => this.setOfficial(true, { detail: detail.value }) });
-    const date = dropdown(() => (Editor.officialDates || []).map((d, i) => ({ key: d.date, label: `${fmtUS(d.date)} (#${d.number})` })), p.official_date,
-      (o) => this.setOfficial(true, { date: o.key }), "Date");
-    date.classList.add("odate");
-    if (!Editor.officialDates) api.get("/api/official").then((r) => {
-      // every due date of every season, numbered within its season
-      Editor.officialDates = r.seasons.slice().reverse().flatMap((se) => {
-        const all = [];
-        for (let d = new Date(se.start + "T12:00:00Z"); d.toISOString().slice(0, 10) <= se.end; d.setUTCDate(d.getUTCDate() + 14)) all.push(d.toISOString().slice(0, 10));
-        return all.map((x, i) => ({ date: x, number: i + 1 }));
-      });
-      date.set(p.official_date);
-    }).catch(() => {});
-    return h("span.row.oname", badge, h("b", p.school_name), "(", detail, ")", date);
+  /** The name window: rename an ordinary packet, or make it official; an official one's name is its school, a detail in
+   *  parentheses and its roundshare date ("Wayzata (A:1) 1/4/2027"), and it can stop being official (after asking). */
+  async nameDialog() {
+    const p = this.p;
+    if (!Editor.officialDates) {
+      try {
+        const r = await api.get("/api/official");
+        Editor.officialDates = r.seasons.slice().reverse().flatMap((se) => {
+          const all = [];
+          for (let d = new Date(se.start + "T12:00:00Z"); d.toISOString().slice(0, 10) <= se.end; d.setUTCDate(d.getUTCDate() + 14)) all.push(d.toISOString().slice(0, 10));
+          return all.map((x, i) => ({ date: x, number: i + 1 }));
+        });
+        Editor.nextDate = r.next;
+      } catch { Editor.officialDates = []; }
+    }
+    let off = !!p.official, date = p.official_date || Editor.nextDate;
+    const nm = h("input.box", { value: p.name, style: { width: "100%" } });
+    const detail = h("input.box", { value: p.name_detail || "", placeholder: "…", size: 14 });
+    const dates = dropdown(() => Editor.officialDates.map((d) => ({ key: d.date, label: `${fmtUS(d.date)} (#${d.number})` })), date, (o) => { date = o.key; }, "Date");
+    const offRow = h("div.row.oname", h("b", p.school_name), "(", detail, ")", dates);
+    const plain = h("div", nm);
+    const sw = p.published_at ? null : toggle("Official", "award", off, (v) => { off = v; offRow.hidden = !v; plain.hidden = v; });
+    offRow.hidden = !off; plain.hidden = off;
+    const d = dialog(h("h2", icon("pen")), sw ? h("div.row", sw) : null, plain, offRow,
+      h("div.actions", btn("btn icon", "xmark", null, "Cancel", () => d.close()),
+        btn("btn solid icon", "check", null, "Save", async () => {
+          if (p.official && !off) {   // no longer official: ask first
+            if (!(await confirm(null, h("div.row", h("span.pill.official", icon("award")), icon("arrow-right"), h("span.pill", icon("ban")))))) return;
+            await this.setOfficial(false);
+            if (nm.value.trim() && nm.value.trim() !== p.name) await this.rename(nm.value.trim());
+          } else if (off) await this.setOfficial(true, { detail: detail.value, date });
+          else if (nm.value.trim() !== p.name) await this.rename(nm.value.trim());
+          d.close();
+        })));
+    setTimeout(() => (off ? detail : nm).focus(), 0);
+  }
+
+  async rename(name) {
+    try { await api.patch(`/api/packets/${this.p.id}`, { name }); this.p.name = name; this.topbarRefresh(); } catch (e) { fail(e); }
   }
 
   async setOfficial(on, extra = {}) {
@@ -271,6 +296,8 @@ export class Editor {
       const r = await api.put(`/api/packets/${p.id}/official`, { official: on, detail: p.name_detail || "", ...extra });
       if (on) Object.assign(p, { official: true, name: r.name, official_date: r.date, name_detail: r.detail, official_number: r.number });
       else p.official = false;
+      // several official packets for one date and some without a name: ask for names, so they can be told apart
+      if (on && r.unnamed?.length) message("Name needed", { kind: "warn", detail: r.unnamed.join(", ") });
       this.topbarRefresh();
     } catch (e) { fail(e); this.topbarRefresh(); }
   }
@@ -829,7 +856,7 @@ export class Editor {
           .map((x) => h("option", { value: x, selected: x === q.subcategory }, x)))
       : combo(h("input.box", { value: q.subcategory, placeholder: "Subcategory", size: 24,
         oninput: (e) => { q.subcategory = e.target.value; this.changed(); } }), () => subList);
-    const kindOpts = [...KIND_OPTS, { value: "VISUAL", icon: "image", label: "Visual", title: "Visual bonus", disabled: q.type !== "BONUS" }]
+    const kindOpts = [...KIND_OPTS, ...(q.type === "BONUS" ? [{ value: "VISUAL", icon: "image", label: "Visual", title: "Visual bonus" }] : [])]
       .map((o) => (phone && o.icon ? { ...o, label: null, title: o.title || o.label } : o));
     const kinds = seg(kindOpts, q.kind, (v) => this.switchKind(q, v));
     this.kindSeg = kinds;
@@ -885,12 +912,95 @@ export class Editor {
       btn("btn sm", "file-csv", "CSV", "Unsaved CSV", () => this.unsavedCSV()));
     if (!q._conflict) return null;
     const { status, by } = q._conflict;
-    if (status === "deleted") return h("div.conflict", h("span.pill.bad", `${by || "?"} deleted this question`),
-      btn("btn sm", "rotate-left", "Restore", "Restore", () => this.restore(q)),
-      btn("btn sm", "copy", "Copy", "Copy TeX", () => this.copyTex(q)));
-    return h("div.conflict", h("span.pill.bad", `${by || "?"} edited this question after you opened it`),
-      btn("btn sm", "floppy-disk", "Overwrite", "Overwrite", () => { this.force.add(q.id); this.save(); }),
-      btn("btn sm", "rotate", "Reload", "Reload", () => this.reloadOne(q)));
+    // the choice itself is in the conflicts window (Save my changes / Discard my changes)
+    return h("div.conflict", h("button.pill.bad.wrap", { type: "button", onclick: () => this.conflictDialog() },
+      status === "deleted" ? `${by || "?"} deleted this question` : `${by || "?"} made edits first`));
+  }
+
+  /** What differs between two versions of a question, field by field: [[label, theirs, mine]]. */
+  diffFields(a, b) {
+    const show = (q, k) => {
+      if (!q) return "";
+      const v = q[k];
+      if (k === "options") return (v || []).map((o, i) => `${q.kind === "MC" ? LETTERS[i] + ")" : i + 1 + ")"} ${o}`).join("\n");
+      if (k === "accept" || k === "reject") return (v || []).join("; ");
+      if (k === "parts") return (v || []).map((p) => `${p.label}) ${p.stem}  [${composeAnswer(p)}]`).join("\n");
+      if (k === "answer") return composeAnswer(q);
+      return v == null ? "" : String(v);
+    };
+    return ["type", "subject", "subcategory", "kind", "stem", "options", "answer", "accept", "reject", "notes", "parts", "image"]
+      .map((k) => [FIELD_LABEL[k] || k, show(a, k), show(b, k)]).filter(([, x, y]) => x !== y);
+  }
+
+  diffTable(theirs, mine, heads) {
+    return h("table.grid.difftable", h("thead", h("tr", h("th"), h("th", heads[0]), h("th", heads[1]))),
+      h("tbody", this.diffFields(theirs, mine).map(([k, x, y]) => h("tr", h("td.soft", k),
+        h("td", { html: renderText(x) || "<span class='soft'>–</span>" }), h("td", { html: renderText(y) || "<span class='soft'>–</span>" })))));
+  }
+
+  /** Conflicts after a save: for each question someone else changed (or deleted) first, the server's version and mine side
+   *  by side, with Save my changes / Discard my changes (and both for all).  It stays open until every one is settled;
+   *  saving again can turn up more conflicts, which then show here too. */
+  async conflictDialog(more = false) {
+    const fresh = await api.get(`/api/packets/${this.p.id}`).catch(() => null);
+    const server = new Map((fresh?.questions || []).map((x) => [x.id, x]));
+    const list = this.qs.filter((q) => q._conflict);
+    if (!list.length) return;
+    const nums = numbers(this.qs);
+    const keep = new Set(), drop = new Set();
+    const body = h("div.col.conflicts");
+    const done = async () => {
+      d.close();
+      for (const q of list) {
+        if (drop.has(q.id)) {
+          const sv = server.get(q.id), i = this.qs.indexOf(q);
+          if (sv) this.qs[i] = this.local(sv); else this.qs.splice(i, 1);
+        } else if (keep.has(q.id)) {
+          if (q._conflict.status === "deleted") { q._restore = { author_id: q.author?.id || null, contributors: (q.contributors || []).map((c) => c.id) }; q.version = null; }
+          else { this.force.add(q.id); if (server.get(q.id)) q.version = server.get(q.id).version; }
+          delete q._conflict;
+        }
+      }
+      if (!this.qs.some((x) => x.id === this.cur)) this.cur = this.qs[0]?.id || null;
+      this.drawRail(); this.drawCard(); this.status();
+      if (keep.size) await this.save();
+    };
+    const draw = () => {
+      clear(body, more ? h("p.pill.warn", "More conflicts arose") : null, list.map((q) => {
+        const sv = server.get(q.id), chosen = keep.has(q.id) ? "keep" : drop.has(q.id) ? "drop" : null;
+        return h("div.conflictq" + (chosen ? ".settled" : ""),
+          h("div.row", h("span.pill.sm" + (q.type === "BONUS" ? ".b" : ".tu"), label(q, nums[this.qs.indexOf(q)])),
+            h("span.soft", q._conflict.status === "deleted" ? `${q._conflict.by || "?"} deleted this question` : `${q._conflict.by || "?"} made edits first`)),
+          sv ? this.diffTable(sv, q, ["Server's version", "My version"]) : null,
+          h("div.row", btn("btn sm" + (chosen === "keep" ? " solid" : ""), "floppy-disk", "Save my changes", null, () => { keep.add(q.id); drop.delete(q.id); next(); }),
+            btn("btn sm" + (chosen === "drop" ? " solid purple" : ""), "rotate-left", "Discard my changes", null, () => { drop.add(q.id); keep.delete(q.id); next(); })));
+      }));
+    };
+    const next = () => { if (list.every((q) => keep.has(q.id) || drop.has(q.id))) done(); else draw(); };
+    const d = dialog({ class: "wide" }, h("h2", icon("code-merge"), " Conflicts"), body,
+      h("div.actions", btn("btn", "rotate-left", "Discard my changes", null, () => { list.forEach((q) => drop.add(q.id)); done(); }),
+        btn("btn solid", "floppy-disk", "Save my changes", null, () => { list.forEach((q) => keep.add(q.id)); done(); })));
+    d.dataset.sticky = "1";   // only its buttons close it: every conflict must be settled
+    draw();
+  }
+
+  /** While nothing is unsaved: the packet as it is on the server now, quietly (every 5 minutes, and on coming back to
+   *  the tab after 5 minutes away). */
+  async poll() {
+    if (this.dirty() || this.saving || this.demo || !this.panel?.isConnected || document.hidden) return;
+    this.lastPoll = Date.now();
+    let p;
+    try { p = await api.get(`/api/packets/${this.pid}`); } catch { return; }
+    if (this.dirty() || !this.panel?.isConnected) return;   // edits started meanwhile: leave them alone
+    const before = this.qs.map((q) => q.id + canon(q)).join("|");
+    const after = p.questions.map((q) => q.id + canon(q)).join("|");
+    Object.assign(this.p, p);
+    if (before === after) return;
+    this.qs = p.questions.map((q) => this.local(q));
+    this.loadedOrder = this.qs.map((q) => q.id).join(",");
+    if (!this.qs.some((q) => q.id === this.cur)) this.cur = this.qs[0]?.id || null;
+    this.noteChange(false, true);
+    this.drawRail(); this.drawCard(); this.status();
   }
 
   // text fields --------------------------------------------------------
@@ -1241,8 +1351,8 @@ export class Editor {
       for (const [field, ic, title, cls, sign] of [["accept", "circle-check", "Accept", "accept", "+"], ["reject", "circle-xmark", "Reject", "reject", "−"]]) {
         let tb;
         const box = this.chips(x, field, cls, sign, (n) => (tb.querySelector("i").className = `fa-${n ? "solid" : "regular"} fa-${ic}`));
-        // labelled at the left, like ANSWER
-        const row = h("div.answer-row", h("span.label", title), box);
+        // no label (the box's placeholder says which), like the notes
+        const row = h("div", box);
         tb = toggle(ic, title, x[field].length > 0, row, "." + cls);
         bar.append(tb);
         panels.append(row);
@@ -1418,22 +1528,25 @@ export class Editor {
    *  questions only), or into the Dump.  The place is the start, the end, or (Middle) any gap between two questions. */
   /** Plagiarism check: the questions most like this one, from the outside bank and from packets you can see. */
   async similarDialog(q) {
-    const { matches } = await api.post("/api/questions/similar", { question: q });
+    const box = h("div.bigspin", icon("spinner"));
+    const d0 = dialog(h("div.row", h("h2", { style: { margin: 0 } }, icon("magnifying-glass"), " Plagiarism check"), h("span.grow"),
+      btn("btn icon flat", "xmark", null, "Close", () => d0.close())), box);
+    let matches;
+    try { ({ matches } = await api.post("/api/questions/similar", { question: q })); } catch (e) { d0.close(); fail(e); return; }
+    if (!d0.open) return;
     const row = (m) => h("div.simrow",
       h("div.row", h("span.pill.sm" + (m.score >= 0.8 ? ".bad" : m.score >= 0.65 ? ".warn" : ""), `${Math.round(m.score * 100)}%`),
         m.source === "packet" ? h("a", { href: `#/p/${m.packet_id}/q/${m.id}` }, icon("layer-group"), " ", m.where) : h("span.soft", icon("book-open"), " ", m.where),
         h("span.grow"), h("span.soft.sm", `${m.type === "TOSS-UP" ? "TU" : "B"} · ${m.subject}`)),
       h("div.simtext", { html: renderText(m.text) }),
       m.answer ? h("div.sm.soft", { html: `<b>ANSWER:</b> ${renderText(m.answer)}` }) : null);
-    const d = dialog(h("div.row", h("h2", { style: { margin: 0 } }, icon("magnifying-glass"), " Plagiarism check"), h("span.grow"),
-      btn("btn icon flat", "xmark", null, "Close", () => d.close())),
-    matches.length ? h("div.col.simlist", matches.map(row)) : h("p.soft", "No questions match"));
+    box.replaceWith(matches.length ? h("div.col.simlist", matches.map(row)) : h("p.soft", "No questions match"));
   }
 
   /** Dump: text in any format, parsed by the fast AI into questions added after the current one (unsaved). */
   dumpDialog() {
     const ta = h("textarea.box", { rows: 12, placeholder: "Paste questions (any format)", style: { width: "100%" } });
-    const d = dialog(h("h2", icon("wand-magic-sparkles"), " Dump"), ta,
+    const d = dialog(h("h2", icon("file-import")), ta,
       h("div.actions", btn("btn icon", "xmark", null, "Cancel", () => d.close()),
         btn("btn solid", "wand-magic-sparkles", "Parse", null, async (e) => {
           const text = ta.value.trim();
@@ -1766,7 +1879,10 @@ export class Editor {
       this.loadedOrder = this.qs.filter((q) => q.version != null).map((q) => q.id).join(",");
       if (r.removed) toast("Unsupported character removed", "warn");
       // someone typing again before the answer came: no "Saved" popup in their way
-      if (problems || !(this.lastEditAt > started)) toast(problems ? "Not saved" : "Saved", problems ? "bad" : "ok");
+      if (!problems && !(this.lastEditAt > started)) toast("Saved", "ok");
+      this.lastPoll = Date.now();
+      if (problems) setTimeout(() => this.conflictDialog(this.force.size > 0 || this.hadConflicts), 0);
+      this.hadConflicts = problems > 0;
       // the offline packet that was merged in: keep it, or throw it away now
       if (this.mergedFrom && !problems) {
         const from = this.mergedFrom;
@@ -1846,10 +1962,11 @@ export class Editor {
       if (!this.dirty()) { d.close(); return; }
       // only the order changed: Discard all puts it back
       if (!dirty.length) { clear(rows, h("div.row", h("span.pill.sm", icon("arrow-down-1-9")))); return; }
-      clear(rows, dirty.map((q) => h("div.row.nw",
-        h("span.pill.sm" + (q.type === "BONUS" ? ".b" : ".tu"), label(q, nums[this.qs.indexOf(q)])),
-        h("span.snip", (q.stem || "").replace(/\$[^$]*\$/g, "…")), h("span.grow"),
-        btn("btn sm icon", "rotate-left", null, "Discard", () => { this.discardOne(q); draw(); }))));
+      // each question with what it was and what it is now, field by field (a new question: everything it has)
+      clear(rows, dirty.map((q) => h("div.conflictq",
+        h("div.row", h("span.pill.sm" + (q.type === "BONUS" ? ".b" : ".tu"), label(q, nums[this.qs.indexOf(q)])), h("span.grow"),
+          btn("btn sm", "rotate-left", "Discard", null, () => { this.discardOne(q); draw(); })),
+        this.diffTable(q._saved && q.version != null ? q._saved : null, q, ["Saved", "Now"]))));
     };
     const d = dialog({ class: "wide" }, h("h2", "Discard changes?"), rows,
       h("div.actions", btn("btn icon", "xmark", null, "Cancel", () => d.close()),
@@ -2163,11 +2280,11 @@ export class Editor {
         return b;
       }));
     };
-    const words = h("input.box", { placeholder: "Search", value: F.text || "", style: { width: "100%" } });
+    const words = h("input.box", { placeholder: "Search", value: F.text || "", style: { width: "100%", marginBottom: "12px" } });
     const subjects = uniq(qs.map((q) => q.subject)).sort((a, b) => (SUBJECTS.indexOf(a) + 99) % 99 - (SUBJECTS.indexOf(b) + 99) % 99);
     const rows = [
       ["Category", group("subjects", subjects.map((x) => [x, SHORT[x] || x]))],
-      ["Subcategory", group("subcats", uniq(qs.map((q) => q.subcategory)).map((x) => [x, x]))],
+      ["Subcategory", group("subcats", [...uniq(qs.map((q) => q.subcategory)).map((x) => [x, x]), ...(qs.some((q) => !q.subcategory) ? [["", "(unset)"]] : [])])],
       ["Type", group("types", [["TOSS-UP", "TU"], ["BONUS", "B"]])],
       ["Format", group("kinds", [["SA", "SA"], ["MC", "MC"], ["IDENTIFY", "Identify"], ["ORDER", "Order"], ["VISUAL", "Visual"]])],
       ["Author", group("authors", uniq(qs.map((q) => q.author?.name)).map((x) => [x, x]))],
@@ -2582,7 +2699,22 @@ export class Editor {
 
   /** Publishing: the audience, the PDF it is published with (the Published tab's Download and the web version use it; it
    *  starts from the packet's tag preset or the school's), and Download? (on: the PDF downloads once it is made). */
+  /** An official packet that can't be published yet: only what's wrong, each a link to its question ("TU1 BIO → ?"). */
+  async officialBlockers() {
+    let probs = [];
+    try { probs = (await api.get(`/api/packets/${this.p.id}/official/problems`)).problems; } catch (e) { fail(e); return true; }
+    if (!probs.length) return false;
+    const tag = (x) => `${x.type === "BONUS" ? "B" : "TU"}${x.n} ${UPPER_SHORT[x.subject] || (x.subject || "").toUpperCase()}`;
+    const text = (x) => !x.order ? `${tag(x)} · ${x.text}`
+      : x.type === "TOSS-UP" ? `${tag(x)} → ${x.pair ? tag(x.pair) : "?"}` : `${x.pair ? tag(x.pair) : "?"} → ${tag(x)}`;
+    const d = dialog(h("h2", "Cannot publish because of:"),
+      h("div.row.wrap", probs.map((x) => h("button.pill.sm.bad", { type: "button", onclick: () => { d.close(); if (x.id) this.pick(x.id); } }, text(x)))),
+      h("div.actions", btn("btn icon", "xmark", null, "Close", () => d.close())));
+    return true;
+  }
+
   async publishDialog() {
+    if (this.p.official && !this.p.published_at && (this.dirty() ? (toast("Save first", "warn"), true) : await this.officialBlockers())) return;
     let audience = this.p.audience || "everyone";
     const entries = (this.p.viewers || []).map((e) => ({ ...e }));
     const box = await this.entryPicker(entries, () => {});
@@ -2602,7 +2734,7 @@ export class Editor {
     if (off) { audience = "captains"; box.hidden = true; }
     const d = dialog({ class: "wide" }, h("h2", icon("bullhorn")),
       // an official packet always goes to every school's captains
-      off ? h("div.row", h("span.pill.official", icon("award"), this.p.official_number ? `#${this.p.official_number}` : ""), h("span.pill", icon("star"), "Captains"))
+      off ? h("div.row", h("span.pill.official", icon("award"), this.p.official_number ? `#${this.p.official_number}` : ""), h("span.pill", { title: "Publishing to captains only" }, icon("star"), "Captains"))
         : seg([{ value: "everyone", icon: "globe", label: "Everyone" }, { value: "captains", icon: "star", label: "Captains" },
           { value: "chosen", icon: "user-check", label: "Chosen" }], audience, (v) => { audience = v; box.hidden = v !== "chosen"; }),
       h("div", { style: { marginTop: "10px" } }, box),
@@ -2702,7 +2834,7 @@ const checkState = (q) => (!q.check || q.check.stale ? "none" : { Verified: "ver
 /** Whether a question passes the rail's filter (each kind of choice: any of those chosen; words: all of them). */
 function matchFilter(q, F) {
   const has = (k, v) => !F[k]?.length || F[k].includes(v);
-  if (!has("subjects", q.subject) || !has("subcats", q.subcategory) || !has("types", q.type) || !has("kinds", q.kind)) return false;
+  if (!has("subjects", q.subject) || !has("subcats", q.subcategory || "") || !has("types", q.type) || !has("kinds", q.kind)) return false;
   if (!has("authors", q.author?.name) || !has("checks", checkState(q)) || !has("filled", hasContent(q) ? "yes" : "no")) return false;
   if (F.contribs?.length && !(q.contributors || []).some((c) => F.contribs.includes(c.name))) return false;
   if (F.text) {

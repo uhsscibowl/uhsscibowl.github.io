@@ -230,6 +230,14 @@ def put_prefs(request: Request, data: dict = Body(default={})):
     return {"prefs": prefs}
 
 
+@app.post("/api/me/code")
+def reset_own_code(request: Request):
+    """A new login token for yourself (the old one stops working); shown once."""
+    me = me_of(request)
+    require_person(me)
+    return {"code": auth.issue_code(get_db(), me.id)}
+
+
 @app.put("/api/me/discord")
 def put_discord(request: Request, data: dict = Body(default={})):
     me = me_of(request)
@@ -821,7 +829,21 @@ def set_official(pid: int, request: Request, data: dict = Body(default={})):
             jobs["precompile"](pid, me.id)
         except Exception as e:
             print("precompile spawn failed", e)
-    return {"ok": True, "name": nm, "date": d, "detail": detail, "number": official.number(db, d)}
+    # several official packets of the school for this date: each needs a detail to tell them apart
+    same = db.all("SELECT id, name, name_detail FROM packets WHERE school_id = ? AND official = 1 AND official_date = ?", p["school_id"], d)
+    unnamed = [r["name"] for r in same if not r["name_detail"]] if len(same) > 1 else []
+    discordbot.refresh_soon(db, d)
+    return {"ok": True, "name": nm, "date": d, "detail": detail, "number": official.number(db, d), "unnamed": unnamed}
+
+
+@app.get("/api/packets/{pid}/official/problems")
+def official_problems(pid: int, request: Request):
+    """What keeps an official packet from being published (checked before the publish window opens)."""
+    me = me_of(request)
+    db = get_db()
+    Perms(db, me).packet(pid, "manage")
+    qs = [from_row(r) for r in db.all("SELECT * FROM questions WHERE packet_id = ? ORDER BY position", pid)]
+    return {"problems": official.problems(qs)}
 
 
 @app.get("/api/official")
@@ -831,7 +853,8 @@ def official_list(request: Request):
     me = me_of(request)
     db = get_db()
     perms = Perms(db, me)
-    pk = perms.annotate(perms._load("WHERE p.official = 1 AND p.published_at IS NOT NULL"))
+    # published once: unpublished ones stay listed (disabled), so nobody forgets who they were shared with
+    pk = perms.annotate(perms._load("WHERE p.official = 1 AND p.first_published_at IS NOT NULL"))
     ids = [p["id"] for p in pk]
     counts = {r["packet_id"]: r["n"] for r in db.all(
         f"SELECT packet_id, COUNT(*) AS n FROM questions WHERE packet_id IN ({','.join('?' * len(ids)) or 'NULL'}) GROUP BY packet_id", *ids)} if ids else {}
@@ -843,7 +866,7 @@ def official_list(request: Request):
         by_date.setdefault(p["official_date"], []).append({
             "id": p["id"], "label": label, "school_id": p["school_id"], "count": counts.get(p["id"], 0), "mine": mine,
             "released": mine or any(r["school_id"] == me.school_id for r in rel), "partial": bool(rel) and not any(r["school_id"] for r in rel),
-            "can_open": p["can_view"]})
+            "can_open": p["can_view"] and bool(p["published_at"]), "unpublished": not p["published_at"], "snapshot": bool(p.get("snapshot"))})
     out = []
     for se in reversed(official.seasons(db)):
         ds = []
@@ -2130,7 +2153,21 @@ def import_commit(request: Request, data: dict = Body(default={})):
 
 
 # ================================================================ export
-def export_packets(db, me, ids):
+def export_packets(db, me, ids, question_ids=None):
+    """Packets to export, or (`question_ids`, e.g. search results) one "Search results" packet of those questions the
+    person can see, in that order."""
+    if question_ids:
+        perms = Perms(db, me)
+        vis = {p["id"]: p for p in perms.visible_packets()}
+        pkts = exporter.load_packets(db, [dict(p) for p in vis.values() if p["id"] in
+                                          {r["packet_id"] for r in db.all(f"SELECT packet_id FROM questions WHERE id IN ({','.join('?' * len(question_ids))})", *question_ids)}])
+        byid = {q["id"]: q for p in pkts for q in p["questions"]}
+        qs = [byid[i] for i in question_ids if i in byid and not byid[i].get("deleted_at")]
+        if not qs:
+            raise ApiError(400, "nothing")
+        return [{"id": 0, "name": "Search results", "level": me.p.get("school_level") or "HS", "school_id": me.school_id or 0,
+                 "school_name": me.p.get("school_name") or "", "school_slug": "search", "first_published_at": None, "published_at": None,
+                 "difficulty": None, "print_difficulty": 0, "contacts": [], "tags": [], "questions": qs}]
     pkts = Perms(db, me).packets(ids)
     return exporter.load_packets(db, [dict(p) for p in pkts])
 
@@ -2152,9 +2189,10 @@ def export(request: Request, data: dict = Body(default={})):
     me = me_of(request)
     db = get_db()
     ids = data.get("packet_ids") or []
-    if not ids:
+    qids = [str(x) for x in data.get("question_ids") or []][:500]
+    if not ids and not qids:
         raise ApiError(400, "nothing")
-    pkts = export_packets(db, me, ids)
+    pkts = export_packets(db, me, ids, qids)
     fmt = data.get("format")
     prefs = jload(me.p.get("prefs"), {})
     s = exporter.clean_settings({**prefs, **(data.get("settings") or {})})
@@ -2241,16 +2279,19 @@ def search_route(request: Request, data: dict = Body(default={})):
 
 
 @app.get("/api/leaderboard")
-def leaderboard(request: Request, window: str = "week", scope: str = "all"):
+def leaderboard(request: Request, window: str = "week", scope: str = "all", by: str = "people"):
     me = me_of(request)
     db = get_db()
     a, b = window_bounds(window if window in ("week", "month", "year") else "week")
     where, args = "", []
     if scope == "school" and me.school_id:
         where, args = " AND a.school_id = ?", [me.school_id]
-    rows = db.all("SELECT a.username, q.subject, COUNT(*) AS n FROM questions q JOIN people a ON a.id = q.author_id "
+    # by school: each school's members' questions together (the name column holds the school)
+    who, key = ("s.name", "s.id") if by == "schools" else ("a.username", "a.id")
+    rows = db.all(f"SELECT {who} AS username, q.subject, COUNT(*) AS n FROM questions q JOIN people a ON a.id = q.author_id "
+                  "LEFT JOIN schools s ON s.id = a.school_id "
                   "WHERE a.deleted_at IS NULL AND q.deleted_at IS NULL AND q.first_edited_at >= ? AND q.first_edited_at < ?" + where +
-                  " GROUP BY a.id, q.subject", iso(a), iso(b), *args)
+                  (" AND a.school_id IS NOT NULL" if by == "schools" else "") + f" GROUP BY {key}, q.subject", iso(a), iso(b), *args)
     table = {}
     for r in rows:
         col = r["subject"] if r["subject"] in SUBJECTS else "Other"
@@ -2267,9 +2308,9 @@ def leaderboard(request: Request, window: str = "week", scope: str = "all"):
 def person_out(r, full=False):
     d = {"id": r["id"], "username": r["username"], "role": r["role"], "grade": r["grade"],
          "school_id": r["school_id"], "initials": r.get("initials")}
-    if r["role"] == "captain":
-        d["discord"] = r["discord"]
-    d["discord_linked"] = bool(r.get("discord_id"))   # only whether: nobody's Discord name is shown
+    # the Discord column: everyone who verified in the server (their name comes from their account)
+    d["discord"] = r["discord"] if r.get("discord_id") else None
+    d["discord_linked"] = bool(r.get("discord_id"))
     if full:
         d.update(deleted=bool(r["deleted_at"]), last_seen_at=r["last_seen_at"])
     return d

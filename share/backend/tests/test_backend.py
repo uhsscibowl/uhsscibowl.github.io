@@ -681,7 +681,7 @@ def test_round18(client):
     cid = next(p for p in c.get("/api/admin", headers=H(c.admin)).json()["captains"] if p["username"] == "eightcap")["id"]
     assert c.patch(f"/api/people/{cid}", json={"initials": "EC", "discord": "newname"}, headers=H(c.admin)).status_code == 200
     p = next(p for p in c.get("/api/admin", headers=H(c.admin)).json()["captains"] if p["id"] == cid)
-    assert p["initials"] == "EC" and p["discord"] == "newname"
+    assert p["initials"] == "EC" and p["discord"] is None   # a Discord name shows only once they verified in the server
 
 
 def test_voice_session(client, monkeypatch):

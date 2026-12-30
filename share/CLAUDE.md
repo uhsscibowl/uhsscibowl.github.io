@@ -107,15 +107,22 @@ share/
   `official.FIRST`); a season's last date is by default the latest due date on or before April 21, and the next season
   starts by default on Labor Day; the admin dashboard (Season) shows the first date and changes the other two
   (`/api/admin/official`, setting `official_seasons`). An official packet has a due date (any valid one, past ones too;
-  the next one by default; it changes nothing about access) and is named "School (detail) M/D/YYYY" (no leading zeros; the award button
-  in the editor's topbar turns it on or off before publishing; then the name is the school, a detail box and a date
-  dropdown "1/4/2027 (#2)"; `PUT /api/packets/{id}/official`; renaming is refused). It is always published to every
+  the next one by default; it changes nothing about access) and is named "School (detail) M/D/YYYY" (no leading zeros).
+  The editor's title is plain text; a manager's click opens the name window (`Editor.nameDialog`: rename, or the Official
+  toggle with the detail and a date dropdown "1/4/2027 (#2)"; turning it off asks first; `PUT /api/packets/{id}/official`,
+  renaming an official packet otherwise is refused). The new-packet window has Official too (every row the same date,
+  each row's name its detail). Several official packets of a school for one date with one unnamed: "Name needed". It is always published to every
   school's captains (no choice), and never with a blank question or any error (`official.problems`: unfinished, missing
   or duplicate choices or items, invalid answers, visual bonuses without image or parts, toss-ups and bonuses not in
-  pairs of one category; listed in the publish window, each opening its question). Cards and badges are green
+  pairs of one category). An official packet with problems doesn't get the publish window at all: "Cannot publish
+  because of:" and the problems as pills ("TU1 BIO → TU2 MATH", "TU2 MATH → ?", "B3 CHEM · Duplicate choices"), each
+  opening its question (`GET /api/packets/{id}/official/problems`). Cards and badges are green
   (`.pill.official`, `.card.official` with a green top); the PDF has a green "OFFICIAL #n" badge over the title and a
   green rule (`\PacketOfficial` in the class); the web version shows the badge. Official packets are not on the
-  Published tab but on the **Official** tab (everyone sees every packet; only those who may open it get a link):
+  Published tab but on the **Official** tab (the leftmost tab; the shelf still opens on your school's; no level filters
+  or order buttons there; everyone sees every packet; only those who may open it get a link, plus the web version, PDF
+  and export buttons; an official packet unpublished after publishing stays as a disabled "(unpublished)" row, and its
+  audience and releases come back when it's republished):
   seasons newest first and their dates ("1/4/27 #2", only dates with packets) as nested accordions, packets alphabetically ("Wayzata (B+C:1)")
   with their question count and a mark: released to your whole school (or your own school's); a captain's click
   releases it (whole school, or chosen groups and people, which doesn't fill the mark); a red pill on each accordion
@@ -124,8 +131,12 @@ share/
   school read it (the whole school, its groups or people; `PUT /api/packets/{id}/release`, the Release button).
 * Rosters are visible to all members of a school; the leaderboard has All / own school.
 * Search: nothing for under two characters; a spinner until the newest search is in (older ones are aborted and never
-  shown); "No questions match" under a big magnifier; searched words marked; answers hidden until the ANSWER pill; Copy
-  Markdown and CSV of the results. Search and the plagiarism check go through while the page is still loading.
+  shown); "No questions match" under a big magnifier; the count of results; results drawn like the web version
+  (`reader.questionList`, every customization on, usernames, plus each question's AI status and its packet), with the
+  searched words marked and answers hidden until clicked (Answers shows them all); Export opens the export window for
+  the results (`/api/export` with `question_ids`: one "Search results" packet). "sub:bio" gets no suggestion (it
+  already works). Search and the plagiarism check go through while the page is still loading.
+* Leaderboard: Week / Month / Season, people or schools, and the dates on their own line (placeholders until they load).
 
 ## Questions and packets
 
@@ -220,6 +231,15 @@ share/
   a per-subject count and blanks) before it is applied; applying saves at once (blanks it removed are deleted on the
   server, new blanks and the order are saved). Scatter (with Fill gaps) spreads each subject's questions over the rounds
   instead of all first. The pairs box is red below the number of pairs the other choices make. Big reorders renumber positions (`Editor.positions`).
+* Saving writes everything that doesn't conflict; questions someone else changed or deleted first open the conflicts
+  window (`Editor.conflictDialog`: per question the server's version and mine field by field, Save my changes / Discard
+  my changes, and both for all; it can't be closed until every one is settled; saving again can turn up "More
+  conflicts arose"). The rail's question shows "ctimothy made edits first" (reopens it). While nothing is unsaved, the
+  packet is refreshed quietly every 5 minutes and on coming back to the tab after 5 minutes (`Editor.poll`). Discard
+  changes shows each question's saved and current fields side by side.
+* The difficulty buttons start with none chosen (clicking the chosen one unchooses it; tooltip "Set difficulty",
+  `seg(..., {none: true})`). Toss-ups have no Visual option. Accept and Reject boxes have no labels (their placeholders).
+  The plagiarism check opens its window at once with a spinner. Published packets don't list Discord names in the topbar.
 * **Paste questions** (the import icon under the rail, next to +TU/B): text in any format, parsed by the fast AI models (the import job, not Hydrogen),
   becomes unsaved questions after the current one (`Editor.dumpDialog`). **Plagiarism check** (a question's ⋯ menu,
   `/api/questions/similar`, `similar.py`): the outside bank's and visible packets' questions most like it (full-text search
@@ -341,19 +361,28 @@ setting `discord`, edited on the admin dashboard (Discord section: the admin is 
 category dropdowns). The bot's words are `docs/Discord.md` (the owner edits it; `## key` per message, `{name}` filled
 in). Role and channel names are lowercase, categories all caps; "captain" is decorative (a separate "power" role has
 the server's admin powers).
-* Verification: `#verify` holds the bot's message with a Verify button → a popup for the login code → (join codes,
+* Verification: `#verify` holds the bot's message with a Verify button (already verified: says so) → a popup for the login
+  token (10–12 characters; spaces dropped) → (join codes,
   wrong codes and codes already linked are refused) "You're ctimothy (University)?" → Yes links `people.discord_id`
-  (a captain's Discord username goes to `people.discord`), sets the nickname to the username and the roles verified,
-  captain, the school's and the grade's ("9th", "unc"; made when first needed). Any change to a person (grade, school,
+  (everyone's Discord username goes to `people.discord`: the People tab's Discord column, filled only for verified people;
+  nobody types it), sets the nickname to the username and the roles verified, captain and the school's captains role
+  ("university captains", mentionable by anyone), the school's and the grade's ("9th", "unc"; made when first needed). Any change to a person (grade, school,
   captaincy, username, deletion) syncs them (the timing middleware, `PERSON_PATH`); a new school gets its role.
-* Every bot message is an embed (paragraphs on one line in Discord.md); people to ping go in the message's own text
-  beside it (mentions inside an embed never ping). The site's "admin" role (above "power") follows the admin chosen on
-  the dashboard (`discordbot.set_admin`); "power" is the first captains (moderators); "captain" is decorative.
-* `/scrim` (up to three schools and five people, `opens` in Pacific time, default now, `hours` default 48): a voice
-  channel only they can see and join, made when it opens and deleted when it closes, with a reminder a day in (`scrims`,
-  migration 0015; the `ticks` cron every 10 minutes).
-* `/stats` (timeframe or `from`/`to` dates, count 1–25, category, school with suggestions; the dates always in the title;
-  visible to everyone; the site's leaderboard shows its dates too), `/token reset` (a new login
+* Every bot message is an embed (paragraphs on one line in Discord.md, blank lines between); pings go in the message's
+  own text (mentions inside an embed never ping). Roles, top down: the bot (goudabot), "admin" (Administrator, purple;
+  follows the admin chosen on the dashboard, `discordbot.set_admin`), "power" (the first captains, every permission),
+  "captain", "verified", schools, school captains, grades, subjects. Only admin, the bot and school captains roles are
+  mentionable by anyone; the rest only by roles with Mention @everyone (power and above). A bot can't grant permissions
+  it lacks: Administrator and power's permissions were set by hand.
+* Subject roles (biology, chemistry, energy, ess, math, physics; colored): buttons under the #info message toggle them,
+  each with a channel in TEXT only its role sees. #info lists the features and commands (`info` in Discord.md).
+* `/scrim create` opens a popup (schools, people, when it opens in Pacific time, hours until deleted, invite only or
+  anyone), numbered "scrim-17"; its embed goes in #scrims (read-only; a Join button when anyone may join); the voice
+  channel "scrim-17" (only those in it see it) is made up to 10 minutes before it opens (never late) and deleted when it
+  closes, with a reminder a day in (`scrims`, migrations 0015–0016; the `ticks` cron every 10 minutes). `/scrim add`
+  (a popup) and `/scrim cancel` (before it opens) work for anyone in the scrim (by school role or as a person).
+* `/stats` (timeframe or `from`/`to` dates, count 1–25, category, school with suggestions, `by` people or schools; title
+  like "This month (12/1/26–12/31/26) · Physics", footer "(non-blank questions authored)"; visible to everyone), `/token reset` (a new login
   code, shown privately), `/invite @user [give_access]` in a packet channel (anyone may add someone who can see the
   packet; a captain may also give them view access).
 * Files for the owner to review (plans, lists) go in `share/docs/review/` (gitignored), not the Downloads folder.
@@ -362,14 +391,18 @@ the server's admin powers).
   (named its slug, `exporter.packet_slug`; captains and linked editors see it; others join by asking); the page stays and
   a popup says "Created channel #… in PACKETS" with Open.
   Not linked yet: the server invite.
-* The evening cron (6 PM PT): two days before a due date a reminder pings the captains of every active school without
-  an official packet for it (a bullet per school; it edits itself as schools publish and goes away when all have); the
-  day after, a summary (✅/❌ per school with counts, a link). Channels quiet for a month get a warning, and are deleted
+* #roundshare (read-only): the day after each due date, the tracker for the next roundshare (an embed titled
+  "Roundshare #3 (1/18/27)" linking the Official tab; per school "❌ Arcadia", "✅ [University](web version)", "✅ Wayzata
+  ([A](…), [(no name)](…))"), edited whenever a school publishes; two days before the due date, a reply to it pinging the
+  captains role of each school still missing (no embed), edited as schools publish and deleted when none are left
+  (evening cron, 6 PM PT; `refresh_ping` on publishing or making a packet official). Channels quiet for a month get a warning, and are deleted
   a month later unless someone posted; after a season's last date every channel is warned and deleted a month on.
 * Errors (500s) go to the admin channel, pinging the admin captain (the same one at most every 10 minutes).
-* On the site: captains see a Discord icon by linked people (People tab); unlinked people get the server's invite next
-  to the tutorial button. Captains can add one student at a time on the People tab again; making someone a captain
-  takes no Discord name (it comes from their linked account).
+* On the site: unlinked people get the server's invite next to the tutorial button; Settings shows your Discord name
+  (or Join) and resets your login token (`POST /api/me/code`; this browser keeps working). Captains add one student at
+  a time on the People tab (username, initials, grade); making someone a captain takes no Discord name. The People tab's
+  join-code button is "Reset join code". The web version's top row has the packet's own link (Open packet) and the
+  account at the right.
 
 ## Generate (`#/gen`, not linked from the tabs)
 
@@ -500,7 +533,7 @@ imported at the end of api.py), `js/gen.js`; migration 0012.
 `New school year` · `Complete pairs with blank questions` · `Fill gaps with blank pairs` · `Created {n}` · `Removed {n}` ·
 `Most recently viewed by you` · `Most recently edited by you` · `Most recently edited` · `This week` · `This month` ·
 `This year` · `{n} empty questions` · `3–10 lowercase letters` (username tooltip) · `Groups ({n})` · `Import feedback` ·
-`Please allow microphone` · `Single question?` · `Download?` · `Web version` · `Copy link` · `Return rest` · `PDF settings` · `Plagiarism check` · `Search Google` · `Remove filter` · `({n} questions hidden)` · `Replace blanks` · `Split up` · `{n} unreleased` · `Created {n} blanks` · `Removed {n} blanks` · `{n} retries left` (`1 retry left`) · `Feed to AI` · `New question` (voice mode). Style: no articles, "e.g.,", Oxford commas.
+`Please allow microphone` · `Single question?` · `Download?` · `Web version` · `Copy link` · `Return rest` · `PDF settings` · `Plagiarism check` · `Search Google` · `Remove filter` · `({n} questions hidden)` · `Replace blanks` · `Split up` · `{n} unreleased` · `Cannot publish because of:` · `Publishing to captains only` · `More conflicts arose` · `Save my changes` · `Discard my changes` · `Server's version` · `My version` · `{username} made edits first` · `Created channel` · `Reset join code` · `Detect style/formatting errors` · `Replace blanks when importing/moving questions` · `Split up question pairs if needed when importing/moving questions` · `Set difficulty` · `Name needed` · `Open packet` · `Login token` · `Created {n} blanks` · `Removed {n} blanks` · `{n} retries left` (`1 retry left`) · `Feed to AI` · `New question` (voice mode). Style: no articles, "e.g.,", Oxford commas.
 
 ## Working on it
 

@@ -125,9 +125,13 @@ def problems(qs):
             n += 1
         nums.append(max(n, 1))
 
-    def put(i, text):
+    def put(i, text, to=None):
         q = qs[i]
-        out.append({"id": q["id"], "n": nums[i], "type": q["type"], "text": text})
+        d = {"id": q["id"], "n": nums[i], "type": q["type"], "subject": q["subject"], "text": text}
+        if to is not None:   # a packet-order problem: the next (or previous) question, or None for the end
+            d["pair"] = {"n": nums[to], "type": qs[to]["type"], "subject": qs[to]["subject"]} if 0 <= to < len(qs) else None
+            d["order"] = True
+        out.append(d)
 
     def check_part(i, x, lead=""):
         opts = [o.strip() for o in x.get("options") or []]
@@ -174,11 +178,11 @@ def problems(qs):
     for i, q in enumerate(qs):
         nx, pv = (qs[i + 1] if i + 1 < len(qs) else None), (qs[i - 1] if i else None)
         if q["type"] == "TOSS-UP" and (not nx or nx["type"] == "TOSS-UP"):
-            put(i, "Toss-up without bonus")
+            put(i, "Toss-up without bonus", i + 1)
         if q["type"] == "BONUS" and (not pv or pv["type"] == "BONUS"):
-            put(i, "Bonus without toss-up")
+            put(i, "Bonus without toss-up", i - 1)
         if q["type"] == "BONUS" and pv and pv["type"] == "TOSS-UP" and pv["subject"] != q["subject"]:
-            put(i, "Pair with two categories")
+            put(i, "Pair with two categories", i - 1)
     if not qs:
         out.append({"id": None, "n": 0, "type": "", "text": "No questions yet"})
     return out

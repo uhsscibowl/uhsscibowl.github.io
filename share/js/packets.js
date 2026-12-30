@@ -1,7 +1,7 @@
 // The shelf of packet cards (spec §5.1) and the create-packet dialog (§5.9, §6.1).
 import { api } from "./api.js";
 import { go, state } from "./app.js";
-import { ask, btn, busy, clear, closePop, confirm, dialog, download, fail, h, icon, popover, seg, shake, tagEditor, toggle, offIcon } from "./dom.js";
+import { ask, btn, busy, clear, closePop, confirm, dialog, download, dropdown, fail, h, icon, popover, seg, shake, tagEditor, toggle, offIcon } from "./dom.js";
 import { cache, fetchFile } from "./api.js";
 import { offline } from "./offlinestore.js";
 const offlineStore = () => offline;
@@ -91,7 +91,8 @@ export async function packetsScreen(panel) {
       filters.tag && captain ? btn("btn icon sm", "gear", null, "Settings", () => tagDialog(filters.tag, () => packetsScreen(panel))) : null);
     const cards = (ps) => ps.map((p) => card(p, tab === "published"));
     let body;
-    orderSeg.hidden = tab === "published";
+    orderSeg.hidden = tab === "published" || tab === "official";
+    chips.hidden = bulkBar.hidden = tab === "official";   // filters and orders are for the other tabs
     // packets grouped by time (Today, This week, ... then school years); a group with nothing in it isn't shown
     const byTime = (ps, when) => {
       const out = [];
@@ -159,10 +160,10 @@ export async function packetsScreen(panel) {
   } }, icon("file-import"));
 
   const tabs = seg([
+    { value: "official", icon: "award", label: "Official" },
     me.person.school_id ? { value: "own", icon: "school", label: me.person.school_name || "School", title: "Own school" } : null,
     { value: "shared", icon: "share-nodes", label: "Shared", title: "Edit access shared with you" },
     { value: "published", icon: "bullhorn", label: "Published" },
-    { value: "official", icon: "award", label: "Official" },
   ].filter(Boolean), tab, (v) => { tab = v; filters.tag = null; draw(); });
 
   const orderSeg = seg([{ value: "edited", icon: "clock-rotate-left", title: "Most recently edited" },
@@ -199,8 +200,13 @@ async function officialView(box, redraw) {
     return h("button.omark" + (p.released ? ".on" : "") + (p.partial ? ".partial" : ""), { type: "button", title: "Release",
       onclick: () => releaseQuick(p, () => officialView(box, redraw)) }, ic);
   };
-  const row = (p) => h("tr",
-    h("td", p.can_open ? h("a", { href: `#/p/${p.id}` }, p.label) : h("span.soft", icon("lock"), " ", p.label)),
+  const tool = (ic, title, fn) => h("button.omark.dc", { type: "button", title, onclick: fn }, icon(ic));
+  const row = (p) => h("tr" + (p.unpublished ? ".off" : ""),
+    h("td", p.can_open ? h("a", { href: `#/p/${p.id}` }, p.label) : h("span.soft", icon("lock"), " ", p.label, p.unpublished ? " (unpublished)" : "")),
+    // what a published card has: the web version, the PDF, every export
+    h("td.tools", p.can_open ? [tool("globe", "Web version", () => { location.hash = `#/read/${p.id}`; }),
+      tool("file-pdf", "Download PDF", (e) => downloadPdf(e.currentTarget, p)),
+      tool("download", "Export", async () => (await import("./exportdlg.js")).exportDialog([{ id: p.id, name: p.label, published_at: true, snapshot: p.snapshot }], false, { published: true }))] : null),
     h("td.num", { title: `${p.count} questions` }, String(p.count)),
     h("td.mk", p.can_open ? h("button.omark.dc", { type: "button", title: "Discord", onclick: async () => (await import("./discord.js")).discuss(p.id) }, icon("discord")) : null),
     h("td.mk", mark(p)));
@@ -296,9 +302,14 @@ export function createDialog({ from = null, offline = false } = {}) {
   const s = { n: "24", mode: from ? "copy" : "sequence", seq: [...SUBJECTS], pick: new Set(SUBJECTS), tags: [...(from?.tags || [])] };
   const rows = [{ name: from ? `${from.name} (2)` : "", difficulty: from?.difficulty ?? null }];
   const rowBox = h("div.col");
+  // official: every packet made here gets the same roundshare date; the name is then the school, the row's detail in
+  // parentheses (optional) and the date
+  const off = { on: false, date: null, dates: [] };
   const drawRows = () => clear(rowBox, rows.map((r, i) => h("div.row.nw",
-    h("input.box", { placeholder: "Name", value: r.name, style: { flex: "1", minWidth: "12em" }, oninput: (e) => (r.name = e.target.value) }),
-    seg([{ value: null, label: "–", title: "No difficulty" }, ...DIFFS.map((x) => ({ value: x, label: x }))], r.difficulty, (v) => (r.difficulty = v), "sm"),
+    off.on ? h("span.soft", state.me.person.school_name, " (") : null,
+    h("input.box", { placeholder: off.on ? "…" : "Name", value: r.name, style: { flex: "1", minWidth: off.on ? "6em" : "12em" }, oninput: (e) => (r.name = e.target.value) }),
+    off.on ? h("span.soft", ")") : null,
+    seg(DIFFS.map((x) => ({ value: x, label: x })), r.difficulty, (v) => (r.difficulty = v), "sm", { none: true, title: "Set difficulty" }),
     rows.length > 1 ? btn("btn flat sm icon", "xmark", null, "Remove", () => { rows.splice(i, 1); drawRows(); }) : null)));
   const addRow = btn("btn sm", "plus", "Add packet", null, () => {
     const last = rows[rows.length - 1];
@@ -326,7 +337,7 @@ export function createDialog({ from = null, offline = false } = {}) {
   const modes = [from ? { value: "copy", icon: "clone", title: "Same layout" } : null,
     { value: "sequence", icon: "arrow-right-long", title: "Sequence" }, { value: "random", icon: "shuffle", title: "Random" }].filter(Boolean);
   const create = btn("btn solid", "check", null, "Create", async (e) => {
-    const empty = [...rowBox.querySelectorAll("input")].filter((x, i) => !rows[i].name.trim());
+    const empty = off.on ? [] : [...rowBox.querySelectorAll("input")].filter((x, i) => !rows[i].name.trim());
     if (empty.length) { shake(e.currentTarget, empty); return; }
     const subjects = s.mode === "sequence" ? s.seq : [...s.pick];
     if (offline) {
@@ -338,10 +349,13 @@ export function createDialog({ from = null, offline = false } = {}) {
     const made = [];
     try {
       for (const r of rows) {
+        // official: made under a passing name, then named by the template
+        const name = off.on ? `official ${Date.now()} ${made.length}` : r.name.trim();
         const res = s.mode === "copy"
-          ? await api.post(`/api/packets/${from.id}/template`, { name: r.name.trim(), difficulty: r.difficulty })
-          : await api.post("/api/packets", { name: r.name.trim(), difficulty: r.difficulty, preload: { n: Number(s.n) || 0, mode: s.mode, subjects } });
+          ? await api.post(`/api/packets/${from.id}/template`, { name, difficulty: r.difficulty })
+          : await api.post("/api/packets", { name, difficulty: r.difficulty, preload: { n: Number(s.n) || 0, mode: s.mode, subjects } });
         made.push(res.id);
+        if (off.on) await api.put(`/api/packets/${res.id}/official`, { official: true, date: off.date, detail: r.name.trim() });
         if ((s.tags.length || from) && cap) await api.put(`/api/packets/${res.id}/tags`, { tags: s.tags });
       }
       // stay on this window, busy, until the new packet (or the shelf) has loaded
@@ -349,7 +363,26 @@ export function createDialog({ from = null, offline = false } = {}) {
       d.close();
     } catch (er) { fail(er); if (made.length) { d.close(); go("#/packets?" + Date.now()); } }
   });
+  const offBox = h("span.row", { hidden: true });
+  const offSw = offline || !cap ? null : toggle("Official", "award", false, async (v) => {
+    off.on = v;
+    if (v && !off.dates.length) {
+      try {
+        const r = await api.get("/api/official");
+        off.date = r.next;
+        off.dates = r.seasons.slice().reverse().flatMap((se) => {
+          const all = [];
+          for (let dd = new Date(se.start + "T12:00:00Z"); dd.toISOString().slice(0, 10) <= se.end; dd.setUTCDate(dd.getUTCDate() + 14)) all.push(dd.toISOString().slice(0, 10));
+          return all.map((x, i) => ({ key: x, label: `${+x.slice(5, 7)}/${+x.slice(8)}/${x.slice(0, 4)} (#${i + 1})` }));
+        });
+      } catch (er) { fail(er); }
+      clear(offBox, dropdown(() => off.dates, off.date, (o) => (off.date = o.key), "Date"));
+    }
+    offBox.hidden = !v;
+    drawRows();
+  });
   const d = dialog({ class: "roomy" }, h("h2", icon(from ? "clone" : "plus"), offline ? [" ", offIcon()] : null),
+    offSw ? h("div.row", offSw, offBox) : null,
     h("div.col", rowBox, h("div.row", addRow), offline || !cap ? null : tagBox,
       h("div.row", { style: { marginTop: ".5rem" } }, pairs, seg(modes, s.mode, (v) => { s.mode = v; drawSeq(); })),
       seqBox),

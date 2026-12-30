@@ -115,14 +115,20 @@ function handle(method, path, body) {
   if (method === "GET" && p === "/api/school") {
     const v = viewer();
     return v.captain
-      ? { school: { id: UNI, name: "University" }, people: [{ id: TIM, username: "ctimothy", role: "captain", grade: "12", discord: "timothyc.", school_id: UNI }], deleted: [] }
-      : { school: { id: WAY, name: "Wayzata" }, people: [{ id: YRC, username: "yrc", role: "student", grade: "11", school_id: WAY }] };
+      ? { school: { id: UNI, name: "University" }, people: [{ id: TIM, username: "ctimothy", role: "captain", grade: "12", discord: "timothyc.", school_id: UNI, initials: "TC", discord_linked: true }], deleted: [] }
+      : { school: { id: WAY, name: "Wayzata" }, people: [{ id: YRC, username: "yrc", role: "student", grade: "11", school_id: WAY, initials: "YC" }] };
   }
   const dec = p.match(/^\/api\/reviews\/990201\/suggestions\/(\d+)$/);
   if (method === "POST" && dec && review) {
     const it = [...review.result.suggestions, ...review.result.packet].find((x) => String(x.id) === dec[1]);
     if (it) it.status = body?.accept ? "accepted" : "rejected";
     return { result: review.result };
+  }
+  if (method === "GET" && p === "/api/official") {   // made-up official packets (opening one shakes: demo)
+    const pk = (id, label, count, released, mine = false) => ({ id, label, count, released, mine, can_open: false, school_id: mine ? UNI : 0, partial: false });
+    return { next: "2027-01-04", valid: [], seasons: [{ start: "2026-12-21", end: "2027-04-12", dates: [
+      { date: "2027-01-04", number: 2, packets: [pk(990301, "Arcadia", 48, false), pk(990302, "University", 48, true, true), pk(990303, "Wayzata (A:2)", 48, false)] },
+      { date: "2026-12-21", number: 1, packets: [pk(990304, "Arcadia", 40, true), pk(990305, "University", 48, true, true), pk(990306, "Wayzata (A:1)", 48, true), pk(990307, "Wayzata (B+C:1)", 48, false)] }] }] };
   }
   if (method === "GET" && p === "/api/budget") return { budget: { left: 0.8, reason: null, wait: 0, visual: true }, review: null };
   return undefined;

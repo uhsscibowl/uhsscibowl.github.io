@@ -1,8 +1,8 @@
 // Search (spec §7.1): one bar, an ⓘ listing the keys, chips for key values, question cards as results.
 import { api, fetchFile } from "./api.js";
 import { directory, state } from "./app.js";
-import { btn, clear, copyText, debounce, download, fail, h, icon, popover } from "./dom.js";
-import { SUBJECTS, previewHTML } from "./text.js";
+import { btn, clear, debounce, download, fail, h, icon, popover } from "./dom.js";
+import { SUBJECTS } from "./text.js";
 
 const KEYS = [["author:", "author:ctimothy"], ["contributor:", "contributor:yrc"], ["sub:", "sub:chemistry"], ["cat:", 'cat:"organic chemistry"'],
   ["type:", "type:tu"], ["kind:", "kind:mc"], ["packet:", 'packet:"Dec 3"'], ["school:", "school:hunter"], ["tag:", "tag:practice"],
@@ -35,7 +35,9 @@ export async function searchScreen(panel) {
     const m = inp.value.slice(0, inp.selectionStart ?? inp.value.length).match(/(-?)([a-z]+):("?[^"\s]*)$/i);
     if (!m) { clear(chips); return; }
     const key = m[2].toLowerCase(), part = m[3].replace(/^"/, "").toLowerCase();
-    const vals = (await values(key)).filter((v) => v.replace(/"/g, "").toLowerCase().startsWith(part)).slice(0, 24);
+    let vals = (await values(key)).filter((v) => v.replace(/"/g, "").toLowerCase().startsWith(part)).slice(0, 24);
+    // "sub:bio" already finds biology: no need to suggest the rest of the word
+    if (key === "sub" && part.length >= 3 && vals.length === 1) vals = [];
     clear(chips, vals.map((v) => h("button.pill.sm", { type: "button", onclick: () => {
       const end = inp.selectionStart ?? inp.value.length;
       const start = end - m[3].length;
@@ -60,7 +62,13 @@ export async function searchScreen(panel) {
       last = results;
       csv.disabled = md.disabled = !results.length;
       const words = q.match(/"[^"]+"|\S+/g)?.filter((w) => !/^-|^[a-z]+:/i.test(w)).map((w) => w.replace(/"/g, "")) || [];
-      clear(out, results.length ? results.map((r) => result(r, words)) : h("div.searchstate.none", icon("magnifying-glass"), h("div", "No questions match")));
+      if (!results.length) { clear(out, h("div.searchstate.none", icon("magnifying-glass"), h("div", "No questions match"))); return; }
+      const { questionList } = await import("./reader.js");
+      const { DEFAULTS } = await import("./settings.js");
+      const ql = questionList({ questions: results, settings: { ...DEFAULTS, answers: false, subcategories: true, authors: "usernames", ids: true, tags: true },
+        number: (q, i) => i + 1, extra: (r) => [badge(r), h("a.pill.sm", { href: `#/p/${r.packet_id}/q/${r.id}`, title: r.can_edit ? "Edit" : "Open" },
+          icon(r.can_edit ? "pen" : "eye"), r.packet_name, h("span.soft", ` (${r.school_name})`))], mark: (el) => mark(el, words) });
+      clear(out, h("div.row.searchcount", h("span.pill.sm", { title: `${results.length} questions` }, icon("list"), ` ${results.length}`), h("span.grow"), ql.toggleAll), ql.list);
     } catch (e) { if (e.name !== "AbortError" && mine === seq) { clear(out); fail(e); } }
   };
   const wait = debounce(run0, 300);
@@ -71,31 +79,17 @@ export async function searchScreen(panel) {
   };
   inp.addEventListener("input", () => { suggest(); run(); });
   inp.addEventListener("click", suggest);
-  const md = btn("btn icon", "paragraph", null, "Copy Markdown", async () => {
-    const { questionMarkdown } = await import("./markdown.js");
-    copyText(last.map((r, i) => questionMarkdown(r, i + 1)).join("\n---\n\n"));
-  }, { disabled: true });
-  clear(panel, h("div.searchbar", info, inp, md, csv), chips, out);
+  // every format, with the export window's settings, for the results
+  const md = btn("btn icon", "download", null, "Export", async () => (await import("./exportdlg.js")).exportDialog([{ id: 0, name: "Search results" }], false, { questions: last }), { disabled: true });
+  clear(panel, h("div.searchbar", info, inp, md), chips, out);
   if (inp.value) run();
   inp.focus();
 }
 
-function result(r, words = []) {
+function badge(r) {
   const c = r.check && !r.check.stale ? r.check.verdict : null;
-  const badge = c ? h("span.badge." + { Verified: "verified", "Minor Issues": "minor", "Major Issues": "major" }[c], { title: c },
+  return c ? h("span.badge." + { Verified: "verified", "Minor Issues": "minor", "Major Issues": "major" }[c], { title: c },
     { Verified: "✓", "Minor Issues": "!", "Major Issues": "!!" }[c]) : h("span.badge", { title: "Unchecked" });
-  const body = h("div", { html: previewHTML(r) });
-  mark(body, words);
-  const box = h("div.result." + (r.type === "TOSS-UP" ? "tu" : "b"),
-    h("div.row", h("span.pill.sm." + (r.type === "TOSS-UP" ? "tu" : "b"), r.type === "TOSS-UP" ? "TU" : "B"),
-      h("span.pill.sm", r.subject), r.subcategory ? h("span.pill.sm.tint", r.subcategory) : null, badge, h("span.grow"),
-      r.author_name ? h("span.pill.sm", icon("pen-nib"), r.author_name) : null,
-      h("a.pill.sm", { href: `#/p/${r.packet_id}/q/${r.id}`, title: r.can_edit ? "Edit" : "Open" }, icon(r.can_edit ? "pen" : "eye"), r.packet_name, h("span.soft", `(${r.school_name})`))),
-    body,
-    // the answer stays hidden until asked for
-    h("button.pill.sm.ghost.showans", { type: "button", onclick: (e) => { box.classList.toggle("show"); e.currentTarget.replaceChildren(icon(box.classList.contains("show") ? "eye-slash" : "eye"), " ANSWER"); } },
-      icon("eye"), " ANSWER"));
-  return box;
 }
 
 /** Marks the searched words in a result's text (not inside typeset math). */
