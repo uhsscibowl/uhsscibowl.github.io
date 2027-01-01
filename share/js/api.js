@@ -15,6 +15,9 @@ const CACHED = [/^\/api\/(me|packets|school|leaderboard|tags|directory)$/, /^\/a
 export const cache = {
   stale: false,
   offline: false,
+  served: new Map(),   // what the current screen was given from here (path -> JSON), to tell later whether it changed
+  ready: new Map(),    // fresh answers fetched ahead for a redraw: each answers one read, then goes
+  kept(path) { this.served.set(path, JSON.stringify(this.data[path])); return structuredClone(this.data[path]); },
   data: (() => { try { return JSON.parse(localStorage.getItem("share.cache") || "{}"); } catch { return {}; } })(),
   ok: (path) => CACHED.some((re) => re.test(path)),
   get(path) { return this.data[path]; },
@@ -32,7 +35,7 @@ export const cache = {
     }
     try { localStorage.setItem("share.cache", text); } catch { /* full: keep it in memory only */ }
   },
-  clear() { this.data = {}; this.stale = false; localStorage.removeItem("share.cache"); },
+  clear() { this.data = {}; this.stale = false; this.served.clear(); this.ready.clear(); localStorage.removeItem("share.cache"); },
 };
 
 export class ApiErr extends Error {
@@ -53,10 +56,11 @@ async function req(method, path, body, opts = {}) {
     if (!(method === "GET" && READS.some((re) => re.test(path)))) { if (method !== "GET") demo.refuse?.(); throw new ApiErr(0, "demo"); }
   }
   if (cache.stale && !opts.fresh) {   // still loading: cached reads, no changes
-    if (method === "GET" && cache.get(path) !== undefined && !opts.raw) return structuredClone(cache.get(path));
+    if (method === "GET" && cache.get(path) !== undefined && !opts.raw) return cache.kept(path);
     // reads sent as POST (search, plagiarism check) go through while loading; only changes wait
     if (method !== "GET" && (cache.offline || !READ_POSTS.some((re) => re.test(path)))) { cache.refuse?.(); throw new ApiErr(0, cache.offline ? "offline" : "loading"); }
   }
+  if (method === "GET" && cache.ready.has(path) && !opts.fresh && !opts.raw) { const v = cache.ready.get(path); cache.ready.delete(path); return v; }
   const headers = {};
   const c = code.get();
   if (c) headers.Authorization = `Bearer ${c}`;
@@ -70,7 +74,7 @@ async function req(method, path, body, opts = {}) {
     if (e.name === "AbortError") throw e;
     // no connection: the site carries on from its kept answers (offline mode) until it can reach the server again
     if (!opts.fresh) window.dispatchEvent(new Event("share:offline"));
-    if (method === "GET" && cache.get(path) !== undefined && !opts.raw && !opts.fresh) return structuredClone(cache.get(path));
+    if (method === "GET" && cache.get(path) !== undefined && !opts.raw && !opts.fresh) return cache.kept(path);
     throw new ApiErr(0, "offline");
   }
   if (opts.raw) {

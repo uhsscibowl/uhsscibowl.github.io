@@ -1,5 +1,10 @@
 # Roundshare (share/)
 
+The project's public name is FETA, the Friends' Exchange of Tournament-Quality-SciBowl Assets. The name appears only in the
+tutorial, the front page's card and Discord's #verify; nowhere else on the site (owner's rule). Code and docs say Roundshare.
+Each site has its own favicon: `/favicon.svg` (a USB drive, "UHS Science Bowl", purple), `NASTI1/favicon.svg`, and
+`share/favicon.svg` (F, E, T, A as shapes).
+
 A site where Science Bowl schools write practice packets for each other. Students write questions;
 captains organize, share and publish packets; packets export to CSV, TeX and PDF.
 
@@ -42,7 +47,10 @@ share/
   prompt files: unit tests, tests in the TeX image, deploy, migrate.
 * Every localStorage key starts with `share.`. Nothing is public: every endpoint needs a code.
 * The browser keeps the last answers to the main reads (`api.cache`, `share.cache`, about 3 MB): the site opens from them
-  at once, read-only (a thin pulsing bar; changes are refused with "Still loading"), and redraws when /api/me returns.
+  at once, read-only (a thin pulsing bar; changes are refused with "Still loading"). When /api/me returns (`app.settle`), what
+  the screen was given (`cache.served`) is fetched again: the same answers change nothing; else the screen is drawn again out
+  of sight and swapped in, scrolled as it was. The editor redraws in place (`panel.refresh`, `Editor.freshen`), keeping the
+  open question and any unsaved changes. Never blank the page for a refresh.
 * **Offline mode:** `sw.js` (a service worker, network first) keeps the site's files; without a connection the site runs
   on the kept answers (`body.offline`, read-only, retried every 20 s and on the browser's "online"), and after a fresh
   start it keeps the 30 most likely packets (`app.prefetch`, own school's first). Offline packets (`js/offlinestore.js`,
@@ -126,7 +134,8 @@ share/
   seasons newest first and their dates ("1/4/27 #2", only dates with packets) as nested accordions, packets alphabetically ("Wayzata (B+C:1)")
   with their question count and a mark: released to your whole school (or your own school's); a captain's click
   releases it (whole school, or chosen groups and people, which doesn't fill the mark); a red pill on each accordion
-  counts the unmarked (`/api/official`). The Published tab no longer has "Private".
+  counts the unmarked (`/api/official`). On your own school's packets the mark is the number of schools that released it
+  (`releases`); a click lists every school ("Released by": green whole school, amber part of it). The Published tab no longer has "Private".
 * **Releases** (`packet_releases`): a captain who can read a packet another school published lets people of their own
   school read it (the whole school, its groups or people; `PUT /api/packets/{id}/release`, the Release button).
 * Rosters are visible to all members of a school; the leaderboard has All / own school.
@@ -136,7 +145,8 @@ share/
   searched words marked and answers hidden until clicked (Answers shows them all); Export opens the export window for
   the results (`/api/export` with `question_ids`: one "Search results" packet). "sub:bio" gets no suggestion (it
   already works). Search and the plagiarism check go through while the page is still loading.
-* Leaderboard: Week / Month / Season, people or schools, and the dates on their own line (placeholders until they load).
+* Leaderboard: Week / Month / Season, people or schools, and the dates on their own line (placeholders until they load). On a
+  phone: only the total (plus the category sorted by); a tap on a row opens its categories, the last heading picks the sort.
 
 ## Questions and packets
 
@@ -282,6 +292,8 @@ share/
 * Published packets show lints, question statuses and AI feedback only to the owning school's captains (`Editor.advice`),
   and there lint pills are notes (no Fix). A question's ⋯ menu has Discard changes (its unsaved edits) and Clear question
   (empties it). Accept and Reject boxes are labelled at the left like Answer. An AI box with nothing to show is not drawn.
+* School names never show on your own school's tab (official packets there are "(A:1) 1/4/2027"); the official badge is a
+  line under the name.
 * The shelf: new/import/offline/Dump/Deleted cards, then packets grouped Today, This week, This month, This year,
   then by school year (empty groups left out), ordered by last edit, your last edit (`edited_at`), or your last view
   (`packet_views`); the Published tab groups the same way by publishing date (official packets are on the Official tab).
@@ -370,13 +382,17 @@ the server's admin powers).
   nobody types it), sets the nickname to the username and the roles verified, captain and the school's captains role
   ("university captains", mentionable by anyone), the school's and the grade's ("9th", "unc"; made when first needed). Any change to a person (grade, school,
   captaincy, username, deletion) syncs them (the timing middleware, `PERSON_PATH`); a new school gets its role.
-* Every bot message is an embed (paragraphs on one line in Discord.md, blank lines between); pings go in the message's
+* `/discuss packet:` (autocomplete: the published packets you can see) opens the packet's channel like the site's Discord
+  button; it answers after a deferred reply, since making a channel can outlast Discord's 3 s. `discordbot.as_me` gives a
+  Discord account's person with their groups, for permission checks.
+* Every bot message is an embed (paragraphs on one line in Discord.md, always a blank line between two; a title is the
+  embed's title; links are masked and shown without "https://"); pings go in the message's
   own text (mentions inside an embed never ping). Roles, top down: the bot (goudabot), "admin" (Administrator, purple;
   follows the admin chosen on the dashboard, `discordbot.set_admin`), "power" (the first captains, every permission),
   "captain", "verified", schools, school captains, grades, subjects. Only admin, the bot and school captains roles are
   mentionable by anyone; the rest only by roles with Mention @everyone (power and above). A bot can't grant permissions
   it lacks: Administrator and power's permissions were set by hand.
-* Subject roles (biology, chemistry, energy, ess, math, physics; no colors): buttons under the #info message toggle them,
+* Subject roles (biology, chemistry, energy, ess, math, physics; no colors): buttons under the #info message (energy on its own line) toggle them,
   each with a channel in the SUBJECTS category only its role sees. #info lists the features and commands (`info` in Discord.md).
 * `/scrim create` opens a popup (schools, people, when it opens in Pacific time, hours until deleted, invite only or
   anyone), numbered "scrim-17"; its embed goes in #scrims (read-only; a Join button when anyone may join); the voice
@@ -390,7 +406,8 @@ the server's admin powers).
 * Files for the owner to review (plans, lists) go in `share/docs/review/` (gitignored), not the Downloads folder.
 * Packet channels (`packet_channels`): the Discord button on the web version, published cards, the Official tab and the
   editor, and the PDF's "(discuss on Discord)" link next to the date (`#/discuss/<id>`), make the packet's channel
-  (named its slug, `exporter.packet_slug`; captains and linked editors see it; others join by asking); the page stays and
+  (named its slug, `exporter.packet_slug`; `discussion_access`: the captains of the school that wrote it see it from the
+  start, by role; everyone else, other captains and that school's members too, opts in with the button or is invited); the page stays and
   a popup says "Created channel #… in PACKETS" with Open.
   Not linked yet: the server invite.
 * #roundshare (read-only): the day after each due date, the tracker for the next roundshare (an embed titled
@@ -494,6 +511,10 @@ imported at the end of api.py), `js/gen.js`; migration 0012.
   `backend/pdfdemo.py` from the sample packet.
   GitHub Pages runs every Markdown file in the repository through Liquid, so never write a double
   opening brace, or a brace followed by a percent sign, in any `.md` file here.
+
+* Things that go somewhere are real links (`a[href]`), so Ctrl- and middle-click work; Shift-click opens a new tab (app.js).
+* Nothing runs off the side of the screen, at any width: long names wrap; a button group (`.seg`) or table wider than its box
+  scrolls sideways inside it; nothing is silently cut off. Check new screens and windows at 360 px.
 
 ### Approved strings (former spec §14)
 

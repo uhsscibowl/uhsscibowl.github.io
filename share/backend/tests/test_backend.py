@@ -875,6 +875,8 @@ def test_official(client):
     c.put(f"/api/packets/{pid}/release", json={"entries": [{"school_id": sb}]}, headers=H(cb))
     o = c.get("/api/official", headers=H(cb)).json()
     assert next(x for s in o["seasons"] for d in s["dates"] for x in d["packets"] if x["id"] == pid)["released"]
+    mine = next(x for s in c.get("/api/official", headers=H(ca)).json()["seasons"] for d in s["dates"] for x in d["packets"] if x["id"] == pid)
+    assert [s["released"] for s in mine["releases"]].count(True) == 1 and mine["releases"][0]["released"]   # which schools released it
     # the admin moves the season's last date (a due date) and the next season's start
     s0 = c.get("/api/admin/official", headers=H(c.admin)).json()["seasons"][0]
     assert s0["start"] == "2026-12-21" and s0["end"] == "2027-04-12" and s0["next"] == "2027-09-06"
@@ -891,6 +893,7 @@ def test_discord_bot(client, monkeypatch):
     sk = SigningKey.generate()
     monkeypatch.setenv("DISCORD_PUBLIC_KEY", sk.verify_key.encode().hex())
     monkeypatch.setenv("DISCORD_BOT_TOKEN", "x")
+    monkeypatch.setenv("DISCORD_APP_ID", "1")
     calls = []
     monkeypatch.setattr(discordbot, "rest", lambda m, path, body=None, reason=None, ok404=False: calls.append((m, path, body)) or
                         ({"id": "555", "roles": []} if m in ("GET", "POST") else None))
@@ -945,3 +948,23 @@ def test_discord_bot(client, monkeypatch):
     assert "scrim-1" in r["data"]["embeds"][0]["description"]
     row_ = get_db().one("SELECT * FROM scrims WHERE id = 1")
     assert row_["access"] == "open" and "123" in row_["users"] and row_["opens_at"].startswith("2027-01-06T03:00")
+    # /discuss: the published packets this person can see, by name; then the channel, made the first time
+    pid = c.post("/api/packets", json={"name": "Talk about me"}, headers=H(code)).json()["id"]
+    ask = lambda v, t=4: send({"type": t, "token": "tok", **user, "data": {"name": "discuss", "options": [{"name": "packet", "value": v, "focused": t == 4}]}}).json()
+    assert ask("talk")["data"]["choices"] == []   # not published yet
+    get_db().run("UPDATE packets SET published_at = '2027-01-01T00:00:00Z', audience = 'everyone' WHERE id = ?", pid)
+    assert ask("talk")["data"]["choices"] == [{"name": "Talk about me (Disco)", "value": str(pid)}]
+    me_ = discordbot.as_me(get_db(), "777")
+    assert me_.captain and me_.p["groups"]
+    for want, says in ((str(pid), "Created"), ("talk", "you're in"), ("999999", "No published packet")):
+        calls.clear()
+        discordbot.discuss_answer(get_db(), "tok", me_, want)
+        m, path, body = calls[-1]
+        assert m == "PATCH" and path.endswith("/tok/messages/@original") and says in body["embeds"][0]["description"]
+        if says == "Created":   # only the bot, the school's captains (by role) and the person asking see it
+            over = next(b for m, pa, b in calls if m == "POST" and pa.endswith("/channels"))["permission_overwrites"]
+            roles = discordbot.cfg(get_db())["roles"]
+            assert [o["id"] for o in over if "allow" in o][1:] == [roles[f"capt:{sid}"], "777"]
+            hi = next(b for m, pa, b in calls if m == "POST" and pa.endswith("/messages"))["embeds"][0]
+            assert hi["title"] == "Discussion of Talk about me (Disco)" and f"[bowl.uhsscienceclub.org/share/#/read/{pid}](https://" in hi["description"]
+    assert ask(str(pid), 2)["type"] == 5

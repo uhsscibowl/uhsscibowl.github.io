@@ -409,8 +409,9 @@ export function lint(q) {
     x.reject.forEach((a, i) => answerish([...base, "reject", i], a));
     if (x.kind === "MC") {
       // a letter typed as the answer text ("Z", "z) ...") means that choice: pick it and clear the text
+      // (edited answer text is kept as "W) TEXT": its own letter with text after it is fine)
       const typed = (x.answer_text || "").trim().match(/^([WXYZwxyz])(?:[).:,\s]|$)/);
-      if (typed) {
+      if (typed && !(typed[1].toUpperCase() === x.answer && /^.\)\s*\S/.test(x.answer_text.trim()))) {
         const L = typed[1].toUpperCase();
         out.push({ text: `Select ${L}`, path: [...base, "answer_text"], k: "mc-letter@" + base.join("."), apply: (y) => { y.answer = L; y.answer_text = ""; } });
       }
@@ -463,6 +464,11 @@ export function set(o, path, val) {
 
 // ---------------------------------------------------------------- rendering
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+/** One expression (without dollar signs). */
+export function renderMath(t) {
+  try { return window.katex.renderToString(t, { throwOnError: false, strict: "ignore" }); } catch { return esc(t); }
+}
 
 export function renderText(s) {
   return splitMath(s || "").map((p) => {

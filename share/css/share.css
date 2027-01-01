@@ -238,7 +238,7 @@ table.grid tr.me td { background: var(--purple-tint); }
 .meter .v { font: 600 .78rem var(--mono); }
 .section { border: var(--line); border-radius: var(--r); padding: 12px 14px; display: grid; gap: 10px; background: var(--paper); }
 .section > h3 { margin: 0; font-size: 1rem; display: flex; gap: .5em; align-items: center; }
-.sections { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); align-items: start; }
+.sections { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(330px, 100%), 1fr)); align-items: start; }
 .fontpills { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; width: 100%; }
 .fontpills button { border: var(--line); border-radius: 12px; background: var(--white); padding: .25em .3em; height: 2.6em; display: grid; place-items: center; min-width: 0; }
 .fontpills button[aria-pressed="true"] { background: var(--blue-tint); outline: 3px solid var(--blue); }
@@ -789,7 +789,6 @@ body.bare { background: var(--white); }
 /* official roundshare packets: a green badge, a green top on their cards, the Official tab's accordions */
 .pill.official { background: var(--green-tint); border-color: var(--green); color: var(--green); font-weight: 700; }
 .card.official { border-top: 6px solid var(--green); }
-.card .cardbadge { position: absolute; top: 8px; right: 34px; }
 .btn.official-on { background: var(--green-tint); border-color: var(--green); color: var(--green); }
 .oname { gap: 6px; align-items: center; flex-wrap: nowrap; }
 .oname .odetail { width: auto; min-width: 3em; }
@@ -860,3 +859,63 @@ b.pname { font-size: 1.15rem; display: inline-flex; gap: .4em; align-items: cent
 .voice .vheard { border-top: 4px solid var(--ink); padding-top: 6px; }
 .searchbar .searchmeta { gap: 6px; flex: none; align-items: center; }
 .searchbar + .keychips + .results .rd-list, .results .rd-list { margin-top: 8px; }
+/* the PDF settings: the logo beside the rest, or on its own line on a phone */
+.pdfset { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 1rem; align-items: start; }
+.section > h3 { flex-wrap: wrap; }
+.section > h3 > .row { min-width: 0; flex: 1 1 13em; flex-wrap: nowrap; }   /* goes under the title when it doesn't fit beside it */
+@media (max-width: 700px) {
+  .pdfset { grid-template-columns: minmax(0, 1fr); gap: .6rem; }
+  .logo-drop { width: 100%; height: auto; min-height: 0; padding: 10px; grid-auto-flow: column; justify-content: center; }
+  .logo-drop img { max-height: 64px; }
+  .fontpills { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fontpills button { height: 2.1em; padding: 0 .4em; }
+  .fontpills img { max-height: 1.35em; }
+}
+.okmark { color: var(--green); font-size: 1.2rem; }
+/* leaderboard on a phone: rows open into their breakdown */
+table.board.phone tr.click { cursor: pointer; }
+table.board.phone tr.breakdown td { background: var(--paper); }
+table.board.phone th .btn { text-transform: none; }
+/* your official packet: how many schools have released it, and which */
+.omark.rel { display: inline-flex; gap: .25em; align-items: center; }
+.omark.rel span { font: 700 .8rem var(--mono); }
+.reltable td { padding: 2px 6px; }
+.reltable .omark { font-size: 1rem; }
+table.people td.first { text-align: center; width: 1%; }
+/* the tutorial's own links and accordions (not the demos') */
+.tutorial a[href]:not(.demo-panel *) { color: var(--blue); font-weight: 650; }
+.tutorial details:not(.demo-panel *) { border: var(--line); border-radius: var(--r); background: var(--paper); padding: 8px 14px; margin: .6em 0; }
+.tutorial details:not(.demo-panel *) > summary { cursor: pointer; font-weight: 700; }
+.tutorial details[open]:not(.demo-panel *) > summary { margin-bottom: 4px; }
+/* ---------------------------------------------------------------- nothing runs off the side
+   Long names wrap; a button group or table wider than its box scrolls sideways inside it (a cut-off label shows there is
+   more); nothing is silently cut off. */
+.seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.seg::-webkit-scrollbar { display: none; }
+.seg > button { flex: 1 0 auto; white-space: nowrap; }
+select.box, input.box, .picker, .combo { max-width: 100%; }
+.row > .col, .row > .row { min-width: 0; max-width: 100%; }
+.rd-head .pill, .row > .pill, .season { overflow-wrap: anywhere; }
+.rd-head .pill, .toolbar > .pill, .tabs .me .pill, dialog .pill { white-space: normal; max-width: 100%; }
+.rd-body, .rd-ans { overflow-x: auto; overflow-wrap: anywhere; }
+.card { min-width: 0; }
+@media (max-width: 700px) {
+  .caprow { grid-template-columns: minmax(0, 1fr) auto; }
+  .caprow > .row { grid-column: 1 / -1; padding-left: 1.7em; }
+  .officialbox .oseason { padding: 2px 4px 4px; }
+  .officialbox .odate { margin-left: 0; }
+  .officialbox details > summary { padding: 6px 4px; }
+  .otable { width: 100%; margin-left: 0; }
+  .otable td { padding: 5px 3px; }
+  .otable td:first-child { overflow-wrap: anywhere; }
+  .otable td.num, .otable td.mk { width: 1%; }
+  .gen .genhead { flex-wrap: wrap; }
+  .gen .genrows { grid-template-columns: minmax(0, 1fr); }
+  .account { min-width: 0; max-width: 100%; }
+  .account > .pill { white-space: normal; min-width: 0; }
+}
+.gen { grid-template-columns: minmax(0, 1fr); }
+.gen .gensec { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+table.people .acts { white-space: nowrap; }
+@media (max-width: 900px) { .tutorial .demo .editor { grid-template-columns: minmax(0, 1fr); } }
+.pop:has(.reltable) { max-height: 50vh; overflow: auto; min-width: 0; }

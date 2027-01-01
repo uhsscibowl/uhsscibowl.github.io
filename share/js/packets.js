@@ -90,7 +90,7 @@ export async function packetsScreen(panel) {
       // the chosen tag's settings (captains): rename it everywhere, and its PDF preset
       filters.tag && captain ? btn("btn icon sm", "gear", null, "Settings", () => tagDialog(filters.tag, () => packetsScreen(panel))) : null);
     const cards = (ps) => ps.map((p) => card(p, tab === "published"));
-    let body;
+    let body, loading = null;
     orderSeg.hidden = tab === "published" || tab === "official";
     chips.hidden = bulkBar.hidden = tab === "official";   // filters and orders are for the other tabs
     // packets grouped by time (Today, This week, ... then school years); a group with nothing in it isn't shown
@@ -105,7 +105,7 @@ export async function packetsScreen(panel) {
     };
     if (tab === "official") {
       body = h("div.officialbox", h("div.bigspin", icon("spinner")));
-      officialView(body, () => draw());
+      loading = officialView(body, () => draw());
     } else if (tab === "published") {
       // newest first, grouped by when they were published
       const pub = (p) => p.published_at || null;
@@ -123,6 +123,7 @@ export async function packetsScreen(panel) {
         byTime(rest, when).map((g) => [h("div.season", g.label), h("div.shelf", cards(g.ps))])];
     }
     clear(shelf, body);
+    return loading;
   };
 
   const card = (p, pdf = false) => {
@@ -131,9 +132,11 @@ export async function packetsScreen(panel) {
     const heap = p.kind === "dump" || p.kind === "deleted";
     return h("a.card" + (picked.has(p.id) ? ".picked" : "") + (heap ? ".dump" : "") + (p.official ? ".official" : ""), { href: `#/p/${p.id}` },
       heap ? null : box,
-      p.official ? h("span.pill.sm.official.cardbadge", icon("award"), p.official_number ? `#${p.official_number}` : "") : null,
-      h("div.name", p.kind === "dump" ? h("span", { title: "Unused questions" }, icon("box-archive")) : p.kind === "deleted" ? icon("trash-can") : null, heap ? " " : null, p.name),
-      h("div.soft", { style: { fontSize: ".85rem" } }, p.school_name),
+      h("div.name", p.kind === "dump" ? h("span", { title: "Unused questions" }, icon("box-archive")) : p.kind === "deleted" ? icon("trash-can") : null, heap ? " " : null,
+        // on your school's own tab nothing says its name (an official packet's own name starts with it)
+        tab === "own" && p.official && p.name.startsWith(p.school_name + " ") ? p.name.slice(p.school_name.length + 1) : p.name),
+      p.official || tab !== "own" ? h("div.row.soft", { style: { fontSize: ".85rem" } },
+        p.official ? h("span.pill.sm.official", icon("award"), p.official_number ? `#${p.official_number}` : "") : null, tab !== "own" ? p.school_name : null) : null,
       h("div.meta",
         p.difficulty ? h("span.pill.sm", p.difficulty) : null,
         p.tags.map((t) => h("span.pill.sm.tint", "#" + t)),
@@ -141,7 +144,7 @@ export async function packetsScreen(panel) {
         // a published packet's PDF was made when it was published, so it downloads right away
         pdf ? h("button.btn.sm.icon", { type: "button", title: "Download PDF", onclick: (e) => { e.preventDefault(); e.stopPropagation(); downloadPdf(e.currentTarget, p); } }, icon("file-pdf")) : null,
         p.published_at ? h("button.btn.sm.icon", { type: "button", title: "Discord", onclick: async (e) => { e.preventDefault(); e.stopPropagation(); (await import("./discord.js")).discuss(p.id); } }, icon("discord")) : null,
-        pdf ? h("button.btn.sm.icon", { type: "button", title: "Web version", onclick: (e) => { e.preventDefault(); e.stopPropagation(); location.hash = `#/read/${p.id}`; } }, icon("globe")) : null,
+        pdf ? h("a.btn.sm.icon", { href: `#/read/${p.id}`, title: "Web version", onclick: (e) => e.stopPropagation() }, icon("globe")) : null,
         p.published_at && !pdf ? h("span.lock", icon("lock")) : null,
         h("span.count", { title: `${p.filled} written/${p.count} total` }, `${p.filled}/${p.count}`)));
   };
@@ -171,7 +174,7 @@ export async function packetsScreen(panel) {
     { value: "viewed", icon: "eye", title: "Most recently viewed by you" }], order,
   (v) => { order = v; localStorage.setItem("share.shelfOrder", v); draw(); }, "sm");
   clear(panel, h("div.toolbar", tabs, chips, h("span.grow"), bulkBar, orderSeg), shelf);
-  draw();
+  const first = draw();
   // Ctrl+A picks every packet shown (not while typing)
   const keys = (e) => {
     if (!panel.isConnected) { document.removeEventListener("keydown", keys); return; }
@@ -180,6 +183,7 @@ export async function packetsScreen(panel) {
     }
   };
   document.addEventListener("keydown", keys);
+  await first;
 }
 
 /** The Official tab: seasons (newest first) and their roundshare dates as nested accordions, each date's official
@@ -195,6 +199,13 @@ async function officialView(box, redraw) {
   const left = (ps) => ps.filter((p) => !p.released).length;
   const redPill = (n) => (n ? h("span.pill.sm.bad", { title: `${n} unreleased` }, String(n)) : null);
   const mark = (p) => {
+    // your own packet: how many schools have released it to their people; a click lists every school
+    if (p.releases) {
+      const n = p.releases.filter((s) => s.released).length;
+      return h("button.omark.rel" + (n ? ".on" : ""), { type: "button", title: "Released by", onclick: (e) => popover(e.currentTarget, h("table.reltable", h("tbody",
+        p.releases.map((s) => h("tr", h("td", h("span.omark" + (s.released ? ".on" : s.partial ? ".partial" : ""), icon(s.released || s.partial ? "circle-check" : "circle"))), h("td", s.name)))))) },
+      icon("circle-check"), h("span", String(n)));
+    }
     const ic = icon(p.released ? "circle-check" : "circle");
     if (!cap || p.mine) return h("span.omark" + (p.released ? ".on" : ""), ic);
     return h("button.omark" + (p.released ? ".on" : "") + (p.partial ? ".partial" : ""), { type: "button", title: "Release",
@@ -204,7 +215,7 @@ async function officialView(box, redraw) {
   const row = (p) => h("tr" + (p.unpublished ? ".off" : ""),
     h("td", p.can_open ? h("a", { href: `#/p/${p.id}` }, p.label) : h("span.soft", icon("lock"), " ", p.label, p.unpublished ? " (unpublished)" : "")),
     // what a published card has: the web version, the PDF, every export
-    h("td.tools", p.can_open ? [tool("globe", "Web version", () => { location.hash = `#/read/${p.id}`; }),
+    h("td.tools", p.can_open ? [h("a.omark.dc", { href: `#/read/${p.id}`, title: "Web version" }, icon("globe")),
       tool("file-pdf", "Download PDF", (e) => downloadPdf(e.currentTarget, p)),
       tool("download", "Export", async () => (await import("./exportdlg.js")).exportDialog([{ id: p.id, name: p.label, published_at: true, snapshot: p.snapshot }], false, { published: true }))] : null),
     h("td.num", { title: `${p.count} questions` }, String(p.count)),

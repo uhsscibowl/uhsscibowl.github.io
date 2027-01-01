@@ -235,6 +235,8 @@ def handle(db, it, ip=None):
             return invite(db, it, uid, data)
         if name == "scrim":
             return scrim_cmd(db, it, uid, data)
+        if name == "discuss":
+            return discuss_cmd(db, it, uid, data)
         if name == "token":
             me = db.one("SELECT id FROM people WHERE discord_id = ? AND deleted_at IS NULL", uid)
             if not me:
@@ -244,6 +246,9 @@ def handle(db, it, ip=None):
     if t == 4 and data.get("name") == "scrim":   # autocomplete: the scrims you're in
         q = next((o.get("value", "") for sub in data.get("options") or [] for o in sub.get("options") or [] if o.get("focused")), "")
         return {"type": 8, "data": {"choices": scrim_choices(db, it, uid, q)}}
+    if t == 4 and data.get("name") == "discuss":   # autocomplete: the published packets you can see
+        q = next((o.get("value", "") for o in data.get("options") or [] if o.get("focused")), "")
+        return {"type": 8, "data": {"choices": discuss_choices(db, uid, q)}}
     if t == 4:   # autocomplete: schools
         q = next((o.get("value", "") for o in data.get("options") or [] if o.get("focused")), "")
         rows = db.all("SELECT name FROM schools WHERE active = 1 AND lower(name) LIKE ? ORDER BY name LIMIT 25", f"%{str(q).lower()}%")
@@ -630,11 +635,31 @@ def packet_link(pid):
     return f"{SITE}#/read/{pid}"
 
 
+def packet_title(p):
+    """The packet's name, with its school after names that don't say it."""
+    return p["name"] if p["school_name"].lower() in p["name"].lower() else f"{p['name']} ({p['school_name']})"
+
+
+def welcome_card(p):
+    link = packet_link(p["id"])
+    return card(text("channel_welcome", link=f"[{link.removeprefix('https://')}]({link})"), title=text("channel_title", packet=packet_title(p))[:256])
+
+
+def discussion_access(db, c, p, *uids):
+    """Who sees a packet's channel: nobody by default, the bot, the captains of the school that wrote it (by role, so new
+    captains too), and the people who asked to join or were invited.  Everyone else has to opt in."""
+    see = str(VIEW | SEND | HISTORY)
+    over = [{"id": c["guild"], "type": 0, "deny": str(VIEW)}, {"id": os.environ["DISCORD_APP_ID"], "type": 1, "allow": see}]
+    if p["school_id"]:
+        over.append({"id": ensure_role(db, c, f"capt:{p['school_id']}", f"{p['school_name']} captains", mentionable=True), "type": 0, "allow": see})
+    return over + [{"id": u, "type": 1, "allow": see} for u in dict.fromkeys(uids) if u]
+
+
 def channel_url(c, cid):
     return f"https://discord.com/channels/{c['guild']}/{cid}"
 
 
-def discuss(db, perms, p, me):
+def discuss(db, p, me):
     """The packet's discussion channel (made the first time), with this person in it: its address."""
     from .exporter import packet_slug
     c = cfg(db)
@@ -649,21 +674,13 @@ def discuss(db, perms, p, me):
         cid = None
     if not cid:
         g = c["guild"]
-        # hidden from everyone but the bot itself (it posts there and lets people in), captains and the packet's people
-        over = [{"id": g, "type": 0, "deny": str(VIEW)}, {"id": os.environ["DISCORD_APP_ID"], "type": 1, "allow": str(VIEW | SEND | HISTORY)}]
-        if (c.get("roles") or {}).get("captain"):
-            over.append({"id": c["roles"]["captain"], "type": 0, "allow": str(VIEW | SEND | HISTORY)})
-        # everyone who can edit it (linked to Discord), and the person asking
-        ids = {r["discord_id"] for r in editors_linked(db, perms, p)} | {me.p["discord_id"]}
-        over += [{"id": i, "type": 1, "allow": str(VIEW | SEND | HISTORY)} for i in ids if i]
-        body = {"name": packet_slug(p)[:95], "type": 0, "permission_overwrites": over}
+        body = {"name": packet_slug(p)[:95], "type": 0, "permission_overwrites": discussion_access(db, c, p, me.p["discord_id"])}
         if (c.get("categories") or {}).get("packets"):
             body["parent_id"] = c["categories"]["packets"]
         ch = rest("POST", f"/guilds/{g}/channels", body, "Packet discussion")
         cid = ch["id"]
         db.run("INSERT OR REPLACE INTO packet_channels (packet_id, channel_id, created_at) VALUES (?, ?, ?)", p["id"], cid, iso())
-        rest("POST", f"/channels/{cid}/messages", {"embeds": [card(text("channel_welcome", packet=p["name"], school=p["school_name"],
-                                                                                link=packet_link(p["id"])))], "allowed_mentions": NO_PINGS})
+        rest("POST", f"/channels/{cid}/messages", {"embeds": [welcome_card(p)], "allowed_mentions": NO_PINGS})
     else:
         rest("PUT", f"/channels/{cid}/permissions/{me.p['discord_id']}", {"type": 1, "allow": str(VIEW | SEND | HISTORY)}, "Joined discussion")
     cat = None
@@ -673,25 +690,68 @@ def discuss(db, perms, p, me):
     return {"url": channel_url(c, cid), "channel": cid, "name": ch.get("name"), "category": cat, "created": not row_}
 
 
-def editors_linked(db, perms, p):
-    eds = perms.lists(p["id"])["ed"]
-    sids = [e["school_id"] for e in eds if e["school_id"]]
-    pids = [e["person_id"] for e in eds if e["person_id"]]
-    cond, args = [], []
-    if sids:
-        cond.append(f"school_id IN ({','.join('?' * len(sids))})")
-        args += sids
-    if pids:
-        cond.append(f"id IN ({','.join('?' * len(pids))})")
-        args += pids
-    if not cond:
+def as_me(db, uid):
+    """The linked person behind a Discord account, as the site's permissions see them (with their groups)."""
+    from . import auth
+    p = db.one("SELECT p.*, s.name AS school_name, s.active AS school_active, s.level AS school_level FROM people p "
+               "LEFT JOIN schools s ON s.id = p.school_id WHERE p.discord_id = ? AND p.deleted_at IS NULL", uid)
+    if not p:
+        return None
+    p = dict(p)
+    # groups they were added to, their school's Captains group, and the all-captains group (as auth.identify loads them)
+    p["groups"] = {r["g"] for r in db.all("SELECT group_id AS g FROM group_members WHERE person_id = ?", p["id"])}
+    if p["role"] == "captain" and p["school_id"]:
+        p["groups"] |= {r["id"] for r in db.all("SELECT id FROM people_groups WHERE kind = 'allcaptains' OR (kind = 'captains' AND school_id = ?)", p["school_id"])}
+    return auth.Me(p)
+
+
+def discuss_choices(db, uid, q):
+    """Newest first; the school goes after names that don't say it."""
+    from .access import Perms
+    me = as_me(db, uid)
+    if not me:
         return []
-    return db.all(f"SELECT discord_id FROM people WHERE deleted_at IS NULL AND discord_id IS NOT NULL AND ({' OR '.join(cond)})", *args)
+    ps = [p for p in Perms(db, me).visible_packets() if p["published_at"]]
+    ps.sort(key=lambda p: p["published_at"], reverse=True)
+    out = []
+    for p in ps:
+        n = packet_title(p)
+        if str(q).lower().strip() in n.lower():
+            out.append({"name": n[:100], "value": str(p["id"])})
+    return out[:25]
+
+
+def discuss_cmd(db, it, uid, data):
+    """/discuss packet: the same as the site's Discord button.  Making a channel can outlast Discord's 3 seconds, so the
+    answer comes after a "thinking" reply."""
+    me = as_me(db, uid)
+    if not me:
+        return reply(text("not_verified", verify=f"<#{(cfg(db).get('channels') or {}).get('verify', '')}>"))
+    want = str(next((o.get("value") for o in data.get("options") or [] if o["name"] == "packet"), ""))
+    threading.Thread(target=_quiet, args=(discuss_answer, db, it.get("token"), me, want), daemon=True).start()
+    return {"type": 5, "data": {"flags": EPHEMERAL}}
+
+
+def discuss_answer(db, token, me, want):
+    from .access import Perms
+    try:
+        # a choice sends the packet's ID; a name typed without choosing one counts if it fits exactly one packet
+        if not want.isdigit():
+            hits = discuss_choices(db, me.p["discord_id"], want)
+            want = hits[0]["value"] if len(hits) == 1 else "0"
+        perms = Perms(db, me)
+        p = perms.packet(int(want))
+        if not p["published_at"]:
+            raise ApiError(404, "no_packet")
+        r = discuss(db, p, me)
+        say = text("discuss_made" if r["created"] else "discuss_exists", channel=f"<#{r['channel']}>", packet=p["name"])
+    except ApiError as e:
+        say = text("discuss_none" if e.code in ("no_packet", "no_access") else "discuss_failed")
+    rest("PATCH", f"/webhooks/{os.environ['DISCORD_APP_ID']}/{token}/messages/@original", {"embeds": [card(say)], "allowed_mentions": NO_PINGS})
 
 
 def invite(db, it, uid, data):
     from .access import Perms
-    from .auth import Me
     c = cfg(db)
     ch = db.one("SELECT packet_id FROM packet_channels WHERE channel_id = ?", it.get("channel_id"))
     if not ch:
@@ -703,12 +763,11 @@ def invite(db, it, uid, data):
                      "WHERE p.discord_id = ? AND p.deleted_at IS NULL", uid)
     if not inviter:
         return reply(text("not_verified", verify=f"<#{(c.get('channels') or {}).get('verify', '')}>"))
-    person = db.one("SELECT p.*, s.name AS school_name FROM people p LEFT JOIN schools s ON s.id = p.school_id "
-                    "WHERE p.discord_id = ? AND p.deleted_at IS NULL", target)
+    person = as_me(db, target)
     if not person:
         return reply(text("invite_unlinked", user=mention))
     try:
-        Perms(db, Me(dict(person))).packet(ch["packet_id"])
+        Perms(db, person).packet(ch["packet_id"])
         sees = True
     except ApiError:
         sees = False
@@ -716,7 +775,7 @@ def invite(db, it, uid, data):
     if not sees:
         if inviter["role"] != "captain" or not opts.get("give_access"):
             return reply(text("invite_no_access", user=mention))
-        db.run("INSERT INTO packet_audience (packet_id, school_id, person_id, group_id) VALUES (?, NULL, ?, NULL)", ch["packet_id"], person["id"])
+        db.run("INSERT INTO packet_audience (packet_id, school_id, person_id, group_id) VALUES (?, NULL, ?, NULL)", ch["packet_id"], person.id)
         gave = True
     rest("PUT", f"/channels/{it['channel_id']}/permissions/{target}", {"type": 1, "allow": str(VIEW | SEND | HISTORY)}, "Invited")
     return reply(text("invite_done_access" if gave else "invite_done", user=mention), ephemeral=False, mentions={"users": [target]}, pings=mention)
@@ -937,6 +996,8 @@ COMMANDS = [
     {"name": "invite", "description": "Add someone to this packet's discussion channel", "options": [
         {"type": 6, "name": "user", "description": "Who", "required": True},
         {"type": 5, "name": "give_access", "description": "Captains can also give view access to the published packet"}]},
+    {"name": "discuss", "description": "Open a published packet's discussion channel", "options": [
+        {"type": 3, "name": "packet", "description": "Which packet", "required": True, "autocomplete": True}]},
     {"name": "token", "description": "Your website login token", "options": [
         {"type": 1, "name": "reset", "description": "Get a new login token (the old one stops working)"}]},
 ]
@@ -949,24 +1010,28 @@ def register_commands(guild):
 
 def post_verify_message(db):
     c = cfg(db)
-    m = rest("POST", f"/channels/{c['channels']['verify']}/messages", {"embeds": [card(text("verify_message"))],
-                                                                      "components": [row(button(text("verify_button"), "verify", 3))],
-                                                                      "allowed_mentions": NO_PINGS})
+    ch = c["channels"]["verify"]
+    body = {"embeds": [card(text("verify_message"))], "components": [row(button(text("verify_button"), "verify", 3))], "allowed_mentions": NO_PINGS}
+    if c.get("verify_msg") and rest("PATCH", f"/channels/{ch}/messages/{c['verify_msg']}", body, ok404=True):   # edited in place
+        return c["verify_msg"]
+    m = rest("POST", f"/channels/{ch}/messages", body)
     c["verify_msg"] = m["id"]
     save_cfg(db, c)
     return m["id"]
 
 
-SUBJECT_ROLES = [("biology", 0), ("chemistry", 0), ("energy", 0), ("ess", 0), ("math", 0), ("physics", 0)]   # no colors (below verified they never show); channels in SUBJECTS
+SUBJECT_ROLES = [("biology", 0), ("chemistry", 0), ("ess", 0), ("math", 0), ("physics", 0), ("energy", 0)]   # no colors (below verified they never show); channels in SUBJECTS
 
 
 def subjects_message(db, ch):
-    """The roles message: a button per subject; a click adds or removes that role (and so its channel)."""
+    """The roles message: a button per subject (energy on a line of its own); a click adds or removes that role (and so
+    its channel).  Posted once, then edited."""
     c = cfg(db)
     btns = [{"type": 2, "style": 2, "label": n, "custom_id": f"role:{n}"} for n, _ in SUBJECT_ROLES]
-    m = rest("POST", f"/channels/{ch}/messages", {"embeds": [card(text("roles_message"))], "components": [row(*btns[:5]), row(*btns[5:])],
-                                                  "allowed_mentions": NO_PINGS})
-    c["roles_msg"] = m["id"]
+    body = {"embeds": [card(text("roles_message"))], "components": [row(*btns[:5]), row(*btns[5:])], "allowed_mentions": NO_PINGS}
+    if c.get("roles_msg") and rest("PATCH", f"/channels/{ch}/messages/{c['roles_msg']}", body, ok404=True):
+        return
+    c["roles_msg"] = rest("POST", f"/channels/{ch}/messages", body)["id"]
     save_cfg(db, c)
 
 

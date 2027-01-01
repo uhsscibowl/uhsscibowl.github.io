@@ -1,7 +1,7 @@
 // Leaderboard (spec §7.2): usernames × subjects, week / month / year, everyone or own school.
 import { api } from "./api.js";
 import { state } from "./app.js";
-import { clear, h, icon, seg } from "./dom.js";
+import { clear, closePop, h, icon, popover, seg } from "./dom.js";
 import { SHORT } from "./text.js";
 
 export async function leaderboardScreen(panel) {
@@ -23,11 +23,32 @@ export async function leaderboardScreen(panel) {
       if (by === k) desc = !desc; else { by = k; desc = k !== "username"; }
       render();
     } }, label, h("span.arrow" + (by === k ? "" : ".off"), icon(by === k && !desc ? "caret-up" : "caret-down")));
+    if (phone.matches) { renderPhone(rows, me); return; }
     clear(table, h("table.grid.board",
       h("thead", h("tr", h("th", "#"), th("username", "", "Username", ""), r.columns.map((c) => th(c, SHORT[c] || c, c)), th("total", "Σ", "Total"))),
       h("tbody", rows.map((row, i) => h("tr" + (row.username === me ? ".me" : ""),
         h("td.n", i + 1), h("td", h("b", row.username)), r.columns.map((c) => h("td.n", row.counts[c] || "")), h("td.n", h("b", row.total)))))));
   };
+  // on a phone: the total only (and the category sorted by, if one is); a tap on a row opens its breakdown by category,
+  // a tap on the last heading chooses what to sort by (the same one again: the other way)
+  const phone = window.matchMedia("(max-width: 700px)");
+  const open = new Set();
+  const renderPhone = (rows, me) => {
+    const names = { username: "Username", total: "Total" }, cat = r.columns.includes(by) ? by : null;
+    const sortBtn = h("button.btn.sm", { type: "button", title: "Sort", onclick: (e) => popover(e.currentTarget, h("div.menu", ["total", ...r.columns, "username"].map((k) =>
+      h("button", { type: "button", onclick: () => { if (by === k) desc = !desc; else { by = k; desc = k !== "username"; } closePop(); render(); } },
+        icon(by === k ? (desc ? "caret-down" : "caret-up") : "minus"), names[k] || k)))) },
+    cat ? SHORT[cat] || cat : by === "username" ? icon("user") : "Σ", icon(desc ? "caret-down" : "caret-up"));
+    clear(table, h("table.grid.board.phone",
+      h("thead", h("tr", h("th.n", "#"), h("th", group === "schools" ? icon("school") : icon("user")), cat ? h("th.n", "Σ") : null, h("th.n", sortBtn))),
+      h("tbody", rows.map((row, i) => [
+        h("tr.click" + (row.username === me ? ".me" : ""), { "aria-expanded": String(open.has(row.username)), onclick: () => { open.has(row.username) ? open.delete(row.username) : open.add(row.username); render(); } },
+          h("td.n", i + 1), h("td", h("b", row.username)), cat ? h("td.n", row.total) : null, h("td.n", h("b", cat ? row.counts[cat] || 0 : row.total))),
+        open.has(row.username) ? h("tr.breakdown", h("td", { colspan: cat ? 4 : 3 }, h("div.row", r.columns.filter((c) => row.counts[c]).map((c) =>
+          h("span.pill.sm", { title: c }, SHORT[c] || c, " ", h("b.mono", row.counts[c])))))) : null]))));
+  };
+  const turned = () => { if (!table.isConnected) phone.removeEventListener("change", turned); else if (r) render(); };
+  phone.addEventListener("change", turned);
   const draw = async () => {
     sessionStorage.setItem("share.lbw", win); sessionStorage.setItem("share.lbs", scope); sessionStorage.setItem("share.lbb", group);
     r = await api.get(`/api/leaderboard?window=${win}&scope=${scope}&by=${group}`);

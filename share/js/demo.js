@@ -40,8 +40,8 @@ const QUESTIONS = () => {
       [], "$\\frac{1}{9}$", { subcategory: "Electricity & Magnetism", check: { verdict: "Verified", neg_bait: 0.45, difficulty: "RR" } }),
     Q("BONUS", "Physics", "SA", "Timothy and Yan-Ru are running with velocities of $3\\hat{\\imath} + 5\\hat{\\jmath}$ (read: 3 i hat plus 5 j hat) and $2\\hat{\\imath} - 6\\hat{\\jmath}$ (read: 2 i hat minus 6 j hat), respectively. In Timothy's frame of reference, what is Yan-Ru's velocity?",
       [], "$-\\hat{\\imath} - 11\\hat{\\jmath}$", { accept: ["$-1\\hat{\\imath} - 11\\hat{\\jmath}$"], by: YRC, contributors: [person(TIM)] }),
-    Q("TOSS-UP", "Chemistry", "MC", "Which of the following species will have the largest radius?", ["$\\ce{Mg^2+}$", "$\\ce{Na+}$", "$\\ce{F-}$", "$\\ce{O^2-}$"], "Z",
-      { subcategory: "Atoms" }),
+    Q("TOSS-UP", "Chemistry", "SA", "At a certain temperature, the reaction $\\ce{N2 + 3H2 <=> 2NH3}$ (read: nitrogen plus 3 hydrogen in equilibrium with 2 ammonia) has an equilibrium constant of $K$. In terms of $K$, what is the equilibrium constant of the reverse reaction?", [], "$\\frac{1}{K}$",
+      { subcategory: "Equilibrium", accept: ["$K^{-1}$"] }),
     Q("BONUS", "Chemistry", "IDENTIFY", "Identify all of the following three changes that would likely increase the entropy of a closed gaseous system.",
       ["Condensing the gas", "Increasing the temperature of the system", "Decreasing the volume"], "2", { subcategory: "Thermochemistry" }),
     Q("TOSS-UP", "Mathematics", "MC", "Consider a continuous function, $f(x)$ (read: f of x). Given that $f(1) = 2$ (read: f of 1 equals 2) and $f(17) = 8$ (read: f of 17 equals 8), which of the following values is guaranteed to be taken on by $f(x)$ for some value of $x$ in $(1, 17)$ (read: the open interval from 1 to 17)?",
@@ -108,7 +108,7 @@ function handle(method, path, body) {
       .map((q) => ({ ...q, packet_id: PID, packet_name: "Dec 3 Practice", school_name: "University", author_name: q.author?.name, can_edit: true })) };
   }
   if (method === "GET" && p === "/api/leaderboard") {
-    return { columns: ["Biology", "Chemistry", "Earth and Space", "Physics", "Mathematics", "Energy", "Other"], rows: [
+    return { from: "2026-11-29", to: "2026-12-05", columns: ["Biology", "Chemistry", "Earth and Space", "Physics", "Mathematics", "Energy", "Other"], rows: [
       { username: "ctimothy", counts: { Biology: 3, "Earth and Space": 1, Physics: 1, Mathematics: 1, Chemistry: 2, Energy: 1 }, total: 9 },
       { username: "yrc", counts: { Biology: 1, "Earth and Space": 1, Physics: 1, Mathematics: 1, Energy: 1 }, total: 5 }] };
   }
@@ -125,7 +125,8 @@ function handle(method, path, body) {
     return { result: review.result };
   }
   if (method === "GET" && p === "/api/official") {   // made-up official packets (opening one shakes: demo)
-    const pk = (id, label, count, released, mine = false) => ({ id, label, count, released, mine, can_open: false, school_id: mine ? UNI : 0, partial: false });
+    const pk = (id, label, count, released, mine = false) => ({ id, label, count, released, mine, can_open: false, school_id: mine ? UNI : 0, partial: false,
+      releases: mine ? [{ name: "Wayzata", released: true, partial: false }, { name: "Arcadia", released: false, partial: false }] : null });
     return { next: "2027-01-04", valid: [], seasons: [{ start: "2026-12-21", end: "2027-04-12", dates: [
       { date: "2027-01-04", number: 2, packets: [pk(990301, "Arcadia", 48, false), pk(990302, "University", 48, true, true), pk(990303, "Wayzata (A:2)", 48, false)] },
       { date: "2026-12-21", number: 1, packets: [pk(990304, "Arcadia", 40, true), pk(990305, "University", 48, true, true), pk(990306, "Wayzata (A:1)", 48, true), pk(990307, "Wayzata (B+C:1)", 48, false)] }] }] };
@@ -175,7 +176,7 @@ class DemoEditor extends Editor {
 export function enter() {
   const real = state.me;
   const v = viewer();
-  state.me = { ...real, budget: { left: 0.8, reason: null, wait: 0, visual: true }, review: null,
+  state.me = { ...real, discord_linked: v.captain, budget: { left: 0.8, reason: null, wait: 0, visual: true }, review: null,
     person: { ...real.person, id: v.id, username: v.captain ? "ctimothy" : "yrc", school_id: v.school_id, school_name: v.captain ? "University" : "Wayzata",
       discord: v.captain ? "timothyc." : null, grade: v.captain ? "12" : "11" } };
   demo.on++;

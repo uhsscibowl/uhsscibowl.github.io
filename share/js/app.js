@@ -52,12 +52,13 @@ function goOffline() {
   window.addEventListener("online", back, { once: true });
 }
 async function back(clicked) {
-  try { await refreshMe(); } catch { if (clicked === true) shake(document.querySelector(".offmark")); return; }
+  const old = state.me;
+  try { await refreshMe(); state.me = adopt(old, state.me); } catch { if (clicked === true) shake(document.querySelector(".offmark")); return; }
   clearInterval(retry); retry = null;
-  cache.offline = false; cache.stale = false;
-  document.body.classList.remove("stale", "offline");
+  cache.offline = false;
+  document.body.classList.remove("offline");
   document.querySelectorAll(".offmark").forEach((m) => m.remove());
-  route();
+  await settle();
 }
 window.addEventListener("share:offline", () => { if (state.me) goOffline(); });
 
@@ -190,6 +191,14 @@ function signinScreen(err) {
 }
 
 function shell(active) {
+  const panel = h("main.panel");
+  document.body.classList.remove("bare");
+  clear(root, h("div.shell", nav(active), panel));
+  return panel;
+}
+
+/** The top of the page: the storage banner, the tabs, and who is signed in. */
+function nav(active) {
   const me = state.me;
   const tab = (key, ic, label) => h("a.tab", { href: "#/" + key, "aria-current": active === key ? "page" : null, title: label },
     icon(ic), h("span.t", label));
@@ -201,9 +210,7 @@ function shell(active) {
         if (me.new_year_due && active !== "people") t.classList.add("hint");   // a captain hasn't started the new school year
         return t;
       })() : null, tab("settings", "sliders", "Settings")];
-  const panel = h("main.panel");
-  document.body.classList.remove("bare");
-  clear(root, h("div.shell",
+  return h("div.shelltop",
     me.banner ? h("div.banner", icon("hard-drive"), "Storage almost full") : null,
     h("nav.tabs", tabs,
       h("div.me", cache.offline ? offButton() : null,
@@ -212,9 +219,7 @@ function shell(active) {
       me.admin ? null : btn("btn icon", "circle-question", null, "Tutorial", () => openTutorial()), Object.keys(me.flags || {}).map((k) => h("span.pill.sm.warn", { title: "Limit reached" },
         icon({ writes: "pen-to-square", reads: "magnifying-glass", compute: "file-pdf", uploads: "image" }[k] || "ban"),
         { writes: "Saving paused", reads: "Search paused", compute: "PDFs paused", uploads: "Uploads paused" }[k] || "Paused")),
-      whoPill(me), signOutBtn())),
-    panel));
-  return panel;
+      whoPill(me), signOutBtn())));
 }
 
 const whoPill = (me) => me.admin ? h("span.pill", icon("user-shield"), "admin")
@@ -229,8 +234,57 @@ function bareShell() {
   document.body.classList.add("bare");
   clear(root, h("div.bare", panel));
   // the screen puts this among its own buttons (top right)
-  panel.account = h("span.row.account", cache.offline ? offButton() : null, whoPill(state.me), signOutBtn());
+  panel.account = accountRow();
   return panel;
+}
+const accountRow = () => h("span.row.account", cache.offline ? offButton() : null, whoPill(state.me), signOutBtn());
+
+// ---------------------------------------------------------------- from the kept answers to the fresh ones, without a flash
+// The page opened (or went on) with the last visit's answers.  When the server answers: nothing changes if they are the
+// same; else the screen is drawn again out of sight and takes the old one's place at once, scrolled as it was.
+const VOLATILE = new Set(["budget", "review", "reviews_left"]);   // counters no part of the page's top shows
+const meKey = (me) => JSON.stringify(me, (k, v) => (VOLATILE.has(k) ? undefined : v));
+/** The new /api/me put into the object the screens already hold. */
+function adopt(old, fresh) {
+  if (!old) return fresh;
+  old._changed = meKey({ ...old, _changed: undefined }) !== meKey(fresh);
+  for (const k of Object.keys(old)) if (!(k in fresh) && k !== "_changed") delete old[k];
+  return Object.assign(old, fresh);
+}
+let view = null;   // the screen being shown: {key, args, screen, panel, seq}
+let seq = 0;
+async function settle(changed = state.me._changed) {
+  await view?.drawn;
+  const v = view;
+  delete state.me._changed;
+  const given = [...cache.served];
+  let same = !changed;
+  const fresh = await Promise.all(given.map(async ([path, old]) => {
+    try { const x = await api.get(path, { fresh: true }); if (JSON.stringify(x) !== old) same = false; return [path, x]; } catch { same = false; return null; }
+  }));
+  if (v !== view) return settle(changed);   // went to another screen meanwhile
+  cache.stale = false;
+  document.body.classList.remove("stale");
+  cache.served.clear();
+  if (!v?.panel?.isConnected) return;
+  if (changed) document.querySelector(".shelltop")?.replaceWith(nav(v.tab));
+  cache.ready = new Map(fresh.filter(Boolean));
+  try {
+    if (v.key === "p" && String(v.args[0]).startsWith("off-")) return;   // an offline packet is never stale
+    if (v.panel.refresh) { await v.panel.refresh(); return; }            // the editor redraws in place
+    if (same) return;
+    const old = v.panel, now = old.cloneNode(false), r = old.getBoundingClientRect();
+    if (old.account) now.account = accountRow();
+    Object.assign(now.style, { position: "absolute", visibility: "hidden", width: `${r.width}px`, left: 0, top: 0, pointerEvents: "none" });
+    old.after(now);
+    try { await v.screen(now, v.args); } catch (e) { now.remove(); throw e; }
+    if (v !== view) { now.remove(); return; }
+    const y = window.scrollY;
+    now.removeAttribute("style");
+    v.panel = now;
+    old.remove();
+    window.scrollTo(0, y);
+  } catch (e) { fail(e); } finally { cache.ready.clear(); }
 }
 
 let leaveGuard = null;
@@ -247,8 +301,9 @@ export async function route() {
       state.me = structuredClone(kept);
       cache.stale = true;
       document.body.classList.add("stale");
-      refreshMe().then(() => { cache.stale = false; document.body.classList.remove("stale"); route(); prefetch(); })
-        .catch((e) => {
+      const old = state.me;
+      refreshMe().then(async () => { state.me = adopt(old, state.me); await settle(); prefetch(); },
+        (e) => {
           if (e.code === "offline") { goOffline(); return; }   // no internet: stay on the kept answers
           cache.stale = false; document.body.classList.remove("stale");
           if (e.code === "bad_code") { code.clear(); state.me = null; signinScreen("Code not recognized"); }
@@ -266,19 +321,36 @@ export async function route() {
   else if (key === "admin" || key === "all" || key === "ai" || !routes[key]) key = "packets";
   hints.off = !!state.me.admin;
   setContact(state.me.admin_discord);
+  const mine = ++seq;
   const screen = await routes[key]();
-  const panel = key === "read" || key === "gen" || key === "discuss" ? bareShell() : shell(key === "p" ? (state.me.admin ? "all" : "packets") : key);
+  if (mine !== seq) return;   // a newer one started meanwhile
+  cache.served.clear(); cache.ready.clear();
+  const tab = key === "p" ? (state.me.admin ? "all" : "packets") : key;
+  const panel = key === "read" || key === "gen" || key === "discuss" ? bareShell() : shell(tab);
+  const v = view = { key, tab, screen, panel, args: parts.slice(1) };
   if (!state.me.admin && (state.justSignedIn || !localStorage.getItem("share.tutorialSeen"))) {
     state.justSignedIn = false;
     if (!localStorage.getItem("share.tutorialSeen")) openTutorial();
   }
-  try { await screen(panel, parts.slice(1)); } catch (e) { fail(e); }
+  v.drawn = screen(panel, v.args).catch((e) => fail(e));
+  await v.drawn;
 }
 
 function failScreen(e) {
   clear(root, h("div.signin", h("div.col", { style: { alignItems: "center" } }, h("div.pill.bad", e.code === "offline" ? "Offline" : "Server error"),
     btn("btn", "rotate", "Retry", "Retry", () => route()))));
 }
+
+// Shift-click on a link (a tab, a card, the web version…): a new tab, where browsers would open a new window.  Opened a moment
+// later, or the browser still sees Shift and makes a window.
+const linkAt = (e) => { const a = e.target.closest?.("a[href], button, input, select, label"); return a?.matches("a[href]:not([download])") && !a.closest(".demo") ? a : null; };
+addEventListener("mousedown", (e) => { if (e.shiftKey && linkAt(e)) e.preventDefault(); }, true);   // no text selection
+addEventListener("click", (e) => {
+  const a = e.button === 0 && e.shiftKey && !e.ctrlKey && !e.metaKey && linkAt(e);
+  if (!a) return;
+  e.preventDefault(); e.stopPropagation();
+  setTimeout(() => window.open(a.href, "_blank", "noopener"), 0);
+}, true);
 
 window.addEventListener("hashchange", async () => {
   if (leaveGuard && !(await leaveGuard())) { history.replaceState(null, "", lastHash); return; }

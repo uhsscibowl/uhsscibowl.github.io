@@ -215,7 +215,7 @@ def me_payload(me):
     return out
 
 
-PREF_KEYS = set(exporter.DEFAULT_SETTINGS) | {"lint"}
+PREF_KEYS = set(exporter.DEFAULT_SETTINGS) | {"lint", "move_blanks", "move_split"}
 
 
 @app.put("/api/me/prefs")
@@ -223,7 +223,7 @@ def put_prefs(request: Request, data: dict = Body(default={})):
     me = me_of(request)
     require_person(me)
     prefs = {k: v for k, v in (data.get("prefs") or {}).items() if k in PREF_KEYS}
-    prefs = {**exporter.clean_settings(prefs), "lint": bool(prefs.get("lint", True))}
+    prefs = {**exporter.clean_settings(prefs), **{k: bool(prefs.get(k, True)) for k in ("lint", "move_blanks", "move_split")}}
     db = get_db()
     guards.require_writes(db)
     db.run("UPDATE people SET prefs = ?, logo_image_id = ? WHERE id = ?", jdump(prefs), prefs["logo"], me.id)
@@ -846,6 +846,14 @@ def official_problems(pid: int, request: Request):
     return {"problems": official.problems(qs)}
 
 
+def release_marks(schools, p, rel):
+    """[{name, released, partial}] for each other school, those that released the packet first."""
+    whole = {r["by_school"] for r in rel if r["school_id"]}
+    some = {r["by_school"] for r in rel} - whole
+    out = [{"name": s["name"], "released": s["id"] in whole, "partial": s["id"] in some} for s in schools if s["id"] != p["school_id"]]
+    return sorted(out, key=lambda s: (not s["released"], not s["partial"]))
+
+
 @app.get("/api/official")
 def official_list(request: Request):
     """The Official tab: every season (newest first), its dates (with the roundshare number) and every official packet
@@ -858,6 +866,8 @@ def official_list(request: Request):
     ids = [p["id"] for p in pk]
     counts = {r["packet_id"]: r["n"] for r in db.all(
         f"SELECT packet_id, COUNT(*) AS n FROM questions WHERE packet_id IN ({','.join('?' * len(ids)) or 'NULL'}) GROUP BY packet_id", *ids)} if ids else {}
+    # your own packets: every other school, and whether it has released it to all of its people or some of them
+    schools = db.all("SELECT id, name FROM schools WHERE active = 1 ORDER BY name") if any(p["school_id"] == me.school_id for p in pk) else []
     by_date = {}
     for p in pk:
         rel = [r for r in perms.rel.get(p["id"], []) if r["by_school"] == me.school_id]
@@ -866,7 +876,8 @@ def official_list(request: Request):
         by_date.setdefault(p["official_date"], []).append({
             "id": p["id"], "label": label, "school_id": p["school_id"], "count": counts.get(p["id"], 0), "mine": mine,
             "released": mine or any(r["school_id"] == me.school_id for r in rel), "partial": bool(rel) and not any(r["school_id"] for r in rel),
-            "can_open": p["can_view"] and bool(p["published_at"]), "unpublished": not p["published_at"], "snapshot": bool(p.get("snapshot"))})
+            "can_open": p["can_view"] and bool(p["published_at"]), "unpublished": not p["published_at"], "snapshot": bool(p.get("snapshot")),
+            "releases": release_marks(schools, p, perms.rel.get(p["id"], [])) if mine else None})
     out = []
     for se in reversed(official.seasons(db)):
         ds = []
@@ -898,7 +909,7 @@ def discuss_packet(pid: int, request: Request):
     db = get_db()
     perms = Perms(db, me)
     p = perms.packet(pid)
-    return discordbot.discuss(db, perms, p, me)
+    return discordbot.discuss(db, p, me)
 
 
 @app.get("/api/admin/discord")
@@ -924,7 +935,7 @@ def put_admin_discord(request: Request, data: dict = Body(default={})):
     c = discordbot.cfg(db)
     for k in ("channels", "categories"):
         if isinstance(data.get(k), dict):
-            c[k] = {**(c.get(k) or {}), **{a: str(b) for a, b in data[k].items() if a in ("verify", "roundshare", "admin", "info", "captains", "packets", "voice") and b}}
+            c[k] = {**(c.get(k) or {}), **{a: str(b) for a, b in data[k].items() if a in ("verify", "roundshare", "admin", "info", "captains", "scrims", "packets", "voice", "subjects") and b}}
     if "admin_person" in data:
         p = db.one("SELECT id, discord FROM people WHERE id = ? AND role = 'captain'", int(data["admin_person"] or 0))
         if not p:

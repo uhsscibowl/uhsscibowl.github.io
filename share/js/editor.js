@@ -7,7 +7,7 @@ import { uploadImage } from "./images.js";
 import { searchGoogle } from "./markdown.js";
 import {
   CHECK_FIELDS, LETTERS, UPPER_SHORT, singlePart, SHORT, SUBJECTS, canon, composeAnswer, convertText, dismiss, emptyPart, emptyQuestion, get, hasContent, isDismissed, label, lint,
-  newId, numbers, orderProblems, previewHTML, readPartial, renderText, set, sortQuestions, statedCount, subjectFor,
+  newId, numbers, orderProblems, previewHTML, readPartial, renderMath, renderText, set, sortQuestions, statedCount, subjectFor,
 } from "./text.js";
 
 const DIFFS = ["RR", "Early DE", "Mid DE", "Late DE"];
@@ -88,6 +88,7 @@ export async function editorScreen(panel, args) {
   }
   const pid = Number(args[0]);
   const ed = new Editor(panel, pid, args[1] === "q" ? args[2] : null);
+  panel.refresh = () => ed.freshen();
   await ed.load();
 }
 
@@ -107,7 +108,7 @@ export class Editor {
     this.qs = p.questions.map((q) => this.local(q));
     this.lastState = null; this.hist = []; this.redo = [];   // Ctrl+Z starts from this load
     this.loadedOrder = this.qs.map((q) => q.id).join(",");
-    this.cur = this.qs.find((q) => q.id === this.focusId)?.id || this.cur || this.qs[0]?.id || null;
+    this.cur = this.qs.find((q) => q.id === this.focusId)?.id || this.qs.find((q) => q.id === this.cur)?.id || this.qs[0]?.id || null;
     if (!this.mounted) {
       this.mounted = true;
       document.addEventListener("keydown", this.onKey);
@@ -154,6 +155,16 @@ export class Editor {
     this.qs.filter((q) => q.checking).forEach((q) => this.watchCheck(q, "GET"));
     if (p.review?.status === "running") this.pollReview();
     if (this.mergeSort) { this.mergeSort = false; this.sortDialog(); }
+  }
+
+  /** The fresh answers are in (after opening from the last visit's, or back online): the packet again, in place, with the
+   *  same question open and the list where it was.  Unsaved changes stay (only what can be edited is redrawn). */
+  async freshen() {
+    const top = this.rail?.scrollTop, y = window.scrollY;
+    this.targetsP = null; this.focusId = null;
+    if (this.dirty()) this.draw(); else await this.load();
+    if (this.rail) this.rail.scrollTop = top || 0;
+    window.scrollTo(0, y);
   }
 
   local(q) {
@@ -1080,10 +1091,12 @@ export class Editor {
     const inMath = ((v.slice(0, a).match(/(?<!\\)\$/g) || []).length % 2) === 1;
     const prev = h("div.preview.texprev");
     const inp = h("input.box.mono", { value: sel, placeholder: chem ? "H2SO4" : "\\frac{1}{9}", style: { flex: "1" }, "aria-label": chem ? "Chemistry" : "Math" });
-    const body = () => (chem ? `\\ce{${inp.value}}` : inp.value);
+    const body = (v = inp.value) => (chem ? `\\ce{${v}}` : v);
     const draw = () => {
       inp.size = Math.min(80, Math.max(20, inp.value.length + 2));
-      prev.innerHTML = inp.value.trim() ? renderText(`$${body()}$`) : "";
+      // a backslash just typed waits for its command (it would escape what closes the expression)
+      const v = inp.value.replace(/(^|[^\\])((?:\\\\)*)\\$/, "$1$2");
+      prev.innerHTML = v.trim() ? renderMath(body(v)) : "";
       placePop();
     };
     const go = () => {

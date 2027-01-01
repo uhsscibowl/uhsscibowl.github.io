@@ -47,7 +47,8 @@
       border: var(--line); border-radius: 14px; padding: .8rem 1rem;
       font-weight: 750; text-decoration: none; color: white; background: var(--blue);
     }
-    .links a:nth-child(2) { background: var(--purple); }
+    .links a:first-child { background: var(--purple); }
+    @media (max-width: 600px) { .links a { flex-direction: column; align-items: flex-start; gap: .1rem; } }
     .links a:hover { color: white; filter: brightness(1.12); }
     .links small { font: 500 .8rem "JetBrains Mono", ui-monospace, monospace; opacity: .85; white-space: nowrap; }
   </style>
@@ -55,7 +56,7 @@
 <body>
   <main>
     <h1>UHS <span>Science Bowl</span></h1>
-    <p class="branch">a branch of UHS Science Club</p>
+    <p class="branch">a branch of <a href="https://uhsscienceclub.org">UHS Science Club</a></p>
     <p class="captain">
       <b>26–27 captain: Stephanie Yang</b><br>
       email: <a href="mailto:uhs.scibowl@gmail.com">uhs.scibowl@gmail.com</a><br>
@@ -63,8 +64,9 @@
     </p>
     <img src="assets/team2.jpeg" width="4595" height="2542" alt="UHS Science Bowl members at a tournament">
     <nav class="links" aria-label="Links">
-      <a href="https://uhsscienceclub.org/scibowl.html">Official Science Bowl page <small>uhsscienceclub.org</small></a>
-      <a href="NASTI1/info/">NASTI 1, our tournament <small>Nov 28, 2026</small></a>
+      <a href="https://uhsscienceclub.org/scibowl.html">Official Science Bowl page <small>uhsscienceclub.org/scibowl.html</small></a>
+      <a href="/share/">Friends' Exchange of Tournament-Quality-SciBowl Assets (FETA) <small>/share/</small></a>
+      <a href="NASTI1/info/">NASTI 1, our first annual fall tournament <small>Nov 28, 2026</small></a>
     </nav>
   </main>
 </body>

@@ -1,18 +1,58 @@
-# Welcome Tutorial
+# Tutorial
+
+## Welcome to FETA, the Friends' Exchange of Tournament-Quality-SciBowl Assets
 
 Schools take turns writing Science Bowl packets for each other :) This site makes that as easy as possible for students and captains. **Everything in this tutorial is demo only. Exit out to actually write questions. You can always go back to the tutorial by clicking the question mark in the top right.**
 
 ## Signing in
 
-Your captain should have given you a ten-character alphanumeric code. Keep the code to yourself. If you lose it, your captain can give you a new one, and the old one stops working.
+You sign in with your own **login token**, a ten-character code. You saw it once, when you joined (or your captain gave it to you). Save it somewhere safe, and don't share it. If you lose it, your captain can give you a new one, or you can reset it in Settings while you're still signed in; the old one stops working.
 
-Your captain may instead give you your school's **join code**, which starts with JOIN. Type it here, pick a username (3–10 lowercase letters), your initials if you like (they can go on printed packets, and after this only a captain can change them) and your grade, and you get your own code. Write that one down: it's the one you sign in with from then on.
+Your school's **join code**, which starts with `JOIN`, is only for making an account. You've already done that, so don't sign in with it again: use your login token.
+
+You'll also use your login token once on our [Discord server](https://discord.gg/aeyFYfXya2), to verify who you are (more about Discord near the end).
 
 <div data-demo="signin"></div>
 
 ## Packets
 
-The first tab shows packets in four groups: your school's, packets other schools have shared with you, published packets (by when they were published), and **Official** roundshare packets (<i class="fa-solid fa-award"></i>): each season, then each due date with its number (12/21/26 is #1), then every school's packet with its question count. A green check means the packet is released to your whole school; a captain clicks the mark to release it (to the whole school or to some of it), and a red pill counts the ones not released yet. Anyone sees every official packet in the list, but only opens the ones shared with them. To make a packet official, a captain clicks <i class="fa-solid fa-award"></i> in the packet's top bar before publishing: its name becomes the school, an optional detail in parentheses and the roundshare date (every two weeks, due at 11:59 PM PT), and it can only be published to every school's captains, with no blank questions or errors. Each card shows the school, the difficulty, any tags, and how many questions have text compared with the number of slots, so `12/14` means two slots are still empty. The new-packet and import cards, offline packets, and the Dump and Deleted packets come first; below the line, packets are grouped into today, this week, this month, this year and earlier school years. The buttons at the top right order them by the last edit by anyone (<i class="fa-solid fa-clock-rotate-left"></i>), your last edit (<i class="fa-solid fa-user-pen"></i>) or when you last opened them (<i class="fa-solid fa-eye"></i>). <i class="fa-solid fa-lock"></i> means published. Anyone in a school can make a packet with <i class="fa-solid fa-plus"></i>; a student's packet is shared with just that student and the school's captains until a captain shares it further.
+To start contributing, open a packet on your school's tab, click an empty question, and write it. That's all you need to know.
+
+The four tabs:
+
+* <i class="fa-solid fa-award"></i> **Official**: every school's roundshare packets, by due date.
+* <i class="fa-solid fa-school"></i> **Your school**: the packets your school is working on.
+* <i class="fa-solid fa-share-nodes"></i> **Shared**: packets other schools have invited you to edit.
+* <i class="fa-solid fa-bullhorn"></i> **Published**: finished packets, newest first.
+
+On a card, `12/14` means that 12 of the 14 questions are written.
+
+<details>
+<summary>What's an official packet?</summary>
+
+Every two weeks, each school publishes a packet for the others. Those are the official ones, and they're due at 11:59 PM PT. The Official tab lists them by season, then by due date with its number (12/21/26 is #1).
+
+* Everyone sees every official packet in the list, but you can only open the ones shared with you.
+* A green <i class="fa-solid fa-circle-check"></i> means that your captain has released the packet to your whole school. A red pill counts the packets not released yet.
+* On your own school's packets, the number next to <i class="fa-solid fa-circle-check"></i> is how many schools have released it. Click it to see which.
+
+</details>
+
+<details>
+<summary>How do I make a packet?</summary>
+
+Click the <i class="fa-solid fa-plus"></i> card on your school's tab. Your packet is shared with just you and your school's captains until a captain shares it further.
+
+</details>
+
+<details>
+<summary>More about tabs and cards</summary>
+
+* The cards for new packets, importing, offline packets, **Dump**, and **Deleted** come first. Below them, packets are grouped by time: today, this week, this month, this year, then earlier school years.
+* The buttons at the top right choose which time counts: the last edit by anyone (<i class="fa-solid fa-clock-rotate-left"></i>), your last edit (<i class="fa-solid fa-user-pen"></i>), or when you last opened the packet (<i class="fa-solid fa-eye"></i>).
+* Cards also show the packet's difficulty and tags. Click a tag at the top to see only the packets with it.
+
+</details>
 
 <div data-demo="shelf"></div>
 
@@ -26,12 +66,15 @@ At the right end of each row:
 
 * <span class="badge major">–</span> means the question isn't finished.
 * <span class="badge"></span> means it hasn't been checked by the AI yet.
-* <span class="badge verified">✓</span>, <span class="badge minor">!</span> and <span class="badge major">!!</span> are the AI's verdicts: nothing found, minor issues, major issues. If you disagree with the AI, click <span class="badge minor">!</span> or <span class="badge major">!!</span> and confirm: the circle turns plain green, <span class="badge verified"></span>, without the check mark.
-* <span class="dot"></span> means you've changed it but haven't saved.
+* <span class="badge verified">✓</span>, <span class="badge minor">!</span>, and <span class="badge major">!!</span> are the AI's verdicts: nothing found, minor issues, and major issues.
+  * If you disagree with the AI, click <span class="badge minor">!</span> or <span class="badge major">!!</span> and confirm: the circle turns plain green, <span class="badge verified"></span>.
+* <span class="dot"></span> means you have unsaved changes.
 
-All AI use is optional, and it's for when your captain gets really lazy one week. You can still publish packets and do everything without clicking the AI button.
+All AI use is optional, and it's for when your captain gets really lazy one week. You can still publish packets and do everything without clicking the AI buttons.
 
-Drag rows to reorder them. A thin amber line between two rows warns about the order, for example two toss-ups in a row, or a toss-up and bonus on different categories. `shift`-click selects a range of questions, and `ctrl`-click picks out several individually. Drag any one of the selected questions and the rest come along: the row you drag shows how many there are and the first and last of them. Escape clears the selection.
+Drag rows to reorder them. `Shift`+click selects a range of questions, and `Ctrl`+click picks out several individually. Drag any one of the selected questions and the rest come along. `Esc` clears the selection.
+
+A red <i class="fa-solid fa-star"></i> next to a question's number marks a problem with the order, for example two toss-ups in a row, or a toss-up and bonus in different categories. Click it for ways to fix it.
 
 ### The question
 
@@ -43,7 +86,7 @@ Along the top of a question are toss-up or bonus, the category (type into the <i
 * **Order**, as in "Order the following four…"
 * **Visual**, a visual bonus with a picture and parts A, B, C…
 
-For multiple choice, fill in W, X, Y and Z and click the circle next to the right one. Drag a choice by its grip (<i class="fa-solid fa-grip-vertical"></i>) to reorder the choices; the answer moves with it. The pill underneath shows the answer the way it will be printed. If the automatic capitalization goes wrong (say, `RRNA` instead of `rRNA`), click the pill and type it yourself.
+For multiple choice, fill in W, X, Y and Z and click the circle next to the right one. Drag a choice by its grip (<i class="fa-solid fa-grip-vertical"></i>) to reorder it; the answer updates automatically. The pill underneath shows the answer the way it will be printed. If the automatic capitalization goes wrong (say, `RRNA` instead of `rRNA`), click the pill and type it yourself.
 
 <div data-demo="editor" data-q="3"></div>
 
@@ -51,36 +94,65 @@ For Identify and Order, put one item in each box. Enter starts a new item below.
 
 <div data-demo="editor" data-q="2"></div>
 
-The small icons under a question hold the extras: <i class="fa-regular fa-note-sticky"></i> a note for the moderator, <i class="fa-regular fa-circle-check"></i> other answers to accept, and <i class="fa-regular fa-circle-xmark"></i> answers not to accept. An icon is filled in when something's there. Type an answer and press Enter, or just click away, to add it.
+The small icons under a question hold the extras: <i class="fa-regular fa-note-sticky"></i> a note for the moderator, <i class="fa-regular fa-circle-check"></i> other answers to accept, and <i class="fa-regular fa-circle-xmark"></i> answers not to accept.
 
 ### Math and chemistry
 
-Math goes between dollar signs as LaTeX, like `$x^2 + 1$`. Typing `$` gives you both signs with the cursor in between. The buttons under the text box help:
+Math goes between dollar signs as LaTeX, like `$x^2 + 1$`. The buttons under the text box let you preview it before adding:
 
-* <i class="fa-solid fa-square-root-variable"></i> opens a box where you type LaTeX, such as `\frac{1}{9}`, and see it drawn as you go. Enter puts it in.
+* <i class="fa-solid fa-square-root-variable"></i> opens a box where you type LaTeX, such as `\frac{1}{9}`, and see it drawn as you go.
 * <i class="fa-solid fa-flask"></i> does the same for chemistry. Type it the way you'd write it: `H2SO4`, `Cu^2+`, `Fe2O3 + 3Zn -> 2Fe + 3ZnO`.
 * <i class="fa-solid fa-volume-high"></i> adds `(read: …)` after the selected text.
 
-Try the first two on the charged-particles question below.
+Try the first two on this question.
 
-<div data-demo="editor" data-q="5"></div>
+<div data-demo="editor" data-q="7"></div>
 
-Little amber pills appear under a question when something doesn't follow the usual conventions: a formula that should be in `\ce`, a unit written as a symbol (write "4 meters per second"), an answer that isn't in capitals, and so on. Click one to jump to it. Pills marked <i class="fa-solid fa-bolt"></i> fix themselves when clicked, like **Write as Identify** on a short answer that lists numbered items. If a pill is wrong, its × hides it on that question for everyone (it comes back if the question changes a lot). You can turn these off in Settings.
+Little amber pills (called **lints**) appear under a question when something doesn't follow the usual conventions: a formula that should be in `\ce`, a unit written as a symbol (write "4 meters per second"), an answer that isn't in capitals, and so on.
+
+* Click a lint to jump to what it's about.
+* Lints marked <i class="fa-solid fa-bolt"></i> fix themselves when clicked, like **Write as Identify** on a short answer that lists numbered items.
+* If a lint is wrong, its × hides it on that question for everyone (it comes back if the question changes a lot).
+
+You can turn lints off in Settings.
 
 <i class="fa-solid fa-eye"></i> shows the question the way the moderator will see it.
 
 ### Saving
 
-Nothing is saved until you press **Save** or Ctrl+S. Delete removes the selected questions (after asking), and right-clicking a question in the list opens its menu. Right-click one of several selected questions and the menu works on all of them (copying, the AI prompt, moving and deleting); right-click a question outside the selection and the selection moves to it. Ctrl+Z takes back the last change (typing, a click, a <i class="fa-solid fa-bolt"></i> fix, a sort, even closing an AI check), and Ctrl+Y puts it back. On a phone, press and hold a question in the list to select several, then tap more or hold one to drag them. An amber dot in a question's circle means it has unsaved changes; <i class="fa-solid fa-rotate-left"></i> next to **Unsaved changes** lets you throw away the changes to one question, or all of them. If someone else saved the same question after you opened it, the question tells you. **Overwrite** keeps your version and **Reload** takes theirs. Either way, check that nothing important got lost.
+**Nothing is saved until you press Save or `Ctrl+S`.** An amber dot in a question's circle means it has unsaved changes. <i class="fa-solid fa-rotate-left"></i> next to **Unsaved changes** lets you throw away the changes to one question, or all of them.
 
+* `Ctrl+Z` takes back the last change (typing, a click, a <i class="fa-solid fa-bolt"></i> fix, a sort, even closing an AI check), and `Ctrl+Y` puts it back.
+* `Delete` deletes the selected questions (after asking).
+* Right-click a question in the list for its menu. If it's one of several selected questions, the menu works on all of them.
+* On a phone, press and hold a question in the list to select several, then tap more, or hold one to drag them.
+
+<details>
+<summary>What if someone else edits the same question?</summary>
+
+If someone saved the question after you opened it, a window shows their version next to yours when you save. **Save my changes** keeps yours, and **Discard my changes** takes theirs. Check that nothing important gets lost.
+
+</details>
 
 ### Without internet
 
-The site keeps a copy of itself and of the packets you open (and your school's newest ones), so it opens and you can read them with no connection; a grey bar and a crossed-out Wi-Fi sign among the buttons at the top say you're offline (click the sign to check again right away), and nothing can be changed until the connection is back. To write questions offline, use an **offline packet**: the <i class="fa-solid fa-plus"></i> card with the crossed-out Wi-Fi sign, which appears on the shelf when you're offline, makes them, with the same choices as a new packet (names, difficulties, how many pairs, and the category order). It lives only in this browser, works like any packet (without AI checks), and **Save** keeps it on this device; <i class="fa-solid fa-download"></i> downloads it as TeX or Markdown. Back online, <i class="fa-solid fa-code-merge"></i> merges it into a real packet you pick: at the end, at the start or after a question, filling that packet's empty questions of the same type and category first if you like, and sorting afterwards with the Sort window's preview. The packet opens with the questions in it; **Save** there makes them real, and then you can keep the offline packet or throw it away. It never merges by itself.
+You can still write questions offline. The site opens without a connection, and the packets you've opened (and your school's newest ones) stay readable, but not editable.
+
+To write, click the <i class="fa-solid fa-plus"></i> card with the crossed-out Wi-Fi sign, which shows up when you're offline. It makes an **offline packet**, which lives only in this browser. Once you're back online, <i class="fa-solid fa-code-merge"></i> merges it into a real packet.
+
+<details>
+<summary>More about offline packets</summary>
+
+* They work like any other packet, without AI checks. **Save** keeps them on this device, and <i class="fa-solid fa-download"></i> downloads them as TeX or Markdown.
+* When merging, you pick where the questions go: at the end, at the start, or after a question. They can fill the real packet's empty questions of the same type and category first, and be sorted afterwards.
+* The real packet then opens with the questions in it. **Save** there makes them real, and then you can keep the offline packet or throw it away. It never merges by itself.
+* Click the crossed-out Wi-Fi sign at the top to check for a connection right away.
+
+</details>
 
 ## The AI check
 
-On a saved question, <i class="fa-solid fa-wand-magic-sparkles"></i> (or `ctrl+enter`) asks an AI to look it over. It looks for anything that would make the question wrong or open to a challenge, then for formatting problems. It never rewrites your question.
+On a saved question, <i class="fa-solid fa-wand-magic-sparkles"></i> (or `Ctrl+Enter`) asks an AI to look it over. It looks for anything that would make the question wrong or open to a challenge, then for formatting problems. It never rewrites your question.
 
 The chitin question below has already been checked. Here's what each piece means:
 
@@ -88,7 +160,7 @@ The chitin question below has already been checked. Here's what each piece means
 * <i class="fa-solid fa-bolt"></i> **Cell Biology** is a suggested subcategory. A category change (like `Bio → Phys`) shows up the same way. Click one to apply it. If your answer is missing or wrong, the AI's answer shows up the same way too, and clicking it fills it in.
 * **+ POLY-N-ACETYLGLUCOSAMINE** is another correct answer the AI thinks you should accept. Clicking it adds it to the accepted answers. Answers have to be exact unless the question asks for rounding, so the AI won't suggest accepting a rounded number.
 * On the right: <i class="fa-solid fa-brain"></i> shows the AI's reasoning (it streams there while the check runs), <i class="fa-solid fa-copy"></i> copies the result, and the gray pill names the model that answered. Click that pill to see the exact instructions the AI was given, and copy them.
-* Any of these suggestions can be hidden with its ×, the same way as the amber pills.
+* Any of these suggestions can be hidden with its ×, the same way as lints.
 * **0.15**, at the top right, is the **neg-bait** (only for toss-ups): how likely a strong player is to buzz in early and get it wrong because of how the question is worded, from 0 to 1. Around 0.4 or more means something late in the question changes what's being asked. For example, "How many zeros are at the end of 10 factorial plus 14 factorial?" tempts people to buzz after "10 factorial".
 * **RR** is the AI's guess at the round this question suits: RR or Early, Mid or Late DE.
 
@@ -154,7 +226,7 @@ Before downloading, the window lists anything that looks off. In the sample pack
 
 <i class="fa-solid fa-gear"></i> changes the PDF's look for one download: the logo, fonts, colors, and what to print (captains' Discord names, question IDs, the date, the packet's difficulty and tags, each question's subcategory, and its author's username or initials). Turning off **Answers** makes a copy for players, with only the questions. <i class="fa-solid fa-thumbtack"></i> makes those choices your usual ones, and **Reset to default** goes back to the site's. A published packet's PDF is made once, when it's published, so it downloads right away (unless you change a setting for that download).
 
-On the shelf, tick packets (or press Ctrl+A, or <i class="fa-solid fa-check-double"></i>, to pick every packet shown) to download several at once. Picking a tag first narrows it down: everything tagged **#practice** in one go.
+On the shelf, tick packets (or press `Ctrl+A`, or <i class="fa-solid fa-check-double"></i>, to pick every packet shown) to download several at once. Picking a tag first narrows it down: everything tagged **#practice** in one go.
 
 ## Search
 
@@ -179,7 +251,7 @@ A `-` in front leaves things out (`-kind:mc`), and quotes keep words together. A
 
 ## Leaderboard
 
-How many questions each person wrote, by category, for this week, month or season.
+How many questions each person or school wrote, by category, for this week, month, or season. Click a heading to sort by it. On a phone, tap a row to see its categories.
 
 <div data-demo="board"></div>
 
@@ -211,11 +283,17 @@ To give a packet to another school, share it with that school (or one of its cap
 
 ### Publishing
 
-<i class="fa-solid fa-bullhorn"></i> publishes a finished packet to **everyone**, to **captains** only (every captain of every school, including captains added later), or to the schools, groups and people you pick. A published packet is locked; its PDF is made straight away with your PDF settings, and that's the PDF everyone downloads. To fix something later, press <i class="fa-solid fa-bullhorn"></i> again and unpublish it (<i class="fa-solid fa-lock-open"></i>), make the change, and publish again. On the **Published** tab, **Download** on a packet's card gets that PDF without opening the packet. Your Discord name shows next to your published packets so readers can tell you about mistakes.
+<i class="fa-solid fa-bullhorn"></i> publishes a finished packet to **everyone**, to **captains** only (every captain of every school, including captains added later, and your own students), or to the schools, groups, and people you pick. A published packet is locked. To fix something later, press <i class="fa-solid fa-bullhorn"></i> again and unpublish it (<i class="fa-solid fa-lock-open"></i>), make the change, and publish again.
 
-### Publishing
+* **PDF**: the same window sets up the PDF that everyone downloads. It starts from the preset of one of the packet's tags, or your school's, and the dropdown under the settings puts another preset in (or keeps these settings as one). Leave **Download?** checked to get the PDF right away.
+* **Web version** (<i class="fa-solid fa-globe"></i>, and <i class="fa-solid fa-link"></i> copies its link): the same packet as a page, where each question has a copy button and details, and answers show or hide with a click.
+* **Corrections**: your Discord name shows on your published packets so readers can tell you about mistakes.
 
-<i class="fa-solid fa-bullhorn"></i> publishes a packet to everyone, to every school's captains (and your own students), or to chosen schools, groups and people. The same window sets up its PDF: it starts from the preset of one of the packet's tags, or your school's, and the dropdown under the settings puts another preset in (or, for captains, keeps these settings as one). Leave **Download?** checked to get the PDF right away. Every published packet also has a web version (<i class="fa-solid fa-globe"></i>, and <i class="fa-solid fa-link"></i> copies its link): the same packet as a page, where each question has a copy button and details, and answers show or hide with a click. A captain reading another school's packet can <i class="fa-solid fa-share-from-square"></i> release it to people of their own school.
+### Official packets
+
+Click a packet's name to open its name window, and turn on <i class="fa-solid fa-award"></i> **Official** before publishing. Its name becomes your school, an optional detail in parentheses, and the roundshare date. It can only be published to every school's captains, with no blank questions or errors.
+
+When another school publishes one, click its mark on the Official tab to release it to your whole school, or to some of it. On your own packets, the number next to <i class="fa-solid fa-circle-check"></i> is how many schools have released it; click it to see which. Any other published packet can be released with <i class="fa-solid fa-share-from-square"></i>.
 
 ### Voice mode
 
@@ -261,12 +339,12 @@ Each summer, <i class="fa-solid fa-sun"></i> starts the **new school year** for 
 
 ## Discord
 
-The site has a Discord server (the <i class="fa-brands fa-discord"></i> next to <i class="fa-solid fa-circle-question"></i> at the top is its invite until you've joined). New members only see **#verify** at first: press **Verify** and enter your login token (the code you sign in with here). The bot sets your nickname to your username and gives you your school's, grade's and (for captains) captain roles, and keeps them in step when anything changes here. Your Discord name then shows in your school's People tab.
+The site has a Discord server ([join here](https://discord.gg/aeyFYfXya2), or click the <i class="fa-brands fa-discord"></i> next to <i class="fa-solid fa-circle-question"></i> at the top). New members only see **#verify** at first: press **Verify** and enter your login token (the code you sign in with here). The bot sets your nickname to your username and gives you your school's, grade's and (for captains) captain roles, and keeps them in step when anything changes here. Your Discord name then shows in your school's People tab.
 
 * **#roundshare**: for each roundshare, the list of schools and the official packets each has published (✅ links to them, ❌ for nothing yet), updated as schools publish; two days before it's due, the bot replies to it pinging the captains of every school still missing.
-* **Packet discussions**: <i class="fa-brands fa-discord"></i> on a published packet (its card, web version, editor, the Official tab, or "(discuss on Discord)" in its PDF) opens a channel about it, made the first time anyone asks. Its school's captains and editors are in it; anyone else who can see the packet joins by clicking. A channel with no messages for a month is deleted a month after a warning, and all of them a month after the season ends.
+* **Packet discussions**: <i class="fa-brands fa-discord"></i> on a published packet (its card, web version, editor, the Official tab, or "(discuss on Discord)" in its PDF) opens a channel about it, made the first time anyone asks. So does `/discuss` on Discord. The captains of the school that wrote it are in it from the start; anyone else who can see the packet joins by clicking, so nobody gets discussions they didn't ask for. A channel with no messages for a month is deleted a month after a warning, and all of them a month after the season ends.
 * **Subject roles**: the buttons in **#info** add or remove biology, chemistry, energy, ess, math and physics, each with its own channel.
-* **Commands**: `/stats` (the question-writing leaderboard for any dates, by people or schools, one category or school), `/scrim create` (a private voice channel for a scrim: pick schools and people in the popup, when it opens and how long it lasts, and whether anyone can join from its post in **#scrims**; `/scrim add` and `/scrim cancel` for one you're in), `/invite` (add someone to a packet's discussion channel) and `/token reset` (a new login token).
+* **Commands**: `/stats` (the question-writing leaderboard for any dates, by people or schools, one category or school), `/scrim create` (a private voice channel for a scrim: pick schools and people in the popup, when it opens and how long it lasts, and whether anyone can join from its post in **#scrims**; `/scrim add` and `/scrim cancel` for one you're in), `/discuss` (open a packet's discussion channel), `/invite` (add someone to a packet's discussion channel) and `/token reset` (a new login token).
 
 ## Questions?
 

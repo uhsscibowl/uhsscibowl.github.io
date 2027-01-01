@@ -39,8 +39,9 @@ export function settingsControls(s, onChange) {
   // the two color pills do nothing in black and white
   const colors = h("div.row.colors" + (s.greyscale ? ".off" : ""), colorPill("TU", "Toss-up color", "color1"), colorPill("B", "Bonus color", "color2"));
   return h("div.col",
-    h("div.row", { style: { alignItems: "flex-start", gap: "1rem" } }, logo,
-      h("div.col", { style: { flex: "1", minWidth: "0" } },
+    // on a phone the logo gets a line of its own
+    h("div.pdfset", logo,
+      h("div.col", { style: { minWidth: "0" } },
         h("label.col", { style: { gap: ".2rem" } }, h("span.soft", "Info text"),
           h("input.box", { value: s.toptext || "", maxlength: 200, style: { width: "100%" }, onchange: (e) => set("toptext", e.target.value) })),
         fonts,
@@ -167,14 +168,14 @@ export async function settingsScreen(panel) {
   const split = toggle("Split up", "shuffle", prefs.move_split !== false, (v) => { prefs.move_split = v; save(); }, "Split up question pairs if needed when importing/moving questions");
   split.hidden = prefs.move_blanks === false;
   clear(panel, h("div.sections",
-    h("section.section.wide", h("h3", icon("file-pdf"), "Customizations", pick, h("span.grow"), reset), body),
+    h("section.section.wide", h("h3", icon("file-pdf"), "Customizations", h("span.row.grow", pick, h("span.grow"), reset)), body),
     h("section.section", h("h3", icon("pen"), "Editor"), h("div.row", toggle("Lint", "spell-check", prefs.lint !== false, (v) => { prefs.lint = v; save(); }, "Detect style/formatting errors"),
       toggle("Replace blanks", "arrow-right-to-bracket", prefs.move_blanks !== false, (v) => { prefs.move_blanks = v; save(); split.hidden = !v; }, "Replace blanks when importing/moving questions"),
       split)),
     h("section.section", h("h3", icon("graduation-cap"), "Grade"), h("div.row", myGrade(me))),
     // Discord: your name there once you've verified in the server (not typed here); else the invite
     h("section.section", h("h3", icon("discord"), "Discord"),
-      me.discord_linked && me.person.discord ? h("span.pill.mono", icon("discord"), " ", me.person.discord)
+      me.discord_linked && me.person.discord ? h("span.row", h("span.pill.mono", icon("discord"), " ", me.person.discord), h("span.okmark", { title: "Verified" }, icon("circle-check")))
         : h("a.btn", { href: me.discord_invite, target: "_blank", rel: "noopener" }, icon("discord"), " Join")),
     // a new login token (the old one stops working); this browser keeps you signed in with the new one
     h("section.section", h("h3", icon("key"), "Login token"), btn("btn", "arrows-rotate", "Reset", null, async () => {

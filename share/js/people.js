@@ -102,9 +102,10 @@ export async function peopleScreen(panel) {
   const table = h("table.grid.people",
     cap && students.length ? h("thead", h("tr", h("th", allBox), h("th", { colspan: 6 }, bulk))) : null,
     h("tbody", r.people.map((p) => h("tr" + (p.id === me.person.id ? ".me" : ""),
-      cap && students.length ? h("td", p.role === "student" ? h("input.pick", { type: "checkbox", onchange: (e) => { e.target.checked ? picked.add(p.id) : picked.delete(p.id); drawBulk(); } }) : null) : null,
-      h("td", p.role === "captain" ? h("span", { title: "Captain" }, icon("star"), " ") : null, h("b", p.username),
-      ),
+      // the first column: a captain's star, or a student's checkbox (captains)
+      h("td.first", p.role === "captain" ? h("span", { title: "Captain" }, icon("star")) : cap
+        ? h("input.pick", { type: "checkbox", onchange: (e) => { e.target.checked ? picked.add(p.id) : picked.delete(p.id); drawBulk(); } }) : null),
+      h("td", h("b", p.username)),
       h("td", initialsBox(p)),
       h("td.groups", groupBox(p)),
       // filled for everyone who verified in the Discord server (the name comes from Discord)

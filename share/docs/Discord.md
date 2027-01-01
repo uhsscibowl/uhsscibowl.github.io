@@ -3,7 +3,7 @@
 Everything the Roundshare bot says. Edit freely: each `## key` is one message, and the text under it (up to the next `## `) is what the bot sends, inside an embed. Write each paragraph on one line (Discord wraps it). Words in single braces like {username} are filled in by the bot; keep them as they are. Discord formatting works: **bold**, *italics*, `code`, and "- " bullets. Deployed with the backend (loaded by `backend/roundshare/discordbot.py`). Never write two opening braces in a row in this file.
 
 ## verify_message
-**Welcome to our Science Bowl packet exchange server!**
+**Welcome to FETA, the Friends' Exchange of Tournament-Quality-SciBowl Assets!**
 
 Press **Verify** and enter your login token (the ten-character code you sign in with on the website). The bot sets your nickname to your website username and gives you the appropriate roles.
 
@@ -92,10 +92,25 @@ Added {user}.
 ## invite_done_access
 Added {user}, and they can now see the packet on the site.
 
+## channel_title
+Discussion of {packet}
+
 ## channel_welcome
-Discussion of **{packet}** ({school}).
-Web version: {link}
-Anyone who can see the packet can join from the site; `/invite` adds someone here.
+Anyone with packet access can join this channel via the website. You can also `/invite` them.
+
+-# {link}
+
+## discuss_made
+Created {channel} for **{packet}**.
+
+## discuss_exists
+**{packet}** is discussed in {channel}: you're in.
+
+## discuss_none
+No published packet like that (or you can't see it).
+
+## discuss_failed
+That didn't work. Try again in a minute.
 
 ## idle_warning
 No messages here for a month: this channel will be deleted {when} unless someone posts.
@@ -120,12 +135,13 @@ Something broke on the site: {what}
 - **Verification** — members verify with their website login token
 - **Roles** — reaction roles and keeping roles in sync with the website
 - **Reminders** — tracking packet exchange (<#{roundshare}>) and sending a reminder to each captain that's been slackin'
-- **Discussion** — click the Discord button (website or PDF) to open a channel to discuss it
+- **Discussion** — click the Discord button (website or PDF) or use `/discuss` to open a channel to discuss a packet
 - **Scrims** — create private scrim or practice voice channels
 
 **Commands**
 - `/stats` — question-writing leaderboard!
 - `/scrim create` — make a scrim voice channel (`/scrim add`, `/scrim cancel` for one you're in)
+- `/discuss` — open a packet's discussion channel
 - `/invite` — add someone to a packet discussion channel
 - `/token reset` — reset your login token
 

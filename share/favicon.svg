@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <rect width="32" height="32" rx="7" fill="#0b5394"/>
+  <g fill="#ffffff">
+    <!-- F: right triangle, short leg on top, long leg on the left -->
+    <polygon points="5.8,4.2 12.9,4.2 5.8,14.7"/>
+    <!-- E: thin rectangle -->
+    <rect x="20.5" y="4.2" width="4" height="10.5"/>
+    <!-- T: isosceles triangle, base on top -->
+    <polygon points="4.9,17.6 13.9,17.6 9.4,28.1"/>
+    <!-- A: equilateral triangle, base at the bottom -->
+    <polygon points="22.5,17.9 28.4,28.1 16.6,28.1"/>
+  </g>
+</svg>

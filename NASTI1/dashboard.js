@@ -27,7 +27,7 @@
   function logo(size) {
     const brand = el("span", undefined, "logo");
     const image = el("img");
-    image.src = "../favicon.svg";
+    image.src = "favicon.svg";
     image.alt = "";
     image.width = image.height = size;
     brand.append(image, el("b", "NASTI 1"));
