@@ -455,7 +455,7 @@ export function seg(opts, value, onChange, cls = "", { none = false, title = nul
   const draw = (v) => clear(el, opts.map((o) => h("button" + (o.cls ? "." + o.cls : ""), {
     type: "button", "aria-pressed": String(o.value === v), title: o.title && o.title !== o.label ? o.title : undefined, "aria-label": o.title || o.label, disabled: o.disabled,
     onclick: () => { if (o.value !== v) { draw(o.value); onChange(o.value); } else if (none) { draw(null); onChange(null); } },
-  }, o.icon ? icon(o.icon) : null, o.label ?? null)));
+  }, o.icon ? icon(o.icon) : null, typeof o.label === "string" ? h("span.segt", o.label) : o.label ?? null)));
   draw(value);
   el.set = draw;
   return el;

@@ -46,7 +46,7 @@ export function reviewControls(st) {
   const rows = h("div.caps");
   const draw = () => clear(rows, CAPS.map(([k, label, ic]) => {
     const off = k === "choice_values" && st.caps.choice_order === "off";
-    const extra = k === "unusable" && st.caps.unusable !== "off" ? h("span.row",
+    const extra = k === "unusable" && st.caps.unusable === "apply" ? h("span.row",
         seg([{ value: "end", icon: "arrow-down", title: "Move to end" }, { value: "packet", icon: "folder-plus", title: "New packet" }], st.unusable_to, (v) => (st.unusable_to = v), "sm"),
         toggle(null, "square-plus", st.blanks, (v) => (st.blanks = v), "Fill gaps with blanks")) : null;
     return h("div.caprow" + (off ? ".off" : ""), h("span.capname", { title: CAP_TIP[k] || null }, icon(ic), label),
@@ -231,8 +231,9 @@ export class Editor {
       h("span.sep"),
       m && !p.community && !dump ? btn("btn icon", "user-group", null, "Share", () => this.shareDialog()) : null,
       // official roundshare packet (or not, before publishing)
-      m && !dump ? btn("btn icon" + (p.published_at ? " purple" : ""), "bullhorn", null, p.published_at ? "Audience" : "Publish", () => this.publishDialog()) : null,
-      p.published_at ? h("span.pill.sm", { title: "Published" }, icon("lock"), publishedOn(p)) : null,
+      m && !dump ? btn("btn icon" + (p.published_at ? " purple" : ""), "bullhorn", null, p.published_at ? `Audience (published ${publishedOn(p)})` : "Publish", () => this.publishDialog()) : null,
+      // who can't manage it has no such button: the date itself
+      p.published_at && (!m || dump) ? h("span.pill.sm", { title: `Published ${publishedOn(p)}` }, icon("lock")) : null,
       // its web version: open it, or copy its link
       p.published_at ? h("a.btn.icon", { href: `#/read/${p.id}`, title: "Web version" }, icon("globe")) : null,
       // another school's published packet: its captain can let people of their own school read it
@@ -428,7 +429,10 @@ export class Editor {
     this.drawer.dataset.filled = "1";
     clear(this.drawer, btn("btn sm", "arrow-right-to-bracket", "Move to", null, () => { const ids = this.selection(); if (ids.length) this.moveDialog(ids); }),
       targets.map((t) => {
-      const zone = h("ul.target", { "data-id": t.id, title: t.school_name }, t.name);
+      // drop questions on it, or click it: the selected ones (else the open one) move there
+      const zone = h("ul.target", { "data-id": t.id, title: t.school_name, role: "button", tabindex: 0,
+        onclick: () => { const ids = this.selection(); if (ids.length) this.moveTo(t.id, ids, t.name); },
+        onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.currentTarget.click(); } } }, t.name);
       sortable(zone, { group: { name: "q", pull: false, put: true }, onAdd: (ev) => { ev.item.remove(); if (this.dragCancel) return; this.moveTo(t.id, this.dragIds(ev.item.dataset.id), t.name); } });
       return zone;
     }));
@@ -864,13 +868,13 @@ export class Editor {
       ? h("select.box", { title: "Category", onchange: (e) => { q.subject = e.target.value; this.changed(true); this.drawCard(); } },
         [...SUBJECTS, ...(custom ? [q.subject] : [])].map((x) => h("option", { value: x, selected: x === q.subject }, x)))
       : h("div.row.subjects", subjSeg, customInp);
-    const subList = (state.me.subcategories || {})[q.subject] || [];
+    const subsNow = () => (state.me.subcategories || {})[q.subject] || [], subList = subsNow();   // the category can change under the open card
     const subcat = phone
       ? h("select.box", { title: "Subcategory", onchange: (e) => { q.subcategory = e.target.value; this.changed(); } },
         h("option", { value: "" }, "Subcategory"), [...subList, ...(q.subcategory && !subList.includes(q.subcategory) ? [q.subcategory] : [])]
           .map((x) => h("option", { value: x, selected: x === q.subcategory }, x)))
       : combo(h("input.box", { value: q.subcategory, placeholder: "Subcategory", size: 24,
-        oninput: (e) => { q.subcategory = e.target.value; this.changed(); } }), () => subList);
+        oninput: (e) => { q.subcategory = e.target.value; this.changed(); } }), subsNow);
     const kindOpts = [...KIND_OPTS, ...(q.type === "BONUS" ? [{ value: "VISUAL", icon: "image", label: "Visual", title: "Visual bonus" }] : [])]
       .map((o) => (phone && o.icon ? { ...o, label: null, title: o.title || o.label } : o));
     const kinds = seg(kindOpts, q.kind, (v) => this.switchKind(q, v));
@@ -878,8 +882,8 @@ export class Editor {
 
     const ex = this.extras(q, [], true);
     [
-      h("div.row", wrap(h("div.row", typeSeg, subjects, subcat)), this.corner(q)),
-      wrap(q.kind === "VISUAL" ? h("div.row", kinds, this.singleBox(q)) : kinds),
+      h("div.row", wrap(h("div.row", typeSeg, subjects, subcat))),
+      h("div.row.kindrow", wrap(q.kind === "VISUAL" ? h("div.row", kinds, this.singleBox(q)) : kinds), this.corner(q)),
       this.conflictBox(q),
       q.kind === "VISUAL" ? wrap(this.imageBox(q)) : null,
       wrap(this.stemBox(q, ["stem"])),
@@ -1425,7 +1429,8 @@ export class Editor {
         e.preventDefault();
         if (add(t)) { draw(); box.querySelector("input").focus(); }
       }, onblur: (e) => { if (commit(e.target)) draw(); else if (picked.size) { picked.clear(); sel.anchor = null; mark(); } } });
-      inp.commit = () => commit(inp);
+      // Save while an answer is still being typed: its pill takes the text's place at once
+      inp.commit = () => { const on = document.activeElement === inp; if (!commit(inp)) return; draw(); if (on) box.querySelector("input.pending")?.focus(); };
       clear(box, x[field].map((a, i) => h("span.pill.sm", { "data-i": i, onmousedown: (e) => { if (!e.target.closest("button")) e.preventDefault(); }, onclick: (e) => { if (e.target.closest("button")) return; picked.has(i) ? picked.delete(i) : picked.add(i); mark(); box.querySelector("input").focus(); } },
         h("span", { html: renderText(a) }),
         h("button", { type: "button", title: "Remove", onclick: () => { x[field].splice(i, 1); picked.clear(); this.changed(); onCount(x[field].length); draw(); } }, "×"))), inp);
@@ -2095,6 +2100,8 @@ export class Editor {
     if (!this.aiBox) return;
     if (!this.advice) { clear(this.aiBox); return; }
     const live = q._live ? readPartial(q._live.text || "") : null;
+    // the review's own verdict on a question it couldn't fix shows with its words and choices (flagBox)
+    if (!live && this.flagOf(q) && q.check?.verdict && !q.check.feedback && !q.check.override) { clear(this.aiBox); return; }
     const c = live ? { verdict: live.verdict, feedback: live.feedback || "", also_accept: live.complete ? live.also_accept || [] : [],
       model: q._live.model, thoughts: q._live.thoughts || "" } : q.check;
     const cls = live ? q._live.class : q.check;
@@ -2245,6 +2252,11 @@ export class Editor {
         })),
       res.summary ? h("div", { html: renderText(res.summary) }) : null,
       res.packet.map(packetRow),
+      // what it couldn't fix: only which questions (the words are under each question)
+      ["major", "minor"].map((lv) => {
+        const ids = this.qs.filter((q) => this.flagOf(q)?.level === lv).map((q) => q.id);
+        return ids.length ? h("div.line", h("span.flagicon." + lv, { title: lv === "major" ? "Major Issues" : "Minor Issues" }, icon(lv === "major" ? "ban" : "hand")), ids.map(refPill)) : null;
+      }),
       (res.cannot || []).map((c) => h("div.line", icon("hand"), c.ref && res.refs?.[c.ref] ? refPill(res.refs[c.ref]) : null, h("span", { html: renderText(c.note || "") })))));
   }
 
@@ -2283,7 +2295,8 @@ export class Editor {
   /** The packet in numbers: each subject's questions (and blanks) by subcategory, the top three writers, when it was made. */
   /** Filter the rail: words, categories, subcategories, types, formats, authors, contributors and AI check states, as
    *  choices (the search bar's terms that make sense inside one packet). */
-  filterDialog() {
+  /** `byKey`: opened with Ctrl+F, so it offers the browser's own search (until told not to). */
+  filterDialog(byKey = false) {
     const F = structuredClone(this.filter || {});
     const qs = this.qs;
     const uniq = (xs) => [...new Set(xs.filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b)));
@@ -2297,7 +2310,7 @@ export class Editor {
         return b;
       }));
     };
-    const words = h("input.box", { placeholder: "Search", value: F.text || "", style: { width: "100%", marginBottom: "12px" } });
+    const words = h("input.box", { placeholder: "Search", value: F.text || "", style: { width: "100%", marginBottom: "12px" }, onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); apply(); } } });
     const subjects = uniq(qs.map((q) => q.subject)).sort((a, b) => (SUBJECTS.indexOf(a) + 99) % 99 - (SUBJECTS.indexOf(b) + 99) % 99);
     const rows = [
       ["Category", group("subjects", subjects.map((x) => [x, SHORT[x] || x]))],
@@ -2309,21 +2322,32 @@ export class Editor {
       ["AI check", group("checks", [["verified", "Verified"], ["minor", "Minor"], ["major", "Major"], ["none", "None"]])],
       ["Written", group("filled", [["yes", "Written"], ["no", "Blank"]])],
     ];
-    const d = dialog({ class: "wide" }, h("h2", icon("filter"), " Filter"), words,
+    const apply = () => {
+      F.text = words.value.trim();
+      const any = F.text || Object.entries(F).some(([k, v]) => Array.isArray(v) && v.length);
+      this.filter = any ? F : null;
+      d.close();
+      const cur = this.q();
+      if (this.filter && cur && !matchFilter(cur, this.filter)) {   // the open question is hidden: open the first one shown
+        const first = this.qs.find((x) => matchFilter(x, this.filter));
+        if (first) { this.cur = first.id; this.drawCard(); }
+      }
+      this.drawRail();
+    };
+    const keep = async (find) => {
+      try { state.me.prefs = (await api.put("/api/me/prefs", { prefs: { ...state.me.prefs, find } })).prefs; } catch (e) { fail(e); }
+    };
+    // a page can't open the browser's search itself: the next Ctrl+F goes to it
+    const browsers = () => { d.close(); this.browserFind = true; toast("Press Ctrl+F again", "ok", 2500); };
+    const askFind = byKey && !state.me.prefs?.find ? h("div.findask", h("span", "Do you want your browser's default find menu?"),
+      btn("btn sm", null, "Yes", null, browsers),
+      btn("btn sm", null, "Yes, and never show this again", null, () => { browsers(); return keep("browser"); }),
+      btn("btn sm", null, "No", null, () => { askFind.remove(); words.focus(); return keep("filter"); })) : null;
+    const d = dialog({ class: "wide filterdlg" }, h("h2", icon("filter"), " Filter"), words,
       h("table.kvtable.filtertable", h("tbody", rows.filter(([, el]) => el.children.length).map(([k, el]) => h("tr", h("td.soft", k), h("td", el))))),
       h("div.actions", btn("btn icon", "xmark", null, "Cancel", () => d.close()),
-        btn("btn solid icon", "check", null, "Apply", () => {
-          F.text = words.value.trim();
-          const any = F.text || Object.entries(F).some(([k, v]) => Array.isArray(v) && v.length);
-          this.filter = any ? F : null;
-          d.close();
-          const cur = this.q();
-          if (this.filter && cur && !matchFilter(cur, this.filter)) {   // the open question is hidden: open the first one shown
-            const first = this.qs.find((x) => matchFilter(x, this.filter));
-            if (first) { this.cur = first.id; this.drawCard(); }
-          }
-          this.drawRail();
-        })));
+        btn("btn solid icon", "check", null, "Apply", apply)), askFind);
+    if (byKey) { words.focus(); words.select(); }
   }
 
   statsDialog() {
@@ -2378,11 +2402,90 @@ export class Editor {
     if (!r || !this.advice) return null;
     const mine = r.result.suggestions.filter((x) => x.qid === q.id && x.status === "pending");
     const done = r.result.applied.filter((x) => x.qid === q.id);
-    if (!mine.length && !(done.length && this.walk)) return null;
-    return h("div.col.suggestions",
+    const flag = this.flagBox(q);
+    if (!mine.length && !flag && !(done.length && this.walk)) return null;
+    return h("div.col.suggestions", flag,
       mine.map((sg) => this.suggestionBox(sg)),
       // what it changed by itself: only while going through the suggestions (that walk is what takes these marks away)
-      done.length && this.walk ? h("div.row", done.map((a) => h("span.pill.sm.tint", { title: (a.reason || "").replace(/\.\s*$/, "") }, icon("bolt"), " ", a.kinds.map((k) => CAP_LABEL[k] || k).join(", ")))) : null);
+      done.length && this.walk ? h("div.row", done.map((a) => h("button.pill.sm.tint", { type: "button", title: (a.reason || "").replace(/\.\s*$/, "") || null, onclick: (e) => this.appliedPop(e.currentTarget, q, a) },
+        icon(this.undone(q, a) ? "rotate-left" : "bolt"), " ", a.kinds.map((k) => CAP_LABEL[k] || k).join(", ")))) : null);
+  }
+
+  undone(q, a) { return Object.keys(a.fields).every((k) => JSON.stringify(q[k]) === JSON.stringify(a.before[k])); }
+
+  /** A change the review made by itself: what it changed, with Undo while its fields still hold what it wrote (an edit
+   *  like any other, until saved); changed since, or already undone: the original question. */
+  appliedPop(anchor, q, a) {
+    const keys = Object.keys(a.fields), still = keys.every((k) => JSON.stringify(q[k]) === JSON.stringify(a.fields[k]));
+    const orig = this.rv()?.result.originals?.[q.id];
+    popover(anchor, h("div.col.appliedpop", still
+      ? [keys.map((k) => h("div.diff", h("span.label", FIELD_LABEL[k] || k), this.diffPair(k, a.before[k], a.fields[k], a.before.kind || q.kind, q.kind))),
+        this.editable && !q._locked ? h("div.row", h("span.grow"), btn("btn sm", "rotate-left", "Undo", null, () => {
+          closePop(); this.noteChange(true);
+          Object.assign(q, structuredClone(a.before));
+          this.changed(true); this.drawCard();
+        })) : null]
+      : orig ? [h("span.label", "Original question"), h("div.preview", { html: previewHTML({ ...q, ...orig }) })] : h("span.soft", "–")));
+  }
+
+  /** What the review said it can't fix about a question (not ignored, and not emptied since): {level, reasons}. */
+  flagOf(q) {
+    const f = this.advice ? this.rv()?.result.flags?.[q.id] : null;
+    return f && !f.ignored && hasContent(q) ? f : null;
+  }
+
+  flagBox(q) {
+    const f = this.flagOf(q);
+    if (!f) return null;
+    const major = f.level === "major", last = this.qs[this.qs.length - 1] === q, heap = !!this.p.kind;
+    return h("div.suggestion.flag" + (major ? ".major" : ".minor"),
+      h("div.row", h("span.pill.sm." + (major ? "bad" : "warn"), icon(major ? "ban" : "hand"), " ", major ? "Major Issues" : "Minor Issues"), h("span.grow"),
+        !this.editable || q._locked ? null : [
+          last || heap ? null : btn("btn icon sm", "arrow-down", null, "Move to end", () => {
+            this.noteChange(true);
+            this.qs = [...this.qs.filter((x) => x !== q), q];
+            this.changed(true); this.drawCard();
+          }),
+          btn("btn icon sm", "trash", null, "Delete question", () => { this.sel.clear(); this.cur = q.id; return this.deleteSelected(); }),
+          btn("btn icon sm", "arrows-rotate", null, "Clear question", () => this.resetQuestion(q)),
+          typeof this.p.review.id === "number" ? btn("btn icon sm", "xmark", null, "Ignore feedback", () => this.ignoreFlag(q)) : null]),
+      f.reasons.map((t) => h("div", { html: renderText(t) })));
+  }
+
+  async ignoreFlag(q, ignore = true) {
+    try {
+      const r = await api.post(`/api/reviews/${this.p.review.id}/flags/${q.id}`, { ignore });
+      this.p.review.result = r.result;
+      q.check = (await api.get(`/api/packets/${this.p.id}`)).questions.find((x) => x.id === q.id)?.check || null;
+      if (ignore) this.pushServerStep(() => this.ignoreFlag(q, false));
+    } catch (e) { fail(e); }
+    this.drawReview(); this.drawRail(); this.drawCard();
+  }
+
+  /** A field before and after, side by side: a small change word by word, a long rewrite whole, a list item by item (a
+   *  multiple choice question's choices as W to Z). */
+  diffPair(k, a, b, kindA, kindB) {
+    const num = (i, kind) => (k === "options" ? (kind === "MC" ? `<b>${LETTERS[i]})</b> ` : `<b>${i + 1})</b> `) : "");
+    const show = (v, kind) => {
+      if (Array.isArray(v) && k === "parts") return h("div.col", v.map((p) => h("div", { html: `<b>${p.label})</b> ` + renderText(p.stem) + (p.answer ? ` → ${renderText(p.answer)}` : "") })));
+      if (Array.isArray(v)) return h("div", v.length ? v.map((x, i) => h("div", { html: num(i, kind) + renderText(x) })) : "–");
+      return h("div", { html: renderText(String(v ?? "")) || "–" });
+    };
+    if (typeof a === "string" && typeof b === "string") {
+      const w = wordDiff(a, b, renderText);
+      if (w) return [h("div.before.words", { html: w[0] }), h("div.after.words", { html: w[1] })];
+    }
+    if (Array.isArray(a) && Array.isArray(b) && k !== "parts") {
+      const n = Math.max(a.length, b.length);
+      const rows = [...Array(n).keys()].map((i) => {
+        const x = a[i] == null ? null : String(a[i]), y = b[i] == null ? null : String(b[i]);
+        if (x === y) return [renderText(x), renderText(y)];
+        return (x != null && y != null && wordDiff(x, y, renderText)) || [x == null ? "" : `<del>${renderText(x)}</del>`, y == null ? "" : `<ins>${renderText(y)}</ins>`];
+      });
+      return [h("div.before.words", rows.map((r, i) => (a[i] == null ? null : h("div", { html: num(i, kindA) + r[0] })))),
+        h("div.after.words", rows.map((r, i) => (b[i] == null ? null : h("div", { html: num(i, kindB) + r[1] }))))];
+    }
+    return [h("div.before", show(a, kindA)), h("div.after", show(b, kindB))];
   }
 
   /** One suggestion of the packet review, compared with the question as it is now: fields already changed to what it
@@ -2394,36 +2497,19 @@ export class Editor {
     const same = (a, b) => JSON.stringify(a ?? "") === JSON.stringify(b ?? "");
     const keys = Object.keys(sg.fields).filter((k) => !same(cur(k), sg.fields[k]));
     if (!keys.length) return null;
-    const show = (k, v) => {
-      if (Array.isArray(v) && k === "parts") return h("div.col", v.map((p) => h("div", { html: `<b>${p.label})</b> ` + renderText(p.stem) + (p.answer ? ` → ${renderText(p.answer)}` : "") })));
-      if (Array.isArray(v)) return h("div", v.length ? v.map((x, i) => h("div", { html: (k === "options" ? `<b>${i + 1}.</b> ` : "") + renderText(x) })) : "–");
-      return h("div", { html: renderText(String(v ?? "")) || "–" });
-    };
     const key = [...sg.kinds].sort().join(",");
     const like = this.rv().result.suggestions.filter((x) => x.status === "pending" && [...x.kinds].sort().join(",") === key).length;
-    // a small change shows word by word; a long rewrite shows whole; a list shows item by item (a changed item whole)
-    const pair = (k) => {
-      const a = cur(k), b = sg.fields[k];
-      if (typeof a === "string" && typeof b === "string") {
-        const w = wordDiff(a, b, renderText);
-        if (w) return [h("div.before.words", { html: w[0] }), h("div.after.words", { html: w[1] })];
-      }
-      if (Array.isArray(a) && Array.isArray(b) && k !== "parts") {
-        const n = Math.max(a.length, b.length), num = (i) => (k === "options" ? `<b>${i + 1}.</b> ` : "");
-        const rows = [...Array(n).keys()].map((i) => {
-          const x = a[i] == null ? null : String(a[i]), y = b[i] == null ? null : String(b[i]);
-          if (x === y) return [renderText(x), renderText(y)];
-          return (x != null && y != null && wordDiff(x, y, renderText)) || [x == null ? "" : `<del>${renderText(x)}</del>`, y == null ? "" : `<ins>${renderText(y)}</ins>`];
-        });
-        return [h("div.before.words", rows.map((r, i) => (a[i] == null ? null : h("div", { html: num(i) + r[0] })))),
-          h("div.after.words", rows.map((r, i) => (b[i] == null ? null : h("div", { html: num(i) + r[1] }))))];
-      }
-      return [h("div.before", show(k, a)), h("div.after", show(k, b))];
-    };
-    // several rows: each can be accepted on its own (the others stay); ✓ at the top takes them all
-    const rows = keys.map((k) => h("div.diff" + (this.editable && keys.length > 1 ? ".rowpick" : ""),
-      h("span.label", FIELD_LABEL[k] || k), ...pair(k),
-      this.editable && keys.length > 1 ? btn("btn icon sm rowok", "check", null, "Accept", () => this.decide(sg, true, [k], true)) : null));
+    const kindNow = q?.kind, kindNew = sg.fields.kind || kindNow;
+    const row = (k, ...more) => h("div.diff" + (more.length ? ".rowpick" : ""), h("span.label", FIELD_LABEL[k] || k), ...this.diffPair(k, cur(k), sg.fields[k], kindNow, kindNew), ...more);
+    // several rows: each can be accepted on its own (the others stay); ✓ at the top takes them all.  Choices and the
+    // answer that goes with them are one row: both or neither
+    const linked = ["kind", "options", "answer", "answer_text"].filter((k) => keys.includes(k));
+    const bound = linked.includes("options") && linked.includes("answer") ? linked : [];
+    const groups = [...(bound.length ? [bound] : []), ...keys.filter((k) => !bound.includes(k)).map((k) => [k])];
+    const each = this.editable && groups.length > 1;
+    const ok = (ks) => btn("btn icon sm rowok", "check", null, "Accept", () => this.decide(sg, true, ks, true));
+    const rows = groups.map((g) => (g.length === 1 ? row(g[0], ...(each ? [ok(g)] : []))
+      : h("div.diffs" + (each ? ".pick" : ""), h("div.col", g.map((k) => row(k))), each ? ok(g) : null)));
     // as text, for pasting anywhere: the reason, then each field's new value
     const asText = () => [sg.reason || "", ...keys.map((k) => `${(FIELD_LABEL[k] || k).toUpperCase()}: ${Array.isArray(sg.fields[k]) ? sg.fields[k].map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join("; ") : sg.fields[k]}`)].filter(Boolean).join("\n");
     return h("div.suggestion",
@@ -2442,13 +2528,16 @@ export class Editor {
     const q = it.qid ? this.qs.find((x) => x.id === it.qid) : null;
     if ((q && this.isDirty(q)) || (!it.qid && accept && this.dirty())) { toast("Save first", "warn"); return; }
     if (accept && keys && !keys.length) { this.decide(it, false); return; }
+    const rid = this.p.review.id;
     try {
+      this.noteChange();
       const body = { accept };
       if (accept && q) { body.fields = keys || Object.keys(it.fields); body.seen = Object.fromEntries(body.fields.map((k) => [k, q[k]])); body.keep_rest = keepRest; }
       const r = await api.post(`/api/reviews/${this.p.review.id}/suggestions/${it.id}`, body);
       this.p.review.result = r.result;
       if (accept && it.qid) await this.refetch([it.qid]);
       else if (accept) { await this.load(); return; }
+      if (q) this.undecideStep(rid, [it]);
     } catch (e) {
       if (e.code === "stale" && q) await this.refetch([q.id]);
       fail(e);
@@ -2457,18 +2546,36 @@ export class Editor {
     if (this.walk) this.nextPending(true);   // stays on this question while it has suggestions left
   }
 
+  /** After suggestions were decided: Ctrl+Z takes it back on the server (the question and the suggestion as before). */
+  undecideStep(rid, its) {
+    this.lastState = this.undoState();   // what accepting changed isn't a step of its own
+    const step = { server: async () => {
+      if (its.some((it) => { const q = this.qs.find((x) => x.id === it.qid); return q && this.isDirty(q); })) { this.hist.push(step); toast("Save first", "warn"); return; }
+      for (const it of [...its].reverse()) this.p.review.result = (await api.post(`/api/reviews/${rid}/suggestions/${it.id}/undo`)).result;
+      await this.refetch(its.map((x) => x.qid));
+      this.lastState = this.undoState();
+      if (this.qs.some((x) => x.id === its[0].qid)) this.cur = its[0].qid;
+      this.topbarRefresh(); this.drawReview(); this.drawRail(); this.drawCard();
+    } };
+    (this.hist ||= []).push(step);
+    this.redo = [];
+  }
+
   /** Accept every pending suggestion of the same kinds as this one (say, all the subcategory changes). */
   async acceptLike(sg) {
     const key = [...sg.kinds].sort().join(",");
     const like = this.rv().result.suggestions.filter((x) => x.status === "pending" && [...x.kinds].sort().join(",") === key);
     if (like.some((x) => { const q = this.qs.find((y) => y.id === x.qid); return q && this.isDirty(q); })) { toast("Save first", "warn"); return; }
     let res = null;
+    const rid = this.p.review.id, took = [];
+    this.noteChange();
     for (const it of like) {
-      try { res = (await api.post(`/api/reviews/${this.p.review.id}/suggestions/${it.id}`, { accept: true })).result; }
+      try { res = (await api.post(`/api/reviews/${rid}/suggestions/${it.id}`, { accept: true })).result; took.push(it); }
       catch (e) { if (e.code !== "stale" && e.code !== "gone") { fail(e); break; } }
     }
     if (res) this.p.review.result = res;
     await this.refetch(like.map((x) => x.qid));
+    if (took.length) this.undecideStep(rid, took);
     this.topbarRefresh(); this.drawReview(); this.drawRail(); this.drawCard();
     if (this.walk) this.nextPending(true);
   }
@@ -2753,7 +2860,7 @@ export class Editor {
       // an official packet always goes to every school's captains
       off ? h("div.row", h("span.pill.official", icon("award"), this.p.official_number ? `#${this.p.official_number}` : ""), h("span.pill", { title: "Publishing to captains only" }, icon("star"), "Captains"))
         : seg([{ value: "everyone", icon: "globe", label: "Everyone" }, { value: "captains", icon: "star", label: "Captains" },
-          { value: "chosen", icon: "user-check", label: "Chosen" }], audience, (v) => { audience = v; box.hidden = v !== "chosen"; }),
+          { value: "chosen", icon: "user-check", label: "Chosen" }], audience, (v) => { audience = v; box.hidden = v !== "chosen"; }, "wraps"),
       h("div", { style: { marginTop: "10px" } }, box),
       this.p.published_at ? null : problems,
       pdfBox,
@@ -2825,6 +2932,14 @@ export class Editor {
   onKey(e) {
     if (!document.body.contains(this.panel)) return;
     const typing = e.target.closest?.("input, textarea, select, [contenteditable]");
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && ["f", "g"].includes(e.key.toLowerCase()) && !this.demo) {
+      // Ctrl+F (or G): the filter, which searches the whole packet; pressed again there, or if so chosen, the browser's own
+      const open = [...document.querySelectorAll("dialog[open]")].pop();
+      if (open?.classList.contains("filterdlg")) { open.close(); return; }
+      if (open || state.me.prefs?.find === "browser" || this.browserFind) { this.browserFind = false; return; }
+      e.preventDefault(); this.filterDialog(true);
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); this.save(); }
     // Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z): this page's own history of the packet (not inside a window)
     else if ((e.ctrlKey || e.metaKey) && ["z", "y"].includes(e.key.toLowerCase()) && !document.querySelector("dialog[open]") && this.editable) {
@@ -2966,25 +3081,34 @@ export function catLetter(subject) {
 }
 
 /** Word-level diff of two texts as [before html, after html] with the changed words marked, or null when most of the
- *  text changed (then the whole old and new texts read better).  Math ($...$) counts as one word, so `render`
- *  (renderText) can typeset each piece. */
+ *  text changed (then the whole old and new texts read better), unless text was only added or only taken out.  Math
+ *  ($...$) counts as one word and punctuation stands alone ("Io?" -> "Io (read: eye-oh)?" adds just the guide); a run of
+ *  words is typeset together by `render` (renderText). */
 export function wordDiff(a, b, render = esc) {
-  const split = (t) => t.split(/(\$(?:\\.|[^$\\])*\$|\s+)/).filter((x) => x !== "");
+  const split = (t) => t.match(/\\.|\$(?:\\.|[^$\\])*\$|\s+|[\p{L}\p{N}\p{M}]+(?:['\u2019]\p{L}+)*|[^]/gu) || [];
+  const isWord = (t) => /[\p{L}\p{N}$]/u.test(t);
   const A = split(a), B = split(b);
   const n = A.length, m = B.length;
-  if (n * m > 250000) return null;
+  if (n * m > 1000000) return null;
   const L = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
   for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = A[i] === B[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
-  let i = 0, j = 0, same = 0;
+  let i = 0, j = 0, same = 0, gone = 0, added = 0;
   const x = [], y = [];
-  const out = (t, tag) => (t.trim() ? `<${tag}>${render(t)}</${tag}>` : esc(t));
+  const put = (list, t, tag) => { const last = list[list.length - 1]; if (last && last[1] === tag) last[0] += t; else list.push([t, tag]); };
+  const del = (t) => { put(x, t, "del"); if (t.trim()) gone++; }, ins = (t) => { put(y, t, "ins"); if (t.trim()) added++; };
   while (i < n && j < m) {
-    if (A[i] === B[j]) { x.push(render(A[i])); y.push(render(B[j])); if (A[i].trim()) same++; i++; j++; }
-    else if (L[i + 1][j] >= L[i][j + 1]) { x.push(out(A[i], "del")); i++; }
-    else { y.push(out(B[j], "ins")); j++; }
+    if (A[i] === B[j]) { put(x, A[i], ""); put(y, B[j], ""); if (isWord(A[i])) same++; i++; j++; }
+    else if (L[i + 1][j] >= L[i][j + 1]) del(A[i++]);
+    else ins(B[j++]);
   }
-  for (; i < n; i++) x.push(out(A[i], "del"));
-  for (; j < m; j++) y.push(out(B[j], "ins"));
-  const words = Math.max(A.filter((t) => t.trim()).length, B.filter((t) => t.trim()).length);
-  return words && same / words >= 0.5 ? [x.join(""), y.join("")] : null;
+  while (i < n) del(A[i++]);
+  while (j < m) ins(B[j++]);
+  const words = Math.max(A.filter(isWord).length, B.filter(isWord).length);
+  if (!same || ((gone && added) && same / words < 0.5)) return null;
+  const html = (list) => list.map(([t, tag]) => {
+    if (!tag || !t.trim()) return render(t);
+    const [, lead, mid, tail] = t.match(/^(\s*)([^]*?)(\s*)$/);
+    return `${esc(lead)}<${tag}>${render(mid)}</${tag}>${esc(tail)}`;
+  }).join("");
+  return [html(x), html(y)];
 }

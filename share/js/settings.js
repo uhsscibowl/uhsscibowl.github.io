@@ -171,7 +171,7 @@ export async function settingsScreen(panel) {
     h("section.section.wide", h("h3", icon("file-pdf"), "Customizations", h("span.row.grow", pick, h("span.grow"), reset)), body),
     h("section.section", h("h3", icon("pen"), "Editor"), h("div.row", toggle("Lint", "spell-check", prefs.lint !== false, (v) => { prefs.lint = v; save(); }, "Detect style/formatting errors"),
       toggle("Replace blanks", "arrow-right-to-bracket", prefs.move_blanks !== false, (v) => { prefs.move_blanks = v; save(); split.hidden = !v; }, "Replace blanks when importing/moving questions"),
-      split)),
+      split, toggle("Ctrl+F", "filter", prefs.find !== "browser", (v) => { prefs.find = v ? "filter" : "browser"; save(); }, "Ctrl+F opens filter menu"))),
     h("section.section", h("h3", icon("graduation-cap"), "Grade"), h("div.row", myGrade(me))),
     // Discord: your name there once you've verified in the server (not typed here); else the invite
     h("section.section", h("h3", icon("discord"), "Discord"),

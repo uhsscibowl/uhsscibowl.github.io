@@ -118,9 +118,10 @@ function handle(method, path, body) {
       ? { school: { id: UNI, name: "University" }, people: [{ id: TIM, username: "ctimothy", role: "captain", grade: "12", discord: "timothyc.", school_id: UNI, initials: "TC", discord_linked: true }], deleted: [] }
       : { school: { id: WAY, name: "Wayzata" }, people: [{ id: YRC, username: "yrc", role: "student", grade: "11", school_id: WAY, initials: "YC" }] };
   }
-  const dec = p.match(/^\/api\/reviews\/990201\/suggestions\/(\d+)$/);
+  const dec = p.match(/^\/api\/reviews\/990201\/suggestions\/(\d+)(\/undo)?$/);
   if (method === "POST" && dec && review) {
     const it = [...review.result.suggestions, ...review.result.packet].find((x) => String(x.id) === dec[1]);
+    if (dec[2]) { it.status = "pending"; return { result: review.result }; }
     if (it) it.status = body?.accept ? "accepted" : "rejected";
     return { result: review.result };
   }

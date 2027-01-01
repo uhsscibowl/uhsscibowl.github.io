@@ -25,6 +25,8 @@ PURPLE, GREEN = 0x674EA7, 0x2E7D4F
 VIEW, SEND, HISTORY = 1 << 10, 1 << 11, 1 << 16
 CHANGE_NICK = 1 << 26
 EPHEMERAL = 64
+SILENT = 1 << 12   # like "@silent": no notification
+ADMINISTRATOR, MANAGE_CHANNELS = 1 << 3, 1 << 4
 GRADES = ["6", "7", "8", "9", "10", "11", "12", "unc"]
 NO_PINGS = {"parse": []}
 
@@ -103,12 +105,41 @@ def ensure_role(db, c, key, name, mentionable=False, color=0):
     """A role the bot manages (school, school captains, grade, verified, captain, subject), made the first time it is
     needed.  Only school captains roles are mentionable by anyone (power and above can mention any role)."""
     roles = c.setdefault("roles", {})
-    if roles.get(key):
+    if roles.get(key) and role_exists(c["guild"], roles[key]):
         return roles[key]
     r = rest("POST", f"/guilds/{c['guild']}/roles", {"name": name.lower(), "mentionable": mentionable, "hoist": False, "color": color}, "Roundshare role")
     roles[key] = r["id"]
     save_cfg(db, c)
     return r["id"]
+
+
+_ROLES = {"at": 0.0, "ids": set()}
+
+
+def role_exists(guild, rid):
+    """Whether a role is still there (someone may have deleted it by hand); the server's list is kept for 10 minutes."""
+    if rid in _ROLES["ids"] and time.time() - _ROLES["at"] < 600:
+        return True
+    got = rest("GET", f"/guilds/{guild}/roles")
+    if not isinstance(got, list):
+        return True
+    _ROLES.update(at=time.time(), ids={r["id"] for r in got})
+    return rid in _ROLES["ids"]
+
+
+CATEGORIES = {"packets": "PACKETS", "voice": "VOICE", "schools": "SCHOOLS", "subjects": "SUBJECTS"}
+
+
+def category(db, c, key):
+    """The category for a kind of channel, by its ID (so it can be renamed and moved); made again if it was deleted."""
+    cats = c.setdefault("categories", {})
+    if cats.get(key) and rest("GET", f"/channels/{cats[key]}", ok404=True):
+        return cats[key]
+    got = rest("GET", f"/guilds/{c['guild']}/channels")
+    same = next((x for x in got if x["type"] == 4 and x["name"].upper() == CATEGORIES[key]), None) if isinstance(got, list) else None
+    cats[key] = (same or rest("POST", f"/guilds/{c['guild']}/channels", {"name": CATEGORIES[key], "type": 4}, "Roundshare category"))["id"]
+    save_cfg(db, c)
+    return cats[key]
 
 
 def person_row(db, pid):
@@ -166,6 +197,28 @@ def school_role(db, school_id, name):
     if c.get("guild"):
         ensure_role(db, c, f"school:{school_id}", name)
         ensure_role(db, c, f"capt:{school_id}", f"{name} captains", mentionable=True)
+        school_channel(db, school_id, name)
+
+
+def school_channel(db, school_id, name):
+    """A school's own channel in SCHOOLS, seen only by its members (and the admin); made once, with the school."""
+    from .util import slugify
+    c = cfg(db)
+    have = (c.get("school_channels") or {}).get(str(school_id))
+    if have and rest("GET", f"/channels/{have}", ok404=True):
+        return have
+    parent = category(db, c, "schools")
+    ch = rest("POST", f"/guilds/{c['guild']}/channels", {"name": slugify(name, 90), "type": 0, "parent_id": parent,
+                                                         "permission_overwrites": school_access(db, c, school_id, name)}, "School channel")
+    c.setdefault("school_channels", {})[str(school_id)] = ch["id"]
+    save_cfg(db, c)
+    return ch["id"]
+
+
+def school_access(db, c, school_id, name):
+    see = str(VIEW | SEND | HISTORY)
+    return [{"id": c["guild"], "type": 0, "deny": str(VIEW)}, {"id": os.environ["DISCORD_APP_ID"], "type": 1, "allow": see},
+            {"id": ensure_role(db, c, f"school:{school_id}", name), "type": 0, "allow": see}]
 
 
 # ------------------------------------------------------------------ interactions
@@ -237,6 +290,8 @@ def handle(db, it, ip=None):
             return scrim_cmd(db, it, uid, data)
         if name == "discuss":
             return discuss_cmd(db, it, uid, data)
+        if name == "destroy":
+            return destroy_cmd(db, it, uid, data)
         if name == "token":
             me = db.one("SELECT id FROM people WHERE discord_id = ? AND deleted_at IS NULL", uid)
             if not me:
@@ -276,6 +331,11 @@ def handle(db, it, ip=None):
             return reply(text("token_new", code=auth.issue_code(db, int(pid))), update=True, components=[])
         if cid == "tkno":
             return reply(text("token_cancel"), update=True, components=[])
+        if cid == "destroy_cancel":
+            if not has_power(it, cfg(db)):
+                return reply(text("power_only"))
+            db.run("DELETE FROM channel_ends WHERE channel_id = ?", it.get("channel_id"))
+            return reply(text("destroy_cancelled"), update=True, components=[])
         if cid.startswith("sj:"):
             return scrim_join(db, uid, int(cid[3:]))
         if cid.startswith("role:"):
@@ -581,8 +641,7 @@ def open_scrim(db, sid):
     over += [{"id": x, "type": 0, "allow": SCRIM_ALLOW} for x in json.loads(r["roles"])]
     over += [{"id": x, "type": 1, "allow": SCRIM_ALLOW} for x in json.loads(r["users"])]
     body = {"name": f"scrim-{sid}", "type": 2, "permission_overwrites": over}
-    if (c.get("categories") or {}).get("voice"):
-        body["parent_id"] = c["categories"]["voice"]
+    body["parent_id"] = category(db, c, "voice")
     ch = rest("POST", f"/guilds/{c['guild']}/channels", body, "Scrim")
     db.run("UPDATE scrims SET channel_id = ? WHERE id = ?", ch["id"], sid)
     when = datetime.fromisoformat(r["opens_at"].replace("Z", "+00:00"))
@@ -615,6 +674,56 @@ def scrim_tick(db):
             print("scrim", r["id"], e.detail)
 
 
+# ------------------------------------------------------------------ /destroy
+def has_power(it, c):
+    """The power or admin role, or the server's Administrator permission."""
+    m = it.get("member") or {}
+    roles = c.get("roles") or {}
+    return bool({roles.get("power"), roles.get("admin")} & set(m.get("roles") or [])) or bool(int(m.get("permissions") or 0) & ADMINISTRATOR)
+
+
+def parse_end(v, now=None):
+    """When a channel ends: a time as in /scrim, or how long from now ("30m", "2h", "3d"); rounded up to a ten-minute
+    mark, when the cron runs."""
+    now = now or datetime.now(timezone.utc)
+    m = re.fullmatch(r"(?:in\s+)?(\d{1,4})\s*(m|min|mins|minutes?|h|hr|hrs|hours?|d|days?)", str(v).strip().lower())
+    when = now + timedelta(**{{"m": "minutes", "h": "hours", "d": "days"}[m.group(2)[0]]: int(m.group(1))}) if m else parse_when(v)
+    if when <= now or when > now + timedelta(days=366):
+        raise ValueError(v)
+    return datetime.fromtimestamp(-(-when.timestamp() // 600) * 600, timezone.utc)
+
+
+def destroy_cmd(db, it, uid, data):
+    """/destroy time (power only): this channel is deleted then; the reply everyone sees says so, with a Cancel button."""
+    c = cfg(db)
+    if not has_power(it, c):
+        return reply(text("power_only"))
+    ch = str(it.get("channel_id") or "")
+    if ch in {str(x) for x in (c.get("channels") or {}).values()}:   # #verify, #roundshare, ...: the bot needs them
+        return reply(text("destroy_needed"))
+    have = db.one("SELECT ends_at FROM channel_ends WHERE channel_id = ?", ch)
+    if have:
+        return reply(text("destroy_already", when=ts(datetime.fromisoformat(have["ends_at"].replace("Z", "+00:00")), "F")))
+    try:
+        when = parse_end(next((o.get("value") for o in data.get("options") or [] if o["name"] == "time"), ""))
+    except (ValueError, OverflowError):
+        return reply(text("bad_end"))
+    db.run("INSERT INTO channel_ends (channel_id, ends_at, set_by) VALUES (?, ?, ?)", ch, iso(when), uid)
+    return reply(text("destroy_set", when=ts(when, "F"), left=ts(when, "R")), ephemeral=False,
+                 components=[row(button(text("destroy_cancel"), "destroy_cancel", 4))])
+
+
+def destroy_tick(db):
+    for r in db.all("SELECT channel_id FROM channel_ends WHERE ends_at <= ?", iso()):
+        try:
+            rest("DELETE", f"/channels/{r['channel_id']}", reason="/destroy", ok404=True)
+        except ApiError as e:
+            print("destroy", r["channel_id"], e.detail)
+            continue
+        db.many([("DELETE FROM channel_ends WHERE channel_id = ?", (r["channel_id"],)),
+                 ("DELETE FROM packet_channels WHERE channel_id = ?", (r["channel_id"],))])
+
+
 # ------------------------------------------------------------------ the admin role
 def set_admin(db, pid):
     """The admin dashboard's admin: the only member with the server's "admin" role."""
@@ -638,6 +747,11 @@ def packet_link(pid):
 def packet_title(p):
     """The packet's name, with its school after names that don't say it."""
     return p["name"] if p["school_name"].lower() in p["name"].lower() else f"{p['name']} ({p['school_name']})"
+
+
+def packet_topic(p):
+    """The channel's description (Discord links only plain addresses there, no masked links)."""
+    return f"{packet_title(p)} · {packet_link(p['id'])}"[:1024]
 
 
 def welcome_card(p):
@@ -674,13 +788,12 @@ def discuss(db, p, me):
         cid = None
     if not cid:
         g = c["guild"]
-        body = {"name": packet_slug(p)[:95], "type": 0, "permission_overwrites": discussion_access(db, c, p, me.p["discord_id"])}
-        if (c.get("categories") or {}).get("packets"):
-            body["parent_id"] = c["categories"]["packets"]
+        body = {"name": packet_slug(p)[:95], "type": 0, "permission_overwrites": discussion_access(db, c, p, me.p["discord_id"]),
+                "topic": packet_topic(p), "parent_id": category(db, c, "packets")}
         ch = rest("POST", f"/guilds/{g}/channels", body, "Packet discussion")
         cid = ch["id"]
         db.run("INSERT OR REPLACE INTO packet_channels (packet_id, channel_id, created_at) VALUES (?, ?, ?)", p["id"], cid, iso())
-        rest("POST", f"/channels/{cid}/messages", {"embeds": [welcome_card(p)], "allowed_mentions": NO_PINGS})
+        rest("POST", f"/channels/{cid}/messages", {"embeds": [welcome_card(p)], "allowed_mentions": NO_PINGS, "flags": SILENT})
     else:
         rest("PUT", f"/channels/{cid}/permissions/{me.p['discord_id']}", {"type": 1, "allow": str(VIEW | SEND | HISTORY)}, "Joined discussion")
     cat = None
@@ -898,10 +1011,10 @@ def evening(db, today=None):
     done = []
     nxt = official.next_date(db, today)
     if official.valid(db, today - timedelta(days=1)) and not (c.get("summaries") or {}).get(nxt.isoformat()):
-        post_summary(db, nxt.isoformat())
+        _quiet(post_summary, db, nxt.isoformat())   # a deleted #roundshare must not stop the rest
         done.append("tracker")
     if (nxt - today).days == 2:
-        post_ping(db, nxt.isoformat())
+        _quiet(post_ping, db, nxt.isoformat())
         done.append("ping")
     c = cfg(db)
     for date_ in [x for x in (c.get("pings") or {}) if x < today.isoformat()]:   # past due: the reminder stays as it was
@@ -998,6 +1111,8 @@ COMMANDS = [
         {"type": 5, "name": "give_access", "description": "Captains can also give view access to the published packet"}]},
     {"name": "discuss", "description": "Open a published packet's discussion channel", "options": [
         {"type": 3, "name": "packet", "description": "Which packet", "required": True, "autocomplete": True}]},
+    {"name": "destroy", "description": "Delete this channel at a set time (power only)", "default_member_permissions": str(MANAGE_CHANNELS), "options": [
+        {"type": 3, "name": "time", "description": "e.g., 7pm, 1/5 7:30pm (Pacific), 30m, or 2h (rounded up to ten minutes)", "required": True}]},
     {"name": "token", "description": "Your website login token", "options": [
         {"type": 1, "name": "reset", "description": "Get a new login token (the old one stops working)"}]},
 ]

@@ -195,6 +195,53 @@ def test_review_applies_and_suggests(db, monkeypatch):
         ai.decide_suggestion(db, db.one("SELECT * FROM packet_reviews WHERE id = ?", rid), res["suggestions"][0]["id"], True, 1)
 
 
+def test_review_permissions_and_flags(db, monkeypatch):
+    """A subcategory change never carries a category change along; the reason doesn't mention what is its own change; choices
+    and answer go together; what the AI can't fix is a major error on its question."""
+    db.run("UPDATE questions SET subject = 'Chemistry' WHERE id = 'q1aaaaaa'")
+    add_q(db, "q2bbbbbb", 2048, "BONUS", "MC", "Which is largest?", "W", '["One", "Two", "Three", "Four"]')
+    add_q(db, "q3cccccc", 3072, "TOSS-UP", "SA", "What is it?", "IT")
+    _, _, byref = ai.review_payload(db, db.one("SELECT * FROM packets WHERE id = 1"))
+    raw = {"changes": [
+        {"ref": "TU1", "kinds": ["subcategory"], "fields": {"subject": "Physics", "subcategory": "Mechanics"}, "reason": "r"},
+        {"ref": "TU1", "kinds": ["subcategory", "accept"], "fields": {"subcategory": "Thermochemistry", "accept": ["1.4"]},
+         "reason": "Set the missing subcategory to Thermochemistry and accept the exact decimal 1.4."},
+        {"ref": "B1", "kinds": ["choice_order"], "fields": {"options": ["Two", "One", "Three", "Four"], "answer": "X"}, "reason": "r"}],
+        "unusable": [{"ref": "TU2", "reason": "No fact is asked for."}],
+        "not_ready": [{"ref": "B1", "reason": "Its subcategory is missing."}],
+        "cannot": [{"ref": "TU2", "note": "TU2 is assigned to Energy despite being pure biology."}, {"ref": None, "note": "General."}],
+        "summary": "Several questions have missing subcategories. Two answers repeat."}
+    caps = {k: "suggest" for k in ai.prompts.CAP_KEYS}
+    caps.update(subject="off", subcategory="apply")
+    st = ai.prompts.clean_review_settings({"caps": caps})
+    pkt = db.one("SELECT * FROM packets WHERE id = 1")
+    res = ai.process_review(db, pkt, byref, raw, st, 1, "m", None)
+    q1 = db.one("SELECT * FROM questions WHERE id = 'q1aaaaaa'")
+    assert q1["subject"] == "Chemistry" and q1["subcategory"] == "Thermochemistry"
+    acc = next(s for s in res["suggestions"] if "accept" in s["fields"])
+    assert acc["reason"] == "Accept the exact decimal 1.4." and acc["kinds"] == ["accept"]
+    assert res["flags"] == {"q3cccccc": {"level": "major", "reasons": ["No fact is asked for."]}} and not res["not_ready"]
+    assert [x["note"] for x in res["cannot"]] == ["General."] and res["summary"] == "Two answers repeat." and not res["packet"]
+    assert db.one("SELECT check_verdict AS v FROM questions WHERE id = 'q3cccccc'")["v"] == "Major Issues"
+    # with the category allowed as a suggestion, it waits even when the subcategory is made at once
+    got = ai.review_change(byref["TU1"], raw["changes"][0], {**caps, "subject": "suggest"})
+    assert got == [({"subject": "Physics", "subcategory": "Mechanics"}, "suggest", ["subject", "subcategory"])]
+    rid = db.run("INSERT INTO packet_reviews (packet_id, requested_by, day, status, content_hash, created_at, result) VALUES (1, 1, 'd', 'done', 'h', 't', ?)",
+                 json.dumps({**res, "model": "m"})).rowid
+    rv = lambda: db.one("SELECT * FROM packet_reviews WHERE id = ?", rid)
+    order = next(s for s in res["suggestions"] if "options" in s["fields"])
+    ai.decide_suggestion(db, rv(), order["id"], True, 1, ["options"], None, True)
+    b1 = db.one("SELECT options, answer FROM questions WHERE id = 'q2bbbbbb'")
+    assert json.loads(b1["options"])[0] == "Two" and b1["answer"] == "X"   # both, though only the choices were sent
+    ai.undo_suggestion(db, rv(), order["id"], 1)
+    b1 = db.one("SELECT options, answer, check_verdict FROM questions WHERE id = 'q2bbbbbb'")
+    assert json.loads(b1["options"])[0] == "One" and b1["answer"] == "W" and not b1["check_verdict"]
+    ai.ignore_flag(db, rv(), "q3cccccc", True, 1)
+    assert not db.one("SELECT check_verdict AS v FROM questions WHERE id = 'q3cccccc'")["v"]
+    ai.ignore_flag(db, rv(), "q3cccccc", False, 1)
+    assert db.one("SELECT check_verdict AS v FROM questions WHERE id = 'q3cccccc'")["v"] == "Major Issues"
+
+
 def test_chunking():
     text = "\n".join(f"TOSS-UP\n{i}) Physics - Short Answer {'x' * 900}\nANSWER: 1" for i in range(40))
     chunks = ai.chunk_text(text, 4000)

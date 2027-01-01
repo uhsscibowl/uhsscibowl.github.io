@@ -123,6 +123,7 @@ You can turn lints off in Settings.
 **Nothing is saved until you press Save or `Ctrl+S`.** An amber dot in a question's circle means it has unsaved changes. <i class="fa-solid fa-rotate-left"></i> next to **Unsaved changes** lets you throw away the changes to one question, or all of them.
 
 * `Ctrl+Z` takes back the last change (typing, a click, a <i class="fa-solid fa-bolt"></i> fix, a sort, even closing an AI check), and `Ctrl+Y` puts it back.
+* `Ctrl+F` (or `Ctrl+G`) opens the packet's filter, which searches every question. Press it again for your browser's own search, or switch it off in **Settings**.
 * `Delete` deletes the selected questions (after asking).
 * Right-click a question in the list for its menu. If it's one of several selected questions, the menu works on all of them.
 * On a phone, press and hold a question in the list to select several, then tap more, or hold one to drag them.
@@ -172,7 +173,7 @@ The AI only checks finished questions, since it never writes anything for you: t
 
 **Move to**, in a question's menu (<i class="fa-solid fa-ellipsis"></i> or right-click), (also <i class="fa-solid fa-right-left"></i> under the list) puts the question, or all the selected ones, into this packet, another packet you can edit, its Dump, or a **New packet** you name right there: at the start, at the end, or with **Middle**, in any gap between two questions (click the line between them). A move within the packet counts as an unsaved change, like dragging; a move to another packet happens at once, so save first.
 
-**Move** under the list opens every other packet you can edit. Drag a saved question out of the list and drop it onto one to move it there; the list opens by itself once you drag out.
+**Move** under the list opens every other packet you can edit. Click one to move the open question there, or all the selected ones. You can also drag a saved question out of the list and drop it onto one; the list opens by itself once you drag out.
 
 <i class="fa-solid fa-box-archive"></i> under the list sends the selected questions to your school's **Dump** packet instead of deleting them. The Dump is a heap of questions in no particular order (toss-ups, then bonuses, by category) that you can move back into a packet any time. It can't be renamed, published or deleted.
 
@@ -307,9 +308,9 @@ When another school publishes one, click its mark on the Official tab to release
 * <i class="fa-solid fa-lightbulb"></i> it suggests the change and someone accepts or rejects it,
 * <i class="fa-solid fa-bolt"></i> it makes the change itself, without asking. **Download original** keeps the questions as they were.
 
-You can also give it your own instructions, like "make the physics bonuses harder" or "split this into two packets of ten rounds". Whatever it can't do, it says so.
+You can also give it your own instructions, like "make the physics bonuses harder" or "split this into two packets of ten rounds". Questions it can't fix are listed at the top of the packet, with what's wrong written under each one: move it to the end (<i class="fa-solid fa-arrow-down"></i>), delete it (<i class="fa-solid fa-trash"></i>), clear it (<i class="fa-solid fa-arrows-rotate"></i>), or ignore the feedback (<i class="fa-solid fa-xmark"></i>).
 
-While it runs, the panel shows how far through the packet it has got; if it fails, <i class="fa-solid fa-circle-info"></i> shows what happened (which AIs were busy, and an error code to send the admin). Suggestions appear on each question with the current and new text side by side. Anyone who can edit the packet can accept (<i class="fa-solid fa-check"></i>) or reject (<i class="fa-solid fa-xmark"></i>) them; to take only part of one (say, the answer but not the rewording), click the rows you don't want first. A suggestion you've already made by hand disappears when you save, and <i class="fa-solid fa-copy"></i> copies one as text. <i class="fa-solid fa-forward"></i> goes through all of them one after another: it jumps to the next question with a suggestion each time you accept or reject one. Try it on the sample review below. Each captain gets twenty reviews a day while the site is being tested (AI imports count too).
+While it runs, the panel shows how far through the packet it has got; if it fails, <i class="fa-solid fa-circle-info"></i> shows what happened (which AIs were busy, and an error code to send the admin). Suggestions appear on each question with the current and new text side by side. Anyone who can edit the packet can accept (<i class="fa-solid fa-check"></i>) or reject (<i class="fa-solid fa-xmark"></i>) them; to take only part of one (say, the answer but not the rewording), click the rows you don't want first. A suggestion you've already made by hand disappears when you save, and <i class="fa-solid fa-copy"></i> copies one as text. `Ctrl+Z` takes back an accept or a reject. What the AI changed by itself shows as a purple <i class="fa-solid fa-bolt"></i> pill under the question while you go through the suggestions: click it to see the change and undo it. <i class="fa-solid fa-forward"></i> goes through all of them one after another: it jumps to the next question with a suggestion each time you accept or reject one. Try it on the sample review below. Each captain gets twenty reviews a day while the site is being tested (AI imports count too).
 
 <div data-demo="editor" data-q="4" data-review="1"></div>
 
@@ -343,6 +344,7 @@ The site has a Discord server ([join here](https://discord.gg/aeyFYfXya2), or cl
 
 * **#roundshare**: for each roundshare, the list of schools and the official packets each has published (✅ links to them, ❌ for nothing yet), updated as schools publish; two days before it's due, the bot replies to it pinging the captains of every school still missing.
 * **Packet discussions**: <i class="fa-brands fa-discord"></i> on a published packet (its card, web version, editor, the Official tab, or "(discuss on Discord)" in its PDF) opens a channel about it, made the first time anyone asks. So does `/discuss` on Discord. The captains of the school that wrote it are in it from the start; anyone else who can see the packet joins by clicking, so nobody gets discussions they didn't ask for. A channel with no messages for a month is deleted a month after a warning, and all of them a month after the season ends.
+* **School channels**: every school has a private channel under **SCHOOLS**, which only its own people (and the admin) see.
 * **Subject roles**: the buttons in **#info** add or remove biology, chemistry, energy, ess, math and physics, each with its own channel.
 * **Commands**: `/stats` (the question-writing leaderboard for any dates, by people or schools, one category or school), `/scrim create` (a private voice channel for a scrim: pick schools and people in the popup, when it opens and how long it lasts, and whether anyone can join from its post in **#scrims**; `/scrim add` and `/scrim cancel` for one you're in), `/discuss` (open a packet's discussion channel), `/invite` (add someone to a packet's discussion channel) and `/token reset` (a new login token).
 

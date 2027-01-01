@@ -162,7 +162,8 @@ DEFAULT_SETTINGS = {
     "ai_order_visual": ["qwen/qwen3.8-27b", "gemma-4-31b-it", "gemma-4-26b-a4b-it"],
     # Classification and packet review also try their models in order (older settings hold one name).
     "ai_model_classify": ["gemini-decision-1", "gemini-decision-2"],
-    "ai_model_review": ["gemini-4-hydrogen", "gemini-helium"],
+    "ai_model_review": ["gemini-helium", "gemini-4-hydrogen"],   # Helium first (owner)
+    "ai_model_import": ["gemini-4-hydrogen", "gemini-helium"],   # the other way around, so imports leave Helium to reviews
     # voice mode: Gemini Live models (free tier with no daily cap), the first that mints a session
     "voice_models": ["gemini-4-live", "gemini-3.8-live"],
     # Allowances (free tiers, checked December 2026) and the fraction at which each guard trips.

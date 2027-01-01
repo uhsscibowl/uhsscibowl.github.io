@@ -141,7 +141,7 @@ def evening():
         print(discordbot.evening(get_db()))
 
 
-# Every 10 minutes: scrim voice channels open, get their reminder, and are deleted on time.
+# Every 10 minutes: scrim voice channels open, get their reminder, and are deleted on time; /destroy.
 @app.function(**COMMON, cpu=0.125, memory=256, timeout=300, schedule=modal.Cron("*/10 * * * *", timezone="America/Los_Angeles"))
 def ticks():
     boot()
@@ -151,6 +151,7 @@ def ticks():
         db = get_db()
         if db.one("SELECT 1 FROM scrims WHERE done = 0 LIMIT 1"):
             discordbot.scrim_tick(db)
+        discordbot.destroy_tick(db)
 
 
 # During the hours schools use the site (admin setting "warm_hours", Pacific time, e.g. "15-1"; empty turns it off),

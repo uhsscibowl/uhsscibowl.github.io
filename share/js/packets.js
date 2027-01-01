@@ -167,7 +167,7 @@ export async function packetsScreen(panel) {
     me.person.school_id ? { value: "own", icon: "school", label: me.person.school_name || "School", title: "Own school" } : null,
     { value: "shared", icon: "share-nodes", label: "Shared", title: "Edit access shared with you" },
     { value: "published", icon: "bullhorn", label: "Published" },
-  ].filter(Boolean), tab, (v) => { tab = v; filters.tag = null; draw(); });
+  ].filter(Boolean), tab, (v) => { tab = v; filters.tag = null; draw(); }, "iconic");   // on a phone only the chosen one has words
 
   const orderSeg = seg([{ value: "edited", icon: "clock-rotate-left", title: "Most recently edited" },
     { value: "mine", icon: "user-pen", title: "Most recently edited by you" },

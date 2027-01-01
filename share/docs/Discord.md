@@ -112,6 +112,27 @@ No published packet like that (or you can't see it).
 ## discuss_failed
 That didn't work. Try again in a minute.
 
+## destroy_set
+This channel will be deleted {when} ({left}).
+
+## destroy_cancel
+Cancel
+
+## destroy_cancelled
+Cancelled: this channel stays.
+
+## destroy_already
+This channel is already set to be deleted {when}. Cancel that first.
+
+## destroy_needed
+The bot needs this channel, so `/destroy` doesn't work here.
+
+## bad_end
+I couldn't read that time (or it has passed). Write it like 7pm, 1/5 7:30pm (Pacific), 30m, or 2h.
+
+## power_only
+Only **power** can do that.
+
 ## idle_warning
 No messages here for a month: this channel will be deleted {when} unless someone posts.
 
@@ -144,6 +165,7 @@ Something broke on the site: {what}
 - `/discuss` — open a packet's discussion channel
 - `/invite` — add someone to a packet discussion channel
 - `/token reset` — reset your login token
+- `/destroy` — delete a channel at a set time (**power** only)
 
 ## roles_message
 **Roles**

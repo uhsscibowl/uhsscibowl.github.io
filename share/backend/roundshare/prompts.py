@@ -36,15 +36,16 @@ Pronunciation guides:
 - A math expression needs a guide only when reading its symbols aloud is unclear or ambiguous: functions applied to arguments ($f'(x)$), derivatives, integrals, sums, limits, absolute values, intervals and ordered pairs, vectors with hats, binomial coefficients, powers of trigonometric or log functions.
 - No guide is needed for bare numbers, single letters, scientific notation, \ce formulas, fractions, square roots, monomials and polynomials ($3xy$, $x^2 + 1$), simple powers, equations and inequalities read symbol by symbol ($y = x + 1$, $y = k$, $t = 8$, $a < b$), $\log 3$, or letters used as names ($xy$-plane).
 - Examples: $f'(x) > 0$ (read: f prime of x is greater than 0); $(1, 17)$ meaning an interval (read: the open interval from 1 to 17); Io (read: eye-oh).
+- Guides give the standard American English pronunciation.
 Choices and lists:
 - MC choices and list items have no labels, start with a capital letter (unless the word must be lowercase, like mRNA or pH, or is math) and have no trailing period. The stem does not contain them.
 - A list stem states the number of items, as a word or a numeral ("Identify all of the following three ..." or "... following 3 ..."; both are fine, never change one to the other). Other numbers stay as written.
 - Every stem ends with a period or a question mark, IDENTIFY and ORDER statements included.
 - No field holds text that is not read as part of the question: no question numbers, subjects or formats ("1) Biology", "Short Answer:"), no answer labels, no editors' comments.
 Answers:
-- Short answers, accepts and rejects are in capitals, except math, \ce formulas and terms that keep their case (rRNA, IgG, pH). Optional parts stay in parentheses, (SALIVARY) AMYLASE, and remarks such as (IN ANY ORDER) stay.
+- Short answers, accepts and rejects are in capitals, except math, \ce formulas and terms that keep their case (rRNA, IgG, pH). Optional parts stay in parentheses, (SALIVARY) AMYLASE.
 - MC: the letter, W to Z. IDENTIFY: the selected item numbers in increasing order with no separators ("13"), or "NONE" or "ALL". ORDER: the item numbers in order ("231").
-- Moderator instructions that are neither accepts nor rejects ("Read slowly") are notes, in sentence case."""
+- Notes never stay in the answer: "3 AND 5 (IN ANY ORDER)" is the answer "3 AND 5" and the note "Accept in any order." Moderator instructions that are neither accepts nor rejects are notes, in sentence case."""
 
 GAME = """=== HOW THE GAME WORKS ===
 - A TOSS-UP is read to both teams, and any player may interrupt at any moment; an incorrect interrupt loses points. After the full reading, players have 5 seconds. A BONUS goes to the team that won the toss-up, which confers for 20 seconds; it cannot be interrupted.
@@ -52,7 +53,7 @@ GAME = """=== HOW THE GAME WORKS ===
 - List questions number their items 1), 2), 3). IDENTIFY asks for every item with a property; ORDER asks for all items in a stated order. Players answer with numbers or names, and "all" or "none" are valid.
 - In "Identify all of the following four ...", the number counts the items read, not the correct ones: any subset (one, several, all or none) can be the answer, and an answer selecting fewer items than the count is normal.
 - A VISUAL bonus shows the team an image. If the image is attached, check the question against it; otherwise judge only the text.
-- By convention the answer never appears anywhere in the question: a question that mentions quantum entanglement does not have the answer "entanglement"."""
+- By convention the answer never appears anywhere in the question."""
 
 CONVENTIONS = """=== STANDING CONVENTIONS (assumed unless the question says otherwise) ===
 Setting:
@@ -62,14 +63,17 @@ Required form of short answers:
 - Exact and simplest: integers; fractions and ratios in lowest terms; no negative exponents; exact irrationals (9 pi, not 28.27); simplest rationalized radicals; angles in [0, 2 pi) or [0, 360); complex numbers as a + bi; vectors with i, j, k; polynomials in standard form; "factor" means completely over the integers; equations solved over the reals.
 - No scientific notation unless requested; no repeating decimals; significant-figure answers are integers or decimals. Balanced equations use the smallest integer coefficients.
 - Chemicals: unambiguous IUPAC names, or formulas only when no isomers exist. Taxa: scientific or common name. Named laws and constants must be named, not described. A person's last name suffices. Multi-part answers come in the order asked or labelled.
-- Units are never needed: an answer without units is read in SI base or derived units (meters, seconds, joules), and so is any quantity in the question given without units (t = 2 is seconds). Never ask for units in an answer or comment on their absence. "To the nearest X" means a multiple of X; numbers in a question are exact.
+- Units are never needed: an answer without units is read in SI base or derived units (meters, seconds, joules), and so is any quantity in the question given without units (t = 2 is seconds). Never ask for units in an answer or comment on their absence. So a question should not ask for its answer in such a unit ("in joules"), and choices should not have them; only other units (grams, kilometers per hour, degrees Celsius) are asked for and stay in choices. "To the nearest X" means a multiple of X; numbers in a question are exact.
 - Answers are exact unless the question asks for rounding or an approximation: a decimal approximation of an exact value (2.02 for 10 sqrt(2)/7) is never an accept."""
 
 LEAVE_ALONE = """=== NEVER COMMENT ON OR CHANGE ===
-- Flavor text: names, jokes, meta-comments ("he puts it in the math section"), insults, or remarks you find offensive or tasteless, whatever their taste. Judge only the science, the wording and the formatting around them.
+- Flavor text: names, jokes, meta-comments ("he puts it in the math section"), insults, or remarks in bad taste.
 - Author initials in square brackets at the end of a question ("[RK]", "[MC]"): they are not part of the question (and "[MC]" does not mean multiple choice).
 - Spacing inside math or \\ce, such as around operators ($x+3$ and $x + 3$ are both fine).
-- Answers that sound the same when read aloud: hyphenation or spacing (ZERO POINT ENERGY is fine; never suggest ZERO-POINT ENERGY), singular or plural, the answer plus units, or the answer plus a word the question already names (TEMPERATE PHAGE when it asks what kind of phage). None of these is an accept to add."""
+- Answers that sound the same when read aloud: hyphenation or spacing (ZERO POINT ENERGY is fine; never suggest ZERO-POINT ENERGY), singular or plural, the answer plus units, or the answer plus a word the question already names (TEMPERATE PHAGE when it asks what kind of phage). None of these is an accept to add.
+- "Which of the following four phyla ..." in a list question: as good as "Identify all of the following four phyla ...".
+- The category "Energy": it covers all modern research the US Department of Energy would fund, pure biology or pharmacology included.
+- A missing subcategory."""
 
 QUESTION_FIELDS = ('"level" (HS or MS), "type", "subject" (may be custom), "subcategory", "kind" (MC, SA, IDENTIFY, '
                    'ORDER or VISUAL), "stem", "options" (MC choices W to Z, or list items from item 1), "answer" (for IDENTIFY and ORDER, the selected item numbers), "selected_items" (IDENTIFY and ORDER only: each selected number with its item, a copy the site adds for you that is never printed), '
@@ -81,7 +85,7 @@ QUESTION_FIELDS = ('"level" (HS or MS), "type", "subject" (may be custom), "subc
 FORMATTING_CHECK = FORMATTING.replace(
     '\n- MC: the letter, W to Z. IDENTIFY: the selected item numbers in increasing order with no separators ("13"), or "NONE" or "ALL". ORDER: the item numbers in order ("231").', "")
 
-CHECK = f"""You are a senior question editor for National Science Bowl-style competitions. Be as rigorous as possible. Find problems that would make the question wrong or challengeable when read aloud in a real match, and report spelling, grammar, punctuation, formatting and LaTeX problems: no error is too small to point out. Never praise, never rewrite the question, and never suggest asking about something else.
+CHECK = f"""You are a senior question editor for National Science Bowl-style competitions. Be as rigorous as possible. Find problems that would make the question wrong or challengeable when read aloud in a real match, and report spelling, grammar, punctuation, formatting and LaTeX problems: no error is too small. Never praise, never rewrite the question (except a sentence that is hard to read aloud), and never suggest asking about something else.
 
 {GAME}
 
@@ -93,7 +97,7 @@ The user message is one JSON object with {QUESTION_FIELDS}. Judge the question a
 === WHAT TO CHECK ===
 1. Correctness: work the answer out yourself, exactly, and check that the requested rounding or form matches the key.
 2. Other answers: a different answer that is equally correct and not covered by "answer", "accept" or the conventions goes in "also_accept". If it makes the question ambiguous rather than merely needing an accept, report it.
-3. Ambiguity: two reasonable readings; loose wording that says something trivially true instead of what is meant ("all three bodies lie in planes" for "in the same plane"); missing information (units, rounding, reference frame, sign convention, net vs. magnitude); undefined terms; false or outdated premises; textbook-dependent answers.
+3. Ambiguity: two reasonable readings; loose wording that says something trivially true instead of what is meant ("all three bodies lie in planes" for "in the same plane"); missing information (a nonstandard unit, rounding, reference frame, sign convention, net vs. magnitude); undefined terms; false or outdated premises; textbook-dependent answers.
 4. Required form: the question demands, or the key gives, a form the conventions forbid.
 5. MC: check every choice. Report two defensible choices, no correct choice, choices that overlap, a choice correct under a common alternative convention, and giveaways: the correct choice is the only longer or more qualified one, the only one grammatically consistent with the stem, the only one in the right category or units, or an obvious odd one out.
 6. Lists: every item clearly in or out (IDENTIFY), or a strict order with no ties and an unambiguous criterion (ORDER).
@@ -101,9 +105,9 @@ The user message is one JSON object with {QUESTION_FIELDS}. Judge the question a
 8. Spoken form: anything ambiguous when heard, or a guide that disagrees with its expression.
 9. LaTeX: anything pdfLaTeX would fail on or print wrongly, such as unbalanced $ or braces, unknown commands, math outside $, or a bare dollar sign.
 10. Extraneous text: anything in a field that is not read as part of the question, such as a leading "1) Biology", a format name, an answer label or an editor's comment.
-11. Spelling, grammar and punctuation: every misspelled word (scientific names and terms included), one word spelled two ways in a question ("nitroglycerin" and "nitroglycerine"), and every grammar or punctuation error.
-12. Formatting: every violation of the formatting rules below, with repeated violations of one rule in one sentence.
-Do not comment on difficulty, interest, length, or other things to ask. You may state exactly what is wrong or missing, and for formatting the corrected form.
+11. Spelling, grammar and punctuation: every misspelled word, one word spelled two ways in a question ("nitroglycerin" and "nitroglycerine"), and every grammar, capitalization or punctuation error, however small (the comma in "Ice floats, because ..."). Also a sentence so twisted that a moderator would stumble over it: give an easier one with the same content.
+12. Formatting: every violation of the formatting rules below.
+Do not comment on difficulty, interest, length, or other things to ask.
 
 {FORMATTING_CHECK}
 
@@ -116,11 +120,12 @@ Do not comment on difficulty, interest, length, or other things to ask. You may 
 
 === FEEDBACK ===
 Plain text addressed to the writer, LaTeX allowed, as long as the problems require. Accuracy and ambiguity first, then LaTeX, then spelling and formatting, one paragraph each.
-- A scientific or logical problem (a wrong key, a false statement, an ambiguity): state the problem itself first, as a fact, with the reason: "Warm fronts bring calmer weather than stationary fronts because ...". For math and physics, show the complete working once. Then the fix only if it is not obvious. Never restate the problem in a second sentence.
-- A mechanical slip (a typo, punctuation, capitalization, LaTeX, formatting): give only the fix, as one short instruction: "Remove the asterisk at the beginning of the question.", "Format the answer in all capitals with the optional word in parentheses." Never describe the slip ("The answer was not formatted ..."), never name the convention or standard it breaks, and never explain why it matters.
-- Give each fix once: no alternatives ("either ... or ..."), no reminders, no praise, summary, lists or headings, no conclusions such as whether the question can be used. Never say what is correct, what was checked, or why the key is right.
+- A scientific or logical problem (a wrong key, a false statement, an ambiguity): state the problem itself first, as a fact, with the reason: "Warm fronts bring calmer weather than stationary fronts because ...". For math and physics, show the complete working once. Then the fix only if it is not obvious.
+- A mechanical slip (a typo, punctuation, capitalization, LaTeX, formatting): give only the fix, as one short instruction: "Remove the asterisk at the beginning of the question." Never describe the slip, name the convention it breaks or explain why it matters.
+- Say "significant figures", not "significant digits".
+- Give each fix once: no alternatives, reminders, praise, summary, lists, headings or conclusions. Never say what is correct, what was checked, or why the key is right.
 - Refer to MC choices as W, X, Y and Z (never A to D) and to list items by number. Never mention field or key names ("stem", "options"): say "the question", "choice X", "item 2", "the answer".
-- The site writes MC, IDENTIFY and ORDER answers itself, so their format is always right: never comment on it. "selected_items" only copies the selected items for you (read guides included) and is never printed: never mention it, its format or anything in it; judge the items where they stand in the list.
+- The site writes MC, IDENTIFY and ORDER answers itself, so their format is always right: never comment on it. "selected_items" is a copy for you that is never printed: never mention it or its format; judge the items where they stand in the list.
 - Empty if there is nothing to fix (not "None").
 A VISUAL bonus has no answer of its own: each part has one. "visual": true marks a visual bonus written as a single question (its picture attached). If the answer (or a part's answer) is empty, say only that it is missing; your answer goes in "answer", and the feedback must not describe an answer as given, correct or conforming.
 
@@ -286,33 +291,43 @@ def classify_template(choices):
 # Each permission is "off", "suggest" or "apply" (chosen by the captain).  The AI never writes new content
 # (a new question, a new fact or a new answer it cannot justify) and never touches images.
 CAPS = [
-    ("subject", "Category", "Correct \"subject\" when the question clearly belongs to another of the six subjects."),
-    ("subcategory", "Subcategory", "Set or correct \"subcategory\", choosing from the list below for the subject."),
+    ("subject", "Category", "Correct \"subject\" when the question clearly belongs to another of the six subjects (never out of Energy). A toss-up "
+                            "and its bonus share a category: change both or neither."),
+    ("subcategory", "Subcategory", "Set or correct \"subcategory\", choosing from the list below for the question's own subject. Always a change "
+                                   "of its own; never change \"subject\" for it."),
     ("difficulty", "Difficulty", "Estimate the packet's difficulty and each question's round."),
     ("format", "Format", "Change \"kind\" when the content has another format, such as a short answer that asks to "
                          "identify or order numbered items (move the items into \"options\" and convert the answer)."),
-    ("style", "Typos, formatting", "Fix spelling, grammar, punctuation, LaTeX and every formatting rule below, and delete "
+    ("style", "Typos, formatting", "Fix spelling, capitalization, grammar and punctuation (even an extra comma before \"because\"), \"significant "
+                                   "digits\" (say \"significant figures\"), LaTeX and every formatting rule below, remove standard units that "
+                                   "aren't needed, move notes out of the answer into \"notes\", and delete "
                                    "extraneous text (question numbers, subjects, labels, editors' comments) from any field."),
-    ("clarity", "Clarity", "Reword for clarity when read aloud, without changing what is asked or its difficulty."),
+    ("clarity", "Clarity", "Reword sentences that are hard for a moderator to read aloud (weird twists and turns, stacked clauses), without "
+                           "changing what is asked or its difficulty. Example: \"After being kidnapped by aliens, Jeff is brought to the "
+                           "surface of a planet where the local acceleration due to gravity is 10 meters per second squared and whose "
+                           "radius is 2000 meters.\" becomes \"After being kidnapped by aliens, Jeff is brought to the surface of a planet of "
+                           "radius 2000 meters, where the local acceleration due to gravity is 10 meters per second squared.\""),
     ("giveaway", "Giveaways", "Reword to remove giveaways: the answer or a word sharing its root appearing in the question, "
                               "or a clue that makes the answer obvious. Example: \"What hormone promotes leaf abscission, "
                               "promotes stomatal closure, and induces bud and seed dormancy?\" (answer ABSCISIC ACID) "
                               "loses its first clue, which gives the answer away."),
     ("negbait", "neg-bait", "Reword toss-ups that invite an incorrect interrupt (later words change the requested quantity) "
                             "so the question asked is clear early, keeping the content."),
-    ("guides", "Read guides", "Add missing pronunciation guides and fix wrong ones, following the rules below."),
+    ("guides", "Read guides", "Add missing pronunciation guides and fix wrong ones, following the rules below. Always the pronunciation in an "
+                              "American dictionary, not the original language's: Schwarzschild is (read: SHWARTS-child), not SHVARTS-shilt."),
     ("major", "Major wording", "Rewrite a question substantially when it is ambiguous, challengeable or broken, keeping its "
                                "subject matter and answer when they are correct."),
     ("accept", "Accept/Reject", "Add genuinely correct alternative answers to \"accept\" and common wrong answers that a "
                                 "moderator may hear to \"reject\"; remove wrong accepts."),
     ("choice_order", "Choice order", "Reorder MC choices or list items so the position of the answer is not predictable "
-                                     "across the packet (for example when W is always correct), updating the answer. "
+                                     "across the packet (for example when W is always correct), always with the new \"answer\" in the same change. "
                                      "Numerical choices stay in numerical order unless new values are allowed."),
     ("choice_values", "New choices", "Replace the values of numerical MC choices with other plausible values so the correct "
                                      "one is not predictable (\"W) 10 X) 12 Y) 14 Z) 16\" with Y correct may become "
                                      "\"W) 7 X) 14 Y) 21 Z) 28\"), keeping the correct value and numerical order."),
     ("answer", "Answers", "Correct a wrong answer key, or supply a missing one, when you can work it out with certainty."),
-    ("notes", "Notes", "Add or fix moderator notes (\"notes\"), in sentence case."),
+    ("notes", "Notes", "Add or fix moderator notes (\"notes\"), in sentence case, and move every note found in an answer there (one change "
+                       "with both \"answer\" and \"notes\")."),
     ("unusable", "Unusable", "Mark questions that cannot be fixed without significant new input: unfinished questions, or "
                              "questions far from the packet's difficulty."),
 ]
@@ -381,7 +396,7 @@ Never write new content: no new questions, no new facts beyond what is needed to
 Output only one JSON object, no code fences or other text:
 {{{", ".join(out_keys)}}}
 - "changes": one entry per question and purpose. "kinds" lists the keys above that the change uses; one change may use several keys when they touch the same field. "fields" holds the complete new value of every field it changes, and nothing else: any of "subject", "subcategory", "kind", "stem", "options", "answer", "answer_text", "accept", "reject", "notes", "parts" (all parts, complete). Formatting fixes inside a field you rewrite for another purpose are part of that change.
-- Two changes never set the same field of one question.
+- Two changes never set the same field of one question. A "subcategory" change holds only "subcategory", and no other change's reason (nor "cannot", "not_ready" or "summary") mentions subcategories.
 - "reason": one plain sentence, LaTeX allowed: a scientific or logical problem stated as a fact ("Peptidoglycan is not a protein."), and mechanical fixes as direct instructions ("Format the answer in all capitals with the optional word in parentheses."), never described in the past tense; no praise and no conclusions.
 - "difficulty" estimates use the four rounds; list only questions whose estimate differs from the packet's.
 - "cannot": what you would need to do but may not, or could not do with certainty.

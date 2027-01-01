@@ -56,7 +56,7 @@ export async function exportDialog(packets, unsaved = false, opts = {}) {
       seg([{ value: "pdf", icon: "file-pdf", label: "PDF" }, { value: "zip", icon: "file-zipper", label: "ZIP", title: "ZIP (Overleaf)" }, { value: "csv", icon: "file-csv", label: "CSV" },
         { value: "plaintex", icon: "file-lines", label: "TeX", title: "Plain TeX" }, { value: "md", icon: "paragraph", label: "MD", title: "Markdown" },
         { value: "json", icon: "code", label: "JSON", title: "JSON" }],
-        format, (v) => { format = v; localStorage.setItem("share.exportFormat", v); csvSeg.hidden = v !== "csv" || packets.length < 2; gear.hidden = v !== "pdf" && v !== "zip"; if (gear.hidden) settingsBox.hidden = true; }),
+        format, (v) => { format = v; localStorage.setItem("share.exportFormat", v); csvSeg.hidden = v !== "csv" || packets.length < 2; gear.hidden = v !== "pdf" && v !== "zip"; if (gear.hidden) settingsBox.hidden = true; }, "wraps"),
       csvSeg, h("span.grow")),
     warnBox,
     settingsBox,
@@ -77,7 +77,9 @@ export async function exportDialog(packets, unsaved = false, opts = {}) {
   };
   drawSettings(packets.length === 1 && packets[0].pdf_settings ? { ...DEFAULTS, ...packets[0].pdf_settings } : presetSettings(startKey, P));
   go.hidden = true;
-  const n = opts.questions ? 0 : await fillProblems(warnBox, packets);
+  // published packets can't be changed: nothing to warn about
+  const open = packets.filter((p) => !p.published_at);
+  const n = opts.questions || opts.published || !open.length ? 0 : await fillProblems(warnBox, open);
   go.hidden = false;
   if (n) go.title = "Download anyway";
 }

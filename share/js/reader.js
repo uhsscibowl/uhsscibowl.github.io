@@ -103,21 +103,24 @@ export function renderPacket(panel, o) {
   const s = o.settings || DEFAULTS;
   const { list, toggleAll, colors } = questionList(o);
   const pdfBtn = o.pdf ? btn("btn", "file-pdf", "PDF", "Download PDF", () => o.pdf()) : null;
+  const sub = o.byline || [o.school, o.level, s.difficulty ? o.difficulty : null, o.date && s.date ? o.date.slice(0, 10) : null].filter(Boolean).join(" · ");
   clear(panel, h("div.rd", { style: { "--c1": colors[0], "--c2": colors[1] } },
-    h("header.rd-top",
-      h("div.col", o.official ? h("span.row", h("span.pill.sm.official", icon("award"), o.official.number ? `#${o.official.number}` : "")) : null, h("h1", o.title), o.byline || h("div.soft", [o.school, o.level, s.difficulty ? o.difficulty : null, o.date && s.date ? o.date.slice(0, 10) : null].filter(Boolean).join(" · ")),
-        s.tags && o.tags?.length ? h("div.row", o.tags.map((t) => h("span.pill.sm.tint", "#" + t))) : null,
-        s.toptext ? h("div.soft", s.toptext) : null,
-        s.discord && o.contacts?.length ? h("div.soft.sm", h("span", { title: "Discord" }, icon("discord")), " ", o.contacts.join(", ")) : null),
-      h("span.grow"),
-      h("div.row.rd-tools", toggleAll,
-        o.link ? btn("btn icon", "link", null, "Copy link", () => copyText(o.link)) : null,
-        pdfBtn,
-        o.exporter ? btn("btn icon", "download", null, "Export", () => o.exporter()) : null,
-        o.discuss ? h("button.btn.icon", { type: "button", title: "Discord", onclick: async () => (await import("./discord.js")).discuss(o.discuss) }, icon("discord")) : null,
-        // the packet itself (in the editor)
-        o.packet ? h("a.btn.icon", { href: `#/p/${o.packet}`, title: "Open packet" }, icon("layer-group")) : null),
-      o.account ? h("div.row.rd-account", o.account) : null),
+    // one row: home, the packet's buttons, and who is signed in
+    h("div.row.rd-tools", h("a.btn.icon", { href: "#/", title: "Home" }, icon("house")), toggleAll,
+      o.link ? btn("btn icon", "link", null, "Copy link", () => copyText(o.link)) : null,
+      pdfBtn,
+      o.exporter ? btn("btn icon", "download", null, "Export", () => o.exporter()) : null,
+      o.discuss ? h("button.btn.icon", { type: "button", title: "Discord", onclick: async () => (await import("./discord.js")).discuss(o.discuss) }, icon("discord")) : null,
+      // the packet itself (in the editor)
+      o.packet ? h("a.btn.icon", { href: `#/p/${o.packet}`, title: "Open packet" }, icon("layer-group")) : null,
+      h("span.grow"), o.account || null),
+    // the title line stays at the top while the questions scroll
+    h("header.rd-title",
+      o.official ? h("span.pill.sm.official", icon("award"), o.official.number ? `#${o.official.number}` : "") : null, h("h1", o.title),
+      sub ? h("span.soft", sub) : null,
+      s.discord && o.contacts?.length ? h("span.soft.sm", h("span", { title: "Discord" }, icon("discord")), " ", o.contacts.join(", ")) : null,
+      s.tags && o.tags?.length ? o.tags.map((t) => h("span.pill.sm.tint", "#" + t)) : null),
+    s.toptext ? h("div.soft.rd-info", s.toptext) : null,
     list));
   printAs = pdfBtn ? () => pdfBtn.click() : null;
 }

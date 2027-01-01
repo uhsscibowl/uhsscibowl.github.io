@@ -228,7 +228,9 @@ async function readsPanel(meta, dir) {
   const whoSel = dropdown(() => peopleOptions(dir), who, (o) => { who = o.key; drawList(); }, "Read list");
   const total = h("span.soft.gencount");
   const drawList = async () => {
-    const { batches, count } = await api.get(`/api/gen/reads?person_id=${who}`);
+    const got = await api.get(`/api/gen/reads?person_id=${who}`).catch((e) => { if (e.message !== "demo") fail(e); });
+    if (!got) return;   // e.g., the tutorial is open over this page
+    const { batches, count } = got;
     const del = async (b, body) => { try { await api.del(`/api/gen/reads/${b.id}`, body); drawList(); } catch (e) { fail(e); } };
     clear(total, h("span", { title: `${count} questions` }, icon("book-open"), ` ${count}`));
     clear(list, batches.map((b) => {
@@ -271,7 +273,7 @@ async function readGen(panel, id) {
   const imgs = new Map();
   renderPacket(panel, {
     account: panel.account,
-    byline: h("div.row.soft", h("span", icon("user"), " ", p.owner), p.shared.length ? h("span", { title: "Shared" }, icon("user-group"), " ", p.shared.join(", ")) : null),
+    byline: h("span.row", h("span", icon("user"), " ", p.owner), p.shared.length ? h("span", { title: "Shared" }, icon("user-group"), " ", p.shared.join(", ")) : null),
     title: p.name, questions: p.questions, settings: p.settings, link: `${location.origin}${location.pathname}#/gen/read/${p.id}`,
     imageUrl: (q) => {
       if (!imgs.has(q.image_name)) imgs.set(q.image_name, api.raw("GET", `/api/gen/image/${q.image_name}`).then((r) => r.blob()).then((b) => URL.createObjectURL(b)));

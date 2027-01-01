@@ -215,7 +215,7 @@ def me_payload(me):
     return out
 
 
-PREF_KEYS = set(exporter.DEFAULT_SETTINGS) | {"lint", "move_blanks", "move_split"}
+PREF_KEYS = set(exporter.DEFAULT_SETTINGS) | {"lint", "move_blanks", "move_split", "find"}
 
 
 @app.put("/api/me/prefs")
@@ -223,7 +223,9 @@ def put_prefs(request: Request, data: dict = Body(default={})):
     me = me_of(request)
     require_person(me)
     prefs = {k: v for k, v in (data.get("prefs") or {}).items() if k in PREF_KEYS}
-    prefs = {**exporter.clean_settings(prefs), **{k: bool(prefs.get(k, True)) for k in ("lint", "move_blanks", "move_split")}}
+    prefs = {**exporter.clean_settings(prefs), **{k: bool(prefs.get(k, True)) for k in ("lint", "move_blanks", "move_split")},
+             # Ctrl+F in the editor: "" (the filter, offering the browser's search), "filter" (the filter alone) or "browser"
+             "find": prefs.get("find") if prefs.get("find") in ("filter", "browser") else ""}
     db = get_db()
     guards.require_writes(db)
     db.run("UPDATE people SET prefs = ?, logo_image_id = ? WHERE id = ?", jdump(prefs), prefs["logo"], me.id)
@@ -935,7 +937,7 @@ def put_admin_discord(request: Request, data: dict = Body(default={})):
     c = discordbot.cfg(db)
     for k in ("channels", "categories"):
         if isinstance(data.get(k), dict):
-            c[k] = {**(c.get(k) or {}), **{a: str(b) for a, b in data[k].items() if a in ("verify", "roundshare", "admin", "info", "captains", "scrims", "packets", "voice", "subjects") and b}}
+            c[k] = {**(c.get(k) or {}), **{a: str(b) for a, b in data[k].items() if a in ("verify", "roundshare", "admin", "info", "captains", "scrims", "packets", "voice", "subjects", "schools") and b}}
     if "admin_person" in data:
         p = db.one("SELECT id, discord FROM people WHERE id = ? AND role = 'captain'", int(data["admin_person"] or 0))
         if not p:
@@ -1773,8 +1775,31 @@ def close_review(rid: int, request: Request):
     if rv["status"] == "failed":   # every failed attempt in a row goes, so the last good review shows again
         db.run("DELETE FROM packet_reviews WHERE packet_id = ? AND status = 'failed'", rv["packet_id"])
     else:
-        db.run("DELETE FROM packet_reviews WHERE id = ?", rid)
+        # closed is closed: an earlier review or failed attempt must not show up in its place
+        db.run("DELETE FROM packet_reviews WHERE packet_id = ? AND id <= ?", rv["packet_id"], rid)
     return {"ok": True}
+
+
+@app.post("/api/reviews/{rid}/suggestions/{sid}/undo")
+def undo_decision(rid: int, sid: int, request: Request):
+    """Ctrl+Z after accepting or rejecting a suggestion: the question and the suggestion as they were."""
+    me = me_of(request)
+    require_person(me)
+    db = get_db()
+    rv = review_row(db, me, rid)
+    guards.require_writes(db)
+    return {"result": ai.undo_suggestion(db, rv, sid, me.id)}
+
+
+@app.post("/api/reviews/{rid}/flags/{qid}")
+def ignore_flag(rid: int, qid: str, request: Request, data: dict = Body(default={})):
+    """Ignore (or bring back) what a review said about a question it couldn't fix."""
+    me = me_of(request)
+    require_person(me)
+    db = get_db()
+    rv = review_row(db, me, rid)
+    guards.require_writes(db)
+    return {"result": ai.ignore_flag(db, rv, qid, bool(data.get("ignore", True)), me.id)}
 
 
 @app.get("/api/reviews/{rid}/prompt")
@@ -2654,7 +2679,7 @@ def undelete_person(pid: int, request: Request):
 
 # ================================================================ admin
 ADMIN_SETTINGS = {"admin_discord", "warm_hours", "ai_user_daily_tokens", "ai_global_daily_tokens", "review_daily_site", "review_daily_person", "check_gap_seconds", "ai_models", "ai_order_check",
-                  "ai_order_visual", "ai_model_classify", "ai_model_review", "allowances", "guards"}
+                  "ai_order_visual", "ai_model_classify", "ai_model_review", "ai_model_import", "allowances", "guards"}
 
 
 @app.get("/api/admin")

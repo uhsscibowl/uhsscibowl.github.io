@@ -219,6 +219,14 @@ share/
   Twenty "advanced AI" (Hydrogen/Helium) uses per captain per day while testing (`review_daily_person`)
   (reviews + imports), site-wide 20 per Google key. The review keeps the model's reasoning (download) and a `not_ready`
   list; when every suggestion for a question is accepted and it isn't on that list, the question is marked Verified.
+* A review's permissions are separate per field: category and subcategory are each their own change under their own mode, and never
+  named in another change's reason. Questions it can't fix are `result.flags` {qid: {level, reasons, ignored}} (they get
+  Major/Minor Issues): only icons and question pills in the purple box; the words go under the question with Move to end,
+  Delete question, Clear question and Ignore feedback (`Editor.flagBox`, `POST /api/reviews/{id}/flags/{qid}`). `cannot` keeps
+  only general notes. Choices and their answer are accepted together (`suggestionBox`, `decide_suggestion`). Ctrl+Z after accepting
+  or rejecting calls `/suggestions/{sid}/undo` (`undecideStep`); an applied change's pill undoes it, or shows the original question
+  once its fields changed again (`appliedPop`). Missing subcategories, Energy placement and Energy moves are never issues
+  (`ai.scrub_reason`, `without_non_issues`). The check prompt must fit Groq's 8,000 tokens: it's at the limit, so new wording replaces old.
 * Import inputs: files and any number of paste boxes, each with "Skip AI parsing?" (Yes: the site's parser reads it;
   set automatically from whether the parser can read it; Yes pulses when the parser can read it but No is chosen). The parser also reads AI
   chats' JSON leniently (`roundshare/lenient.py`: LaTeX written with single backslashes, code fences, one object per
@@ -254,6 +262,8 @@ share/
   becomes unsaved questions after the current one (`Editor.dumpDialog`). **Plagiarism check** (a question's ⋯ menu,
   `/api/questions/similar`, `similar.py`): the outside bank's and visible packets' questions most like it (full-text search
   for candidates by rarer words, then the share of words in order they have in common; 80%+ red, 65%+ amber).
+* **Ctrl+F / Ctrl+G** open the filter with the question "Do you want your browser's default find menu?" (pref `find`: "" asks,
+  "filter", "browser"; a toggle in Settings); pressed again there, the browser's own search opens (a page can't open it itself).
 * **Filter** (funnel in the topbar, `Editor.filterDialog`, `matchFilter`): words plus choices of category, subcategory,
   type, format, author, contributor, AI check state and written/blank; the rail turns blue with a bar (the filter, ×
   "Remove filter"), hidden runs fold into dashed "(3 questions hidden)" rows, and reordering is off while filtered.
@@ -344,7 +354,8 @@ share/
 * **Web version** (`js/reader.js`, `#/read/<id>`, signed in, for anyone who can see the published packet; the globe button
   and Copy link in the editor and on Published cards): the packet with its PDF settings as a page: per question a copy
   button (its icon turns into a check; no message) and details, answers shown or hidden (all, or one by clicking it; shown by default when the PDF shows them),
-  Download PDF (the snapshot) and the export window. `renderPacket` is also for generated packets.
+  Download PDF (the snapshot) and the export window. One row has Home, the buttons, and who is signed in; the title row (school,
+  level, Discord names) stays at the top while scrolling. No export warnings on published packets. `renderPacket` is also for generated packets.
 * Export: JSON (`exporter.json_bytes`: every field, numbered; for AI chats), CSV (standard columns + author, difficulty, neg_bait, check), plain TeX (one standard LaTeX document,
   `exporter.plain_tex_document`), Markdown (made in the browser by `js/markdown.js`), TeX ZIP (`Main.tex` + class +
   `Packets/*.tex` + images), PDF (compiled in the TeX image, cached on the Volume for published packets).
@@ -403,6 +414,12 @@ the server's admin powers).
   like "This month (12/1/26–12/31/26) · Physics", footer "(non-blank questions authored)"; visible to everyone), `/token reset` (a new login
   code, shown privately), `/invite @user [give_access]` in a packet channel (anyone may add someone who can see the
   packet; a captain may also give them view access).
+* `/destroy` (power only, `channel_ends`, migration 0017): this channel is deleted at a time rounded up to the next ten-minute
+  mark (the `ticks` cron), with a message that has a Cancel button (power only). Refused in channels the bot needs.
+* SCHOOLS category: one channel per school, seen by its role and the admin (`school_channel`, setting `discord.school_channels`),
+  made when a school is added. Channels, categories and roles are found by ID, so renaming and moving them is fine;
+  deleted categories and roles are made again, a deleted packet channel on its next click, a deleted school channel never.
+  A packet channel's topic is the packet's name and web version link; its welcome message is silent.
 * Files for the owner to review (plans, lists) go in `share/docs/review/` (gitignored), not the Downloads folder.
 * Packet channels (`packet_channels`): the Discord button on the web version, published cards, the Official tab and the
   editor, and the PDF's "(discuss on Discord)" link next to the date (`#/discuss/<id>`), make the packet's channel
@@ -556,7 +573,7 @@ imported at the end of api.py), `js/gen.js`; migration 0012.
 `New school year` · `Complete pairs with blank questions` · `Fill gaps with blank pairs` · `Created {n}` · `Removed {n}` ·
 `Most recently viewed by you` · `Most recently edited by you` · `Most recently edited` · `This week` · `This month` ·
 `This year` · `{n} empty questions` · `3–10 lowercase letters` (username tooltip) · `Groups ({n})` · `Import feedback` ·
-`Please allow microphone` · `Single question?` · `Download?` · `Web version` · `Copy link` · `Return rest` · `PDF settings` · `Plagiarism check` · `Search Google` · `Remove filter` · `({n} questions hidden)` · `Replace blanks` · `Split up` · `{n} unreleased` · `Cannot publish because of:` · `Publishing to captains only` · `More conflicts arose` · `Save my changes` · `Discard my changes` · `Server's version` · `My version` · `{username} made edits first` · `Created channel` · `Reset join code` · `Detect style/formatting errors` · `Replace blanks when importing/moving questions` · `Split up question pairs if needed when importing/moving questions` · `Set difficulty` · `Name needed` · `Open packet` · `Login token` · `Created {n} blanks` · `Removed {n} blanks` · `{n} retries left` (`1 retry left`) · `Feed to AI` · `New question` (voice mode). Style: no articles, "e.g.,", Oxford commas.
+`Please allow microphone` · `Single question?` · `Download?` · `Web version` · `Copy link` · `Return rest` · `PDF settings` · `Plagiarism check` · `Search Google` · `Remove filter` · `({n} questions hidden)` · `Replace blanks` · `Split up` · `{n} unreleased` · `Cannot publish because of:` · `Publishing to captains only` · `More conflicts arose` · `Save my changes` · `Discard my changes` · `Server's version` · `My version` · `{username} made edits first` · `Created channel` · `Reset join code` · `Detect style/formatting errors` · `Replace blanks when importing/moving questions` · `Split up question pairs if needed when importing/moving questions` · `Set difficulty` · `Name needed` · `Open packet` · `Login token` · `Created {n} blanks` · `Removed {n} blanks` · `{n} retries left` (`1 retry left`) · `Feed to AI` · `New question` (voice mode) · `Do you want your browser's default find menu?` · `Yes, and never show this again` · `Move to end` · `Delete question` · `Clear question` · `Ignore feedback`. Style: no articles, "e.g.,", Oxford commas.
 
 ## Working on it
 

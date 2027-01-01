@@ -624,7 +624,7 @@ def test_round17(client):
     # settings come from the code: only the admin's Discord is stored from the dashboard
     c.put("/api/admin/settings", json={"warm_hours": "1-2", "admin_discord": "someone"}, headers=H(c.admin))
     s = all_settings(__import__("roundshare.db", fromlist=["get_db"]).get_db())
-    assert s["admin_discord"] in ("someone", "timothyc.") and s["ai_model_review"] == ["gemini-4-hydrogen", "gemini-helium"]
+    assert s["admin_discord"] in ("someone", "timothyc.") and s["ai_model_review"] == ["gemini-helium", "gemini-4-hydrogen"]
     # lenient JSON: AI slips read anyway; what still fails says where
     assert lenient.loads('[{"stem": "a", "answer": "B",},]') == [{"stem": "a", "answer": "B"}]
     assert lenient.loads('[{"stem": "one"}, {"stem": "tw') == [{"stem": "one"}]
@@ -673,6 +673,18 @@ def test_round18(client):
     r = c.post(f"/api/reviews/{rid}/suggestions/2", json={"accept": True, "fields": ["answer"], "seen": {"answer": "x"}}, headers=H(cap)).json()
     got = next(q for q in c.get(f"/api/packets/{pid}", headers=H(cap)).json()["questions"] if q["id"] == q2["id"])
     assert got["answer"] == "Y" and got["stem"] == "What is mass" and r["result"]["suggestions"][0]["rejected_fields"] == {"stem": "What is mass?"}
+    # Ctrl+Z takes the decision back: the question and the whole suggestion as before; once more and there is nothing left
+    back = c.post(f"/api/reviews/{rid}/suggestions/2/undo", headers=H(cap)).json()["result"]["suggestions"][0]
+    assert back["status"] == "pending" and set(back["fields"]) == {"stem", "answer"} and "rejected_fields" not in back
+    assert next(q for q in c.get(f"/api/packets/{pid}", headers=H(cap)).json()["questions"] if q["id"] == q2["id"])["answer"] == "x"
+    assert c.post(f"/api/reviews/{rid}/suggestions/2/undo", headers=H(cap)).status_code == 409
+    c.post(f"/api/reviews/{rid}/suggestions/2", json={"accept": False}, headers=H(cap))
+    assert c.post(f"/api/reviews/{rid}/suggestions/2/undo", headers=H(cap)).json()["result"]["suggestions"][0]["status"] == "pending"
+    # closing a review doesn't bring an older failed one back
+    db.run("UPDATE packet_reviews SET id = id + 1000 WHERE id = ?", rid)
+    db.run("INSERT INTO packet_reviews (id, packet_id, requested_by, day, status, content_hash, created_at, result) VALUES (900, ?, 1, 'd', 'failed', 'h', 't', '{}')", pid)
+    c.delete(f"/api/reviews/{rid + 1000}", headers=H(cap))
+    assert "review" not in c.get(f"/api/packets/{pid}", headers=H(cap)).json()
     # the new school year can erase the Deleted packet's questions for good
     c.post("/api/questions/delete", json={"ids": [got["id"]]}, headers=H(cap))
     assert c.post("/api/school/new-year", json={"purge_deleted": True}, headers=H(cap)).json()["purge_deleted"] == 1
@@ -962,9 +974,41 @@ def test_discord_bot(client, monkeypatch):
         m, path, body = calls[-1]
         assert m == "PATCH" and path.endswith("/tok/messages/@original") and says in body["embeds"][0]["description"]
         if says == "Created":   # only the bot, the school's captains (by role) and the person asking see it
-            over = next(b for m, pa, b in calls if m == "POST" and pa.endswith("/channels"))["permission_overwrites"]
+            made = next(b for m, pa, b in calls if m == "POST" and pa.endswith("/channels") and b["type"] == 0)
+            assert made["parent_id"] == "555" and made["topic"].endswith(f"#/read/{pid}") and made["topic"].startswith("Talk about me (Disco) · ")
+            over = made["permission_overwrites"]
             roles = discordbot.cfg(get_db())["roles"]
             assert [o["id"] for o in over if "allow" in o][1:] == [roles[f"capt:{sid}"], "777"]
-            hi = next(b for m, pa, b in calls if m == "POST" and pa.endswith("/messages"))["embeds"][0]
+            first = next(b for m, pa, b in calls if m == "POST" and pa.endswith("/messages"))
+            assert first["flags"] == discordbot.SILENT
+            hi = first["embeds"][0]
             assert hi["title"] == "Discussion of Talk about me (Disco)" and f"[bowl.uhsscienceclub.org/share/#/read/{pid}](https://" in hi["description"]
     assert ask(str(pid), 2)["type"] == 5
+    # a school's own channel: only its role
+    calls.clear()
+    discordbot.school_channel(get_db(), sid, "Disco")
+    made = next(b for m, pa, b in calls if m == "POST" and pa.endswith("/channels") and b["type"] == 0)
+    assert made["name"] == "disco" and discordbot.cfg(get_db())["school_channels"] == {str(sid): "555"}
+    assert [o["id"] for o in made["permission_overwrites"] if "allow" in o][1:] == [discordbot.cfg(get_db())["roles"][f"school:{sid}"]]
+    # /destroy: power only, never the bot's own channels, rounded up to ten minutes, Cancel takes it back, the cron deletes
+    cf = discordbot.cfg(get_db())
+    cf["roles"]["power"] = "42"
+    discordbot.save_cfg(get_db(), cf)
+    boss = {"member": {**user["member"], "roles": ["42"]}}
+    kill = lambda who, v, ch="900": send({"type": 2, **who, "channel_id": ch, "data": {"name": "destroy", "options": [{"name": "time", "value": v}]}}).json()["data"]
+    told = lambda d: d["embeds"][0]["description"]
+    assert "power" in told(kill(user, "2h")) and "needs this channel" in told(kill(boss, "2h", "2")) and "couldn't read" in told(kill(boss, "soon"))
+    r = kill(boss, "25m")
+    ends = get_db().one("SELECT ends_at FROM channel_ends WHERE channel_id = '900'")["ends_at"]
+    assert "will be deleted" in told(r) and "flags" not in r and ends[14:16] in ("00", "10", "20", "30", "40", "50") and ends[17:19] == "00"
+    assert "already set" in told(kill(boss, "3h"))
+    press = lambda who: send({"type": 3, **who, "channel_id": "900", "data": {"custom_id": "destroy_cancel"}}).json()
+    assert "power" in told(press(user)["data"]) and get_db().one("SELECT 1 FROM channel_ends")
+    assert press(boss)["type"] == 7 and not get_db().one("SELECT 1 FROM channel_ends")
+    kill(boss, "1h")
+    calls.clear()
+    discordbot.destroy_tick(get_db())
+    assert not calls   # not yet
+    get_db().run("UPDATE channel_ends SET ends_at = '2026-01-01T00:00:00Z'")
+    discordbot.destroy_tick(get_db())
+    assert calls == [("DELETE", "/channels/900", None)] and not get_db().one("SELECT 1 FROM channel_ends")

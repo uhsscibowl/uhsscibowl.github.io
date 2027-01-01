@@ -99,18 +99,35 @@ export async function peopleScreen(panel) {
     drawBulk();
   } });
 
-  const table = h("table.grid.people",
+  // the first column: a captain's star, or a student's checkbox (captains)
+  const first = (p) => h("td.first", p.role === "captain" ? h("span", { title: "Captain" }, icon("star")) : cap
+    ? h("input.pick", { type: "checkbox", checked: picked.has(p.id), onclick: (e) => e.stopPropagation(), onchange: (e) => { e.target.checked ? picked.add(p.id) : picked.delete(p.id); drawBulk(); } }) : null);
+  const discordOf = (p) => (p.discord ? h("span.mono.soft", { title: "Discord" }, icon("discord", "brands"), " ", p.discord) : null);
+  const table = h("table.grid.people");
+  // on a phone: the names; a tap on a row opens the rest of it
+  const phone = window.matchMedia("(max-width: 700px)"), open = new Set();
+  const drawPhone = () => clear(table,
+    cap && students.length ? h("thead", h("tr", h("th", allBox), h("th", { colspan: 2 }, bulk))) : null,
+    h("tbody", r.people.map((p) => {
+      const on = open.has(p.id), flip = () => { on ? open.delete(p.id) : open.add(p.id); drawPhone(); };
+      return [h("tr.click" + (p.id === me.person.id ? ".me" : ""), { onclick: flip }, first(p), h("td", h("b", p.username)),
+        h("td.n", h("button.btn.flat.sm.icon", { type: "button", title: "Details", "aria-expanded": String(on) }, icon(on ? "caret-up" : "caret-down")))),
+      on ? h("tr.breakdown", h("td", { colspan: 3 }, h("div.col", h("div.row", gradeSel(p), initialsBox(p), discordOf(p)), h("div.groups", groupBox(p)), actions(p)))) : null];
+    })));
+  const drawWide = () => clear(table,
     cap && students.length ? h("thead", h("tr", h("th", allBox), h("th", { colspan: 6 }, bulk))) : null,
     h("tbody", r.people.map((p) => h("tr" + (p.id === me.person.id ? ".me" : ""),
-      // the first column: a captain's star, or a student's checkbox (captains)
-      h("td.first", p.role === "captain" ? h("span", { title: "Captain" }, icon("star")) : cap
-        ? h("input.pick", { type: "checkbox", onchange: (e) => { e.target.checked ? picked.add(p.id) : picked.delete(p.id); drawBulk(); } }) : null),
+      first(p),
       h("td", h("b", p.username)),
       h("td", initialsBox(p)),
       h("td.groups", groupBox(p)),
       // filled for everyone who verified in the Discord server (the name comes from Discord)
-      h("td", p.discord ? h("span.mono.soft", { title: "Discord" }, icon("discord", "brands"), " ", p.discord) : null),
+      h("td", discordOf(p)),
       h("td", gradeSel(p)), h("td.n", actions(p))))));
+  const drawTable = () => (phone.matches ? drawPhone() : drawWide());
+  const turned = () => { if (table.isConnected) drawTable(); else phone.removeEventListener("change", turned); };
+  phone.addEventListener("change", turned);
+  drawTable();
 
   let deleted = null;
   if (cap && r.deleted?.length) deleted = h("section.section", { style: { marginTop: "16px" } }, h("h3", icon("user-slash")), h("div.row", r.deleted.map((p) =>

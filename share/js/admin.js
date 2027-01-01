@@ -215,6 +215,7 @@ export async function adminScreen(panel) {
         h("tr", h("td.soft", "Captains"), h("td", pickCh("channels", "captains", 0))),
         h("tr", h("td.soft", "Admin channel"), h("td", pickCh("channels", "admin", 0))),
         h("tr", h("td.soft", "Packets"), h("td", pickCh("categories", "packets", 4))),
+        h("tr", h("td.soft", "Schools"), h("td", pickCh("categories", "schools", 4))),
         h("tr", h("td.soft", "Scrims"), h("td", pickCh("categories", "voice", 4)))] : null)));
   })();
   // Pacific hours when one web container stays up (no wait for the first visit), from the code
